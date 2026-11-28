@@ -137,20 +137,50 @@ teardown() {
 
 @test "(git:report) source-image raw" {
   run /bin/bash -c "dokku git:report $TEST_APP --git-source-image"
+  echo "output: $output"
+  echo "status: $status"
   assert_success
   assert_output_not_exists
 
   run /bin/bash -c "dokku git:set $TEST_APP source-image alpine:3.20"
-  assert_success
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid key specified"
 
   run /bin/bash -c "dokku git:report $TEST_APP --git-source-image"
+  echo "output: $output"
+  echo "status: $status"
   assert_success
-  assert_output "alpine:3.20"
+  assert_output_not_exists
+}
 
-  run /bin/bash -c "dokku git:set $TEST_APP source-image"
+@test "(git:set) build-dir-allowed-paths is global only" {
+  run /bin/bash -c "dokku git:set $TEST_APP build-dir-allowed-paths /srv"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "can only be set globally"
+
+  run /bin/bash -c "dokku git:set --global build-dir-allowed-paths /srv,/opt"
+  echo "output: $output"
+  echo "status: $status"
   assert_success
 
-  run /bin/bash -c "dokku git:report $TEST_APP --git-source-image"
+  run /bin/bash -c "dokku git:report --global --git-global-build-dir-allowed-paths"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "/srv,/opt"
+
+  run /bin/bash -c "dokku git:set --global build-dir-allowed-paths"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku git:report --global --git-global-build-dir-allowed-paths"
+  echo "output: $output"
+  echo "status: $status"
   assert_success
   assert_output_not_exists
 }

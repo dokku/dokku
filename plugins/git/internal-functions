@@ -177,18 +177,20 @@ cmd-git-load-image() {
   verify_app_name "$APP"
   [[ -z "$DOCKER_IMAGE" ]] && dokku_log_fail "Please specify a docker image"
   [[ ! -t 0 ]] || dokku_log_fail "Expecting tar archive containing docker image on STDIN"
+  if [[ -n "$BUILD_DIR" ]]; then
+    BUILD_DIR="$(fn-git-validate-build-dir "$APP" "$BUILD_DIR")"
+  fi
 
   dokku_setup_build_capture "$APP" "git:load-image"
-  cat | docker load
-
-  if ! fn-verify-app-image "$APP" "$DOCKER_IMAGE"; then
-    dokku_log_fail "Loaded image tarball but the specified docker image was not found: $DOCKER_IMAGE"
+  local LOADED_IMAGE
+  if ! LOADED_IMAGE="$("$PLUGIN_CORE_AVAILABLE_PATH/common/common" image-archive-retag "$APP" "$DOCKER_IMAGE")" || [[ -z "$LOADED_IMAGE" ]]; then
+    dokku_log_fail "Unable to load the specified docker image from the image archive: $DOCKER_IMAGE"
   fi
 
-  if ! plugn trigger git-from-image "$APP" "$DOCKER_IMAGE" "$BUILD_DIR" "$USER_NAME" "$USER_EMAIL"; then
+  if ! DOKKU_GIT_SKIP_PULL=1 plugn trigger git-from-image "$APP" "$LOADED_IMAGE" "$BUILD_DIR" "$USER_NAME" "$USER_EMAIL"; then
     return 1
   fi
-  plugn trigger deploy-source-set "$APP" "docker-image" "$DOCKER_IMAGE"
+  plugn trigger deploy-source-set "$APP" "docker-image" "$LOADED_IMAGE"
 }
 
 cmd-git-from-image() {
@@ -227,6 +229,10 @@ cmd-git-from-image() {
 
   verify_app_name "$APP"
   [[ -z "$DOCKER_IMAGE" ]] && dokku_log_fail "Please specify a docker image"
+  fn-verify-image-repo-available "$APP" "$DOCKER_IMAGE"
+  if [[ -n "$BUILD_DIR" ]]; then
+    BUILD_DIR="$(fn-git-validate-build-dir "$APP" "$BUILD_DIR")"
+  fi
 
   if [[ "$FORCE" == "true" ]]; then
     export DOKKU_APPS_FORCE_DELETE=1
@@ -647,4 +653,93 @@ fn-git-source-image() {
   declare APP="$1"
 
   fn-plugin-property-get "git" "$APP" "source-image" ""
+}
+
+fn-git-build-dir-default() {
+  declare desc="outputs the default build directory for an app"
+  declare APP="$1"
+
+  echo "$DOKKU_LIB_ROOT/data/git/$APP/build-dir"
+}
+
+fn-git-ensure-build-dir() {
+  declare desc="creates the default build directory for an app"
+  declare APP="$1"
+  local BUILD_DIR
+
+  BUILD_DIR="$(fn-git-build-dir-default "$APP")"
+  mkdir -p "$BUILD_DIR"
+  chown "${DOKKU_SYSTEM_USER}:${DOKKU_SYSTEM_GROUP}" "$(dirname "$BUILD_DIR")" "$BUILD_DIR"
+}
+
+fn-git-move-build-dir() {
+  declare desc="moves the default build directory of an app to a new app"
+  declare OLD_APP="$1" NEW_APP="$2"
+  local OLD_BUILD_DIR NEW_BUILD_DIR
+
+  OLD_BUILD_DIR="$(fn-git-build-dir-default "$OLD_APP")"
+  NEW_BUILD_DIR="$(fn-git-build-dir-default "$NEW_APP")"
+  if [[ -d "$OLD_BUILD_DIR" ]] && [[ ! -e "$NEW_BUILD_DIR" ]]; then
+    mkdir -p "$(dirname "$NEW_BUILD_DIR")"
+    mv "$OLD_BUILD_DIR" "$NEW_BUILD_DIR"
+  fi
+  fn-git-ensure-build-dir "$NEW_APP"
+}
+
+fn-git-copy-build-dir() {
+  declare desc="copies the default build directory of an app to a new app"
+  declare OLD_APP="$1" NEW_APP="$2"
+  local OLD_BUILD_DIR NEW_BUILD_DIR
+
+  OLD_BUILD_DIR="$(fn-git-build-dir-default "$OLD_APP")"
+  NEW_BUILD_DIR="$(fn-git-build-dir-default "$NEW_APP")"
+  fn-git-ensure-build-dir "$NEW_APP"
+  if [[ -d "$OLD_BUILD_DIR" ]]; then
+    rsync -a "$OLD_BUILD_DIR/" "$NEW_BUILD_DIR"
+  fi
+}
+
+fn-git-path-within() {
+  declare desc="returns whether a path is equal to or under a parent path"
+  declare CHILD="$1" PARENT="$2"
+
+  [[ "$CHILD" == "$PARENT" ]] || [[ "$CHILD" == "${PARENT%/}/"* ]]
+}
+
+fn-git-validate-build-dir() {
+  declare desc="outputs the resolved path of a build directory, failing when it is not in an allowed path"
+  declare APP="$1" BUILD_DIR="$2"
+  local RESOLVED_DIR DEFAULT_DIR ROOT ALLOWED_PATHS ALLOWED_PATH RESOLVED_ALLOWED_PATH
+
+  if ! RESOLVED_DIR="$(realpath -e -- "$BUILD_DIR" 2>/dev/null)" || [[ ! -d "$RESOLVED_DIR" ]]; then
+    dokku_log_fail "Invalid build directory specified: $BUILD_DIR"
+  fi
+
+  DEFAULT_DIR="$(realpath -m -- "$(fn-git-build-dir-default "$APP")")"
+  if fn-git-path-within "$RESOLVED_DIR" "$DEFAULT_DIR"; then
+    echo "$RESOLVED_DIR"
+    return
+  fi
+
+  for ROOT in "$DOKKU_ROOT" "$DOKKU_LIB_ROOT"; do
+    ROOT="$(realpath -m -- "$ROOT")"
+    if fn-git-path-within "$RESOLVED_DIR" "$ROOT" || fn-git-path-within "$ROOT" "$RESOLVED_DIR"; then
+      dokku_log_fail "Build directory is not in an allowed path: $BUILD_DIR"
+    fi
+  done
+
+  ALLOWED_PATHS="$(fn-plugin-property-get "git" "--global" "build-dir-allowed-paths" "")"
+  IFS=',' read -r -a ALLOWED_PATHS <<<"$ALLOWED_PATHS"
+  for ALLOWED_PATH in "${ALLOWED_PATHS[@]}"; do
+    ALLOWED_PATH="${ALLOWED_PATH#"${ALLOWED_PATH%%[![:space:]]*}"}"
+    ALLOWED_PATH="${ALLOWED_PATH%"${ALLOWED_PATH##*[![:space:]]}"}"
+    [[ "$ALLOWED_PATH" == /* ]] || continue
+    RESOLVED_ALLOWED_PATH="$(realpath -e -- "$ALLOWED_PATH" 2>/dev/null)" || continue
+    if fn-git-path-within "$RESOLVED_DIR" "$RESOLVED_ALLOWED_PATH"; then
+      echo "$RESOLVED_DIR"
+      return
+    fi
+  done
+
+  dokku_log_fail "Build directory is not in an allowed path: $BUILD_DIR"
 }

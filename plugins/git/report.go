@@ -25,6 +25,7 @@ func ReportSingleApp(appName string, format string, infoFlag string) error {
 			"--git-computed-keep-git-dir":      reportComputedKeepGitDir,
 			"--git-global-archive-max-files":   reportGlobalArchiveMaxFiles,
 			"--git-global-archive-max-size":    reportGlobalArchiveMaxSize,
+			"--git-global-build-dir-allowed-paths": reportGlobalBuildDirAllowedPaths,
 			"--git-global-deploy-branch":       reportGlobalDeployBranch,
 			"--git-global-keep-git-dir":        reportGlobalKeepGitDir,
 		}
@@ -37,6 +38,7 @@ func ReportSingleApp(appName string, format string, infoFlag string) error {
 			"--git-deploy-branch":              reportDeployBranch,
 			"--git-global-archive-max-files":   reportGlobalArchiveMaxFiles,
 			"--git-global-archive-max-size":    reportGlobalArchiveMaxSize,
+			"--git-global-build-dir-allowed-paths": reportGlobalBuildDirAllowedPaths,
 			"--git-global-deploy-branch":       reportGlobalDeployBranch,
 			"--git-global-keep-git-dir":        reportGlobalKeepGitDir,
 			"--git-keep-git-dir":               reportKeepGitDir,
@@ -64,6 +66,10 @@ func ReportSingleApp(appName string, format string, infoFlag string) error {
 		UppercaseFirstCharacter: true,
 		EmitLegacyPrefix:        false,
 	})
+}
+
+func reportGlobalBuildDirAllowedPaths(appName string) string {
+	return common.PropertyGet("git", "--global", "build-dir-allowed-paths")
 }
 
 func reportGlobalArchiveMaxFiles(appName string) string {

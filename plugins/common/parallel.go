@@ -18,19 +18,32 @@ type parallelCommandResult struct {
 	Error       error
 }
 
+// ResolveParallelCount returns the number of workers for a --parallel value, where -1 matches the cpu count
+func ResolveParallelCount(parallelCount int) (int, error) {
+	if parallelCount < -1 {
+		return 0, fmt.Errorf("Invalid value %d for --parallel flag", parallelCount)
+	}
+
+	if parallelCount == -1 {
+		return runtime.NumCPU(), nil
+	}
+
+	return parallelCount, nil
+}
+
 // RunCommandAgainstAllApps runs a given parallelCommand against all apps
 func RunCommandAgainstAllApps(command parallelCommand, commandName string, parallelCount int) error {
 	runInSerial := false
 
-	if parallelCount < -1 {
-		return fmt.Errorf("Invalid value %d for --parallel flag", parallelCount)
+	resolvedCount, err := ResolveParallelCount(parallelCount)
+	if err != nil {
+		return err
 	}
 
 	if parallelCount == -1 {
-		cpuCount := runtime.NumCPU()
-		LogWarn(fmt.Sprintf("Setting --parallel=%d value to CPU count of %d", parallelCount, cpuCount))
-		parallelCount = cpuCount
+		LogWarn(fmt.Sprintf("Setting --parallel=%d value to CPU count of %d", parallelCount, resolvedCount))
 	}
+	parallelCount = resolvedCount
 
 	if parallelCount == 0 || parallelCount == 1 {
 		LogWarn(fmt.Sprintf("Running %s in serial mode", commandName))

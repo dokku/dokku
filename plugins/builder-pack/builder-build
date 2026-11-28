@@ -91,19 +91,6 @@ trigger-builder-pack-builder-build() {
         fi
         shift 1
         ;;
-      -t | --tag)
-        PACK_ARGS+=("--tag")
-        PACK_ARGS+=("$2")
-        shift 2
-        ;;
-      -t=* | --tag=*)
-        if [[ "$1" == "--tag=*" ]]; then
-          PACK_ARGS+=("--tag" "${1#--tag=}")
-        elif [[ "$1" == "-t=*" ]]; then
-          PACK_ARGS+=("--tag" "${1#-t=}")
-        fi
-        shift 1
-        ;;
       --volume | -v)
         PACK_ARGS+=("--volume")
         PACK_ARGS+=("$2")

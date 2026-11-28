@@ -348,6 +348,27 @@ get_app_image_repo() {
   echo "$IMAGE_REPO"
 }
 
+fn-image-repo-owner() {
+  declare desc="outputs an app other than the given app that uses the image repository of an image"
+  declare IMAGE="$1" APP="$2"
+
+  plugn trigger image-repo-owner "$IMAGE" "$APP"
+}
+
+fn-verify-image-repo-available() {
+  declare desc="fails when the image repository of an image is used by another app"
+  declare APP="$1" IMAGE="$2"
+  local OWNER
+
+  if ! OWNER="$(fn-image-repo-owner "$IMAGE" "$APP")"; then
+    dokku_log_fail "Unable to determine the image repository for $IMAGE"
+  fi
+
+  if [[ -n "$OWNER" ]]; then
+    dokku_log_fail "Image repository for $IMAGE belongs to another app"
+  fi
+}
+
 get_deploying_app_image_name() {
   declare desc="return deploying image identifier for a given app, tag tuple. validate if tag is presented"
   local APP="$1"

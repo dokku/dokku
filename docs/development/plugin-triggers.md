@@ -1391,6 +1391,21 @@ set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 # TODO
 ```
 
+### `image-repo-owner`
+
+- Description: Outputs the name of an app other than the specified app that uses the image repository of the specified image, either as its build repository or as its computed registry `image-repo`. Outputs nothing when no other app uses the repository.
+- Invoked by: `git:from-image`, `git:load-image`
+- Arguments: `$IMAGE $APP`
+- Example:
+
+```shell
+#!/usr/bin/env bash
+
+set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
+
+# TODO
+```
+
 ### `install`
 
 - Description: Used to setup any files/configuration for a plugin.

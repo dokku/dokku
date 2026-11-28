@@ -82,6 +82,11 @@ func getImageRepoFromTemplate(appName string) (string, error) {
 		return "", nil
 	}
 
+	return renderImageRepoTemplate(imageRepoTemplate, appName)
+}
+
+// renderImageRepoTemplate renders an image-repo-template for an app
+func renderImageRepoTemplate(imageRepoTemplate string, appName string) (string, error) {
 	tmpl, err := template.New("template").Parse(imageRepoTemplate)
 	if err != nil {
 		return "", fmt.Errorf("Unable to parse image-repo-template: %w", err)

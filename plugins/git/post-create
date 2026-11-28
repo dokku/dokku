@@ -9,6 +9,7 @@ trigger-git-post-create() {
   declare APP="$1"
 
   fn-git-create-hook "$APP"
+  fn-git-ensure-build-dir "$APP"
 }
 
 trigger-git-post-create "$@"

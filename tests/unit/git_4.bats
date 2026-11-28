@@ -261,8 +261,7 @@ deploy_branch_rev() {
 }
 
 @test "(git) git:from-image [onbuild]" {
-  local TMP=$(mktemp -d "/tmp/${DOKKU_DOMAIN}.XXXXX")
-  trap 'popd &>/dev/null || true; rm -rf "$TMP"' INT TERM
+  local TMP="/var/lib/dokku/data/git/$TEST_APP/build-dir"
 
   run /bin/bash -c "dokku storage:mount $TEST_APP /var/run/docker.sock:/var/run/docker.sock"
   echo "output: $output"
