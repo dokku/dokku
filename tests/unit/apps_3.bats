@@ -81,3 +81,28 @@ teardown() {
   assert_success
   assert_output_contains "No builds recorded"
 }
+
+@test "(apps:lock) blocks git push" {
+  run /bin/bash -c "dokku apps:lock $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "test -f /var/lib/dokku/data/apps/$TEST_APP/.manual-deploy.lock"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "test -e /var/lib/dokku/data/apps/$TEST_APP/.deploy.lock"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run deploy_app python dokku@$DOKKU_DOMAIN:$TEST_APP
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "$TEST_APP has been locked via apps:lock"
+  assert_output_contains "pre-receive hook declined"
+  assert_output_not_contains "Building $TEST_APP"
+}
