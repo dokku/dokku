@@ -43,10 +43,23 @@ cleanup_apps() {
 }
 
 cleanup_containers() {
-  containers=$(docker container ls --quiet)
-  if [[ -n "$containers" ]]; then
-    docker inspect -f '{{ if ne "true" (index .Config.Labels "com.dokku.devcontainer") }}{{.ID}} {{ end }}' $(docker ps -q) | xargs --no-run-if-empty -n1 docker container rm -f || true
-  fi
+  declare desc="removes containers created by dokku or the test suite, leaving other containers on the docker host alone"
+  local filter devcontainers
+  local filters=(
+    "label=com.dokku.app-name"
+    "label=dokku"
+    "label=com.docker.compose.project=caddy"
+    "label=com.docker.compose.project=haproxy"
+    "label=com.docker.compose.project=openresty"
+    "label=com.docker.compose.project=traefik"
+    "label=com.docker.compose.project=vector"
+    "name=^buildkit$"
+  )
+
+  devcontainers="$(docker container ls --quiet --no-trunc --filter "label=com.dokku.devcontainer=true")"
+  for filter in "${filters[@]}"; do
+    docker container ls --quiet --no-trunc --filter "$filter"
+  done | sort -u | grep -vxF -e "${devcontainers:-__none__}" | xargs --no-run-if-empty -n1 docker container rm -f || true
 }
 
 clone_test_plugin() {
