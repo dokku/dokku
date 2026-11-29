@@ -17,19 +17,19 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   annotations:
+    {{ include "print.annotations" (dict "config" $.Values.global "key" "ingress") | indent 4 }}
+    {{ include "print.annotations" (dict "config" $config "key" "ingress") | indent 4 }}
     dokku.com/managed: "true"
     dokku.com/ingress-method: "domains"
     {{- if $config.web.tls.enabled }}
     nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
     {{- end }}
-    {{ include "print.annotations" (dict "config" $.Values.global "key" "ingress") | indent 4 }}
-    {{ include "print.annotations" (dict "config" $config "key" "ingress") | indent 4 }}
   labels:
+    {{ include "print.labels" (dict "config" $.Values.global "key" "ingress") | indent 4 }}
+    {{ include "print.labels" (dict "config" $config "key" "ingress") | indent 4 }}
     app.kubernetes.io/instance: {{ $.Values.global.app_name }}-{{ $processName }}
     app.kubernetes.io/name: {{ $processName }}
     app.kubernetes.io/part-of: {{ $.Values.global.app_name }}
-    {{ include "print.labels" (dict "config" $.Values.global "key" "ingress") | indent 4 }}
-    {{ include "print.labels" (dict "config" $config "key" "ingress") | indent 4 }}
   name: {{ $.Values.global.app_name }}-{{ $processName }}-{{ $domain.slug }}
   namespace: {{ $.Values.global.namespace }}
 spec:
@@ -94,20 +94,20 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   annotations:
+    {{ include "print.annotations" (dict "config" $.Values.global "key" "ingress") | indent 4 }}
+    {{ include "print.annotations" (dict "config" $config "key" "ingress") | indent 4 }}
     dokku.com/managed: "true"
     dokku.com/ingress-method: "routes"
     nginx.ingress.kubernetes.io/rewrite-target: /$2
     {{- if $config.web.tls.enabled }}
     nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
     {{- end }}
-    {{ include "print.annotations" (dict "config" $.Values.global "key" "ingress") | indent 4 }}
-    {{ include "print.annotations" (dict "config" $config "key" "ingress") | indent 4 }}
   labels:
+    {{ include "print.labels" (dict "config" $.Values.global "key" "ingress") | indent 4 }}
+    {{ include "print.labels" (dict "config" $config "key" "ingress") | indent 4 }}
     app.kubernetes.io/instance: {{ $.Values.global.app_name }}-{{ $route.process }}
     app.kubernetes.io/name: {{ $route.process }}
     app.kubernetes.io/part-of: {{ $.Values.global.app_name }}
-    {{ include "print.labels" (dict "config" $.Values.global "key" "ingress") | indent 4 }}
-    {{ include "print.labels" (dict "config" $config "key" "ingress") | indent 4 }}
   name: {{ $.Values.global.app_name }}-{{ $route.process }}-{{ $route.slug }}-strip-{{ $domain.slug }}
   namespace: {{ $.Values.global.namespace }}
 spec:

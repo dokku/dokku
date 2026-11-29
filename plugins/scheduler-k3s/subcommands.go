@@ -1507,7 +1507,15 @@ func CommandSet(appName string, property string, value string) error {
 		return nil
 	}
 
+	if globalOnlyProperties[property] && appName != "--global" {
+		return fmt.Errorf("Property %s can only be set globally", property)
+	}
+
 	switch property {
+	case "allow-snippet-annotations":
+		if err := validateBooleanProperty(property, value); err != nil {
+			return err
+		}
 	case "cert-issuer-kind":
 		normalized, err := normalizeCertIssuerKind(value)
 		if err != nil {

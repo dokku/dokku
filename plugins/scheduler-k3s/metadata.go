@@ -123,7 +123,8 @@ func parseMetadataPairs(pairs []string) (map[string]string, error) {
 }
 
 // setMetadataKey writes a single key on one of the metadata maps. An empty value
-// deletes just that key, leaving its siblings in place.
+// deletes just that key, leaving its siblings in place, and is always allowed so a
+// key that no longer validates can still be removed.
 func setMetadataKey(field metadataField, input MetadataSetInput) error {
 	property := metadataPropertyName(field, input.ProcessType, input.ResourceType)
 	if input.Value == "" {
@@ -131,6 +132,10 @@ func setMetadataKey(field metadataField, input MetadataSetInput) error {
 			return fmt.Errorf("Unable to delete property map entry: %w", err)
 		}
 		return nil
+	}
+
+	if err := validateMetadataKey(field, input.Key, input.Value, getGlobalAllowSnippetAnnotations()); err != nil {
+		return err
 	}
 
 	if err := common.PropertyMapSet("scheduler-k3s", input.AppName, property, input.Key, input.Value); err != nil {
@@ -141,8 +146,8 @@ func setMetadataKey(field metadataField, input MetadataSetInput) error {
 }
 
 // replaceMetadata swaps one scope's whole map for the declared one in a single write.
-// Every pair is parsed before anything is written, so a rejected pair leaves the
-// stored map untouched.
+// Every pair is parsed and validated before anything is written, so a rejected pair
+// leaves the stored map untouched.
 func replaceMetadata(field metadataField, input MetadataSetInput) error {
 	if len(input.Pairs) == 0 {
 		return fmt.Errorf("Must specify at least one key=value pair, use %s to remove all %s", field.ClearCommand, field.Name)
@@ -151,6 +156,19 @@ func replaceMetadata(field metadataField, input MetadataSetInput) error {
 	parsed, err := parseMetadataPairs(input.Pairs)
 	if err != nil {
 		return err
+	}
+
+	keys := make([]string, 0, len(parsed))
+	for key := range parsed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	allowSnippets := getGlobalAllowSnippetAnnotations()
+	for _, key := range keys {
+		if err := validateMetadataKey(field, key, parsed[key], allowSnippets); err != nil {
+			return err
+		}
 	}
 
 	property := metadataPropertyName(field, input.ProcessType, input.ResourceType)

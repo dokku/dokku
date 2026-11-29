@@ -11,6 +11,7 @@ teardown() {
   dokku --force apps:destroy $TEST_APP >/dev/null 2>/dev/null || true
   dokku --force apps:destroy ${TEST_APP}-2 >/dev/null 2>/dev/null || true
   dokku scheduler-k3s:annotations:clear --global >/dev/null 2>/dev/null || true
+  dokku scheduler-k3s:set --global allow-snippet-annotations >/dev/null 2>/dev/null || true
   dokku scheduler-k3s:node-sysctls:clear --global >/dev/null 2>/dev/null || true
   global_teardown
 }
@@ -93,6 +94,36 @@ teardown() {
   run /bin/bash -c "dokku scheduler-k3s:annotations:report $TEST_APP --format json | jq -r '.\"global.deployment.prometheus.io/scrape\"'"
   assert_success
   assert_output "$value"
+}
+
+@test "(scheduler-k3s:annotations:set) rejects keys managed by dokku and snippet keys" {
+  for key in dokku.com/cron-id app.kubernetes.io/version kubectl.kubernetes.io/default-container nginx.ingress.kubernetes.io/proxy-body-size; do
+    run /bin/bash -c "dokku scheduler-k3s:annotations:set $TEST_APP --resource-type ingress $key value"
+    assert_failure
+    assert_output_contains "Annotation key $key is managed by dokku and cannot be set"
+  done
+
+  for key in nginx.ingress.kubernetes.io/server-snippet nginx.ingress.kubernetes.io/configuration-snippet nginx.ingress.kubernetes.io/auth-snippet; do
+    run /bin/bash -c "dokku scheduler-k3s:annotations:set $TEST_APP --resource-type ingress $key value"
+    assert_failure
+    assert_output_contains "Annotation key $key requires the global allow-snippet-annotations property to be set to true"
+  done
+
+  run /bin/bash -c "dokku scheduler-k3s:set --global allow-snippet-annotations true"
+  assert_success
+
+  run /bin/bash -c "dokku scheduler-k3s:annotations:set $TEST_APP --resource-type ingress nginx.ingress.kubernetes.io/server-snippet value"
+  assert_success
+
+  run /bin/bash -c "dokku scheduler-k3s:set --global allow-snippet-annotations"
+  assert_success
+
+  run /bin/bash -c "dokku scheduler-k3s:annotations:set $TEST_APP --resource-type ingress nginx.ingress.kubernetes.io/server-snippet"
+  assert_success
+
+  run /bin/bash -c "dokku scheduler-k3s:annotations:report $TEST_APP --format json"
+  assert_success
+  assert_output "{}"
 }
 
 @test "(scheduler-k3s:annotations:report) rejects invalid format and info-flag combinations" {

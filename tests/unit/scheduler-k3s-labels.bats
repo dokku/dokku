@@ -84,14 +84,42 @@ teardown() {
   assert_output_contains "app2-val"
 }
 
-@test "(scheduler-k3s:labels:set) preserves multi-line values and / in keys" {
-  local value=$'line one\nline two\nline three'
-  run /bin/bash -c "dokku scheduler-k3s:labels:set $TEST_APP --resource-type deployment app.kubernetes.io/part-of \"$value\""
+@test "(scheduler-k3s:labels:set) preserves / in keys" {
+  run /bin/bash -c "dokku scheduler-k3s:labels:set $TEST_APP --resource-type deployment example.com/team payments"
   assert_success
 
-  run /bin/bash -c "dokku scheduler-k3s:labels:report $TEST_APP --format json | jq -r '.\"global.deployment.app.kubernetes.io/part-of\"'"
+  run /bin/bash -c "dokku scheduler-k3s:labels:report $TEST_APP --format json | jq -r '.\"global.deployment.example.com/team\"'"
   assert_success
-  assert_output "$value"
+  assert_output "payments"
+}
+
+@test "(scheduler-k3s:labels:set) rejects keys managed by dokku and invalid label syntax" {
+  for key in app.kubernetes.io/instance app.kubernetes.io/name app.kubernetes.io/part-of app.kubernetes.io/version dokku.com/cron-hash; do
+    run /bin/bash -c "dokku scheduler-k3s:labels:set $TEST_APP --resource-type pod --process-type web $key value"
+    assert_failure
+    assert_output_contains "Label key $key is managed by dokku and cannot be set"
+
+    run /bin/bash -c "dokku scheduler-k3s:labels:set --global --resource-type pod $key value"
+    assert_failure
+    assert_output_contains "Label key $key is managed by dokku and cannot be set"
+  done
+
+  run /bin/bash -c "dokku scheduler-k3s:labels:set --replace $TEST_APP --resource-type pod team=payments app.kubernetes.io/part-of=value"
+  assert_failure
+  assert_output_contains "Label key app.kubernetes.io/part-of is managed by dokku and cannot be set"
+
+  run /bin/bash -c "dokku scheduler-k3s:labels:set $TEST_APP --resource-type pod 'bad key' value"
+  assert_failure
+  assert_output_contains "Invalid label key bad key"
+
+  local value=$'line one\nline two'
+  run /bin/bash -c "dokku scheduler-k3s:labels:set $TEST_APP --resource-type pod example.com/team \"$value\""
+  assert_failure
+  assert_output_contains "Invalid label value for example.com/team"
+
+  run /bin/bash -c "dokku scheduler-k3s:labels:report $TEST_APP --format json"
+  assert_success
+  assert_output "{}"
 }
 
 @test "(scheduler-k3s:labels:report) rejects invalid format and info-flag combinations" {

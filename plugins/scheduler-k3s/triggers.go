@@ -40,8 +40,9 @@ func TriggerCorePostDeploy(appName string) error {
 	})
 }
 
-// TriggerCorePostExtract moves a configured kustomize root path to be in the app root dir
-// and warns about a missing cert issuer before any build work is performed
+// TriggerCorePostExtract moves a configured kustomize root path to be in the app root dir,
+// validates the stored app configuration and warns about a missing cert issuer before any
+// build work is performed
 func TriggerCorePostExtract(appName string, sourceWorkDir string) error {
 	scheduler := common.PropertyGetDefault("scheduler", appName, "selected", "")
 	globalScheduler := common.PropertyGetDefault("scheduler", "--global", "selected", "docker-local")
@@ -49,6 +50,10 @@ func TriggerCorePostExtract(appName string, sourceWorkDir string) error {
 		scheduler = globalScheduler
 	}
 	if scheduler == "k3s" {
+		if err := validateAppDeployInputs(appName); err != nil {
+			return err
+		}
+
 		warnMissingCertIssuer(context.Background(), appName)
 	}
 
@@ -471,6 +476,10 @@ func TriggerSchedulerCronWrite(scheduler string, appName string) error {
 func TriggerSchedulerDeploy(scheduler string, appName string, imageTag string, processType string) error {
 	if scheduler != "k3s" {
 		return nil
+	}
+
+	if err := validateAppDeployInputs(appName); err != nil {
+		return err
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -973,6 +982,10 @@ func failedRunContainerError(appName string, processType string, pod v1.Pod) err
 func TriggerSchedulerRun(scheduler string, appName string, envCount int, args []string) error {
 	if scheduler != "k3s" {
 		return nil
+	}
+
+	if err := validateAppDeployInputs(appName); err != nil {
+		return err
 	}
 
 	extraEnv := map[string]string{}

@@ -11,16 +11,16 @@ apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
 metadata:
   annotations:
-    app.kubernetes.io/version: {{ $.Values.global.deployment_id | quote }}
-    dokku.com/managed: "true"
     {{ include "print.annotations" (dict "config" $.Values.global "key" "keda_scaled_object") | indent 4 }}
     {{ include "print.annotations" (dict "config" $config "key" "keda_scaled_object") | indent 4 }}
+    app.kubernetes.io/version: {{ $.Values.global.deployment_id | quote }}
+    dokku.com/managed: "true"
   labels:
+    {{ include "print.labels" (dict "config" $.Values.global "key" "keda_scaled_object") | indent 4 }}
+    {{ include "print.labels" (dict "config" $config "key" "keda_scaled_object") | indent 4 }}
     app.kubernetes.io/instance: {{ $.Values.global.app_name }}-{{ $processName }}
     app.kubernetes.io/name: {{ $processName }}
     app.kubernetes.io/part-of: {{ $.Values.global.app_name }}
-    {{ include "print.labels" (dict "config" $.Values.global "key" "keda_scaled_object") | indent 4 }}
-    {{ include "print.labels" (dict "config" $config "key" "keda_scaled_object") | indent 4 }}
   name: {{ $.Values.global.app_name}}-{{ $processName }}
   namespace: {{ $.Values.global.namespace }}
 spec:

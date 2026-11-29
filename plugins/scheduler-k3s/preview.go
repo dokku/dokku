@@ -54,6 +54,10 @@ func CommandPreview(appName string, diffContext int, showSecrets bool, showSecre
 
 	warnMissingCertIssuer(ctx, appName)
 
+	if err := validateAppDeployInputs(appName); err != nil {
+		return err
+	}
+
 	namespace := getComputedNamespace(appName)
 	helmAgent, err := NewHelmAgent(namespace, DevNullPrinter)
 	if err != nil {

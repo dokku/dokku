@@ -7,7 +7,7 @@ setup() {
 }
 
 teardown() {
-  for prop in cert-issuer-kind cert-issuer-name deploy-timeout image-pull-secrets ingress-class kubeconfig-path kube-context kustomize-root-path namespace network-interface node-sysctls-image node-sysctls-pause-image rollback-on-failure shm-size token; do
+  for prop in allow-snippet-annotations cert-issuer-kind cert-issuer-name deploy-timeout image-pull-secrets ingress-class kubeconfig-path kube-context kustomize-root-path namespace network-interface node-sysctls-image node-sysctls-pause-image rollback-on-failure shm-size token; do
     dokku scheduler-k3s:set --global "$prop" >/dev/null 2>/dev/null || true
   done
   global_teardown
@@ -247,4 +247,33 @@ assert_k3s_global_unset_set() {
   run /bin/bash -c "dokku scheduler-k3s:report --global --format json | jq -r 'has(\"computed-namespace\") and has(\"scheduler-k3s-computed-namespace\")'"
   assert_success
   assert_output "true"
+}
+
+@test "(scheduler-k3s:set) global-only boolean properties" {
+  run /bin/bash -c "dokku apps:create $TEST_APP"
+  assert_success
+
+  for prop in allow-snippet-annotations; do
+    run /bin/bash -c "dokku scheduler-k3s:report --global --format json | jq -r '.\"scheduler-k3s-computed-$prop\"'"
+    assert_success
+    assert_output "false"
+
+    run /bin/bash -c "dokku scheduler-k3s:set --global $prop yes"
+    assert_failure
+    assert_output_contains "must be true or false"
+
+    run /bin/bash -c "dokku scheduler-k3s:set $TEST_APP $prop true"
+    assert_failure
+    assert_output_contains "can only be set globally"
+
+    run /bin/bash -c "dokku scheduler-k3s:set --global $prop true"
+    assert_success
+
+    run /bin/bash -c "dokku scheduler-k3s:report --global --format json | jq -r '.\"scheduler-k3s-computed-$prop\"'"
+    assert_success
+    assert_output "true"
+
+    run /bin/bash -c "dokku scheduler-k3s:set --global $prop"
+    assert_success
+  done
 }

@@ -611,7 +611,17 @@ The following resource types are supported:
 - `traefik_ingressroute`
 - `traefik_middleware`
 
-Annotation keys may contain `/` (e.g. Kubernetes-style keys such as `prometheus.io/scrape`) and values may span multiple lines; both are preserved verbatim.
+Annotation keys may contain `/` (e.g. Kubernetes-style keys such as `prometheus.io/scrape`) and values may span multiple lines; both are preserved verbatim. Keys must be valid Kubernetes annotation names.
+
+Annotations that Dokku sets itself cannot be overridden. This covers every key under `dokku.com/`, `app.kubernetes.io/version`, `kubectl.kubernetes.io/default-container`, `httpscaledobject.keda.sh/skip-scaledobject-creation`, and the `nginx.ingress.kubernetes.io/*` annotations Dokku generates from `nginx:set` properties and routing (`force-ssl-redirect`, `proxy-body-size`, `proxy-buffer-size`, `proxy-buffering`, `proxy-buffers-number`, `proxy-buffers-size`, `proxy-connect-timeout`, `proxy-http-version`, `proxy-read-timeout`, `proxy-send-timeout` and `rewrite-target`). Use the matching `nginx:set` property to change those values instead.
+
+Snippet annotations (any `nginx.ingress.kubernetes.io/*-snippet` key, such as `server-snippet` or `configuration-snippet`) are refused by default. They can be enabled for all apps by setting the global `allow-snippet-annotations` property, in which case a custom snippet also replaces the snippet Dokku generates from `nginx:set` properties:
+
+```shell
+dokku scheduler-k3s:set --global allow-snippet-annotations true
+```
+
+A deploy fails before the build starts if a stored annotation is not allowed, for example one set before these checks existed. Remove the key with `scheduler-k3s:annotations:set` and an empty value, or with `scheduler-k3s:annotations:clear`.
 
 A `ps:restart` is required after setting annotations in order to have them apply to running resources.
 
@@ -726,7 +736,11 @@ The following resource types are supported:
 - `traefik_ingressroute`
 - `traefik_middleware`
 
-Label keys may contain `/` (e.g. Kubernetes-style keys such as `app.kubernetes.io/part-of`) and values may span multiple lines; both are preserved verbatim.
+Label keys may contain `/` (e.g. Kubernetes-style keys such as `example.com/team`). Keys must be valid Kubernetes label names and values must be valid Kubernetes label values.
+
+Labels that Dokku uses to identify an app's resources cannot be overridden. This covers `app.kubernetes.io/instance`, `app.kubernetes.io/managed-by`, `app.kubernetes.io/name`, `app.kubernetes.io/part-of`, `app.kubernetes.io/version`, and every key under `dokku.com/`.
+
+A deploy fails before the build starts if a stored label is not allowed, for example one set before these checks existed. Remove the key with `scheduler-k3s:labels:set` and an empty value, or with `scheduler-k3s:labels:clear`.
 
 A `ps:restart` is required after setting labels in order to have them apply to running resources.
 
@@ -1366,6 +1380,7 @@ If unspecified for any task, the default reservation will be `.1` CPU and `128Mi
 
 | Property | Scope | Default | Report flags | Description |
 | --- | --- | --- | --- | --- |
+| `allow-snippet-annotations` | global only | `false` | `--scheduler-k3s-global-allow-snippet-annotations`, `--scheduler-k3s-computed-allow-snippet-annotations` | When `true`, `nginx.ingress.kubernetes.io/*-snippet` annotations may be set with `scheduler-k3s:annotations:set` |
 | `cert-issuer-kind` | app + global | `ClusterIssuer` | `--scheduler-k3s-cert-issuer-kind`, `--scheduler-k3s-global-cert-issuer-kind`, `--scheduler-k3s-computed-cert-issuer-kind` | Kind of the manually managed cert-manager issuer referenced by `cert-issuer-name`, either `Issuer` or `ClusterIssuer` |
 | `cert-issuer-name` | app + global | none | `--scheduler-k3s-cert-issuer-name`, `--scheduler-k3s-global-cert-issuer-name`, `--scheduler-k3s-computed-cert-issuer-name` | Name of a manually managed cert-manager issuer to request certificates from, taking precedence over the letsencrypt integration. Set to `false` to opt an app out of a global value |
 | `deploy-timeout` | app + global | `300s` | `--scheduler-k3s-deploy-timeout`, `--scheduler-k3s-global-deploy-timeout`, `--scheduler-k3s-computed-deploy-timeout` | Timeout for a single helm install/upgrade cycle |

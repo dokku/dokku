@@ -25,11 +25,11 @@ metadata:
     nginx.ingress.kubernetes.io/configuration-snippet: |
       return {{ $redirect.code }} {{ $scheme }}://{{ $redirect.destination }}$request_uri;
   labels:
+    {{ include "print.labels" (dict "config" $.Values.global "key" "ingress") | indent 4 }}
+    {{ include "print.labels" (dict "config" $config "key" "ingress") | indent 4 }}
     app.kubernetes.io/instance: {{ $.Values.global.app_name }}-{{ $processName }}-redirect-{{ $redirect.slug }}
     app.kubernetes.io/name: {{ $processName }}
     app.kubernetes.io/part-of: {{ $.Values.global.app_name }}
-    {{ include "print.labels" (dict "config" $.Values.global "key" "ingress") | indent 4 }}
-    {{ include "print.labels" (dict "config" $config "key" "ingress") | indent 4 }}
   name: {{ $.Values.global.app_name }}-{{ $processName }}-redirect-{{ $redirect.slug }}
   namespace: {{ $.Values.global.namespace }}
 spec:
@@ -63,11 +63,11 @@ metadata:
   annotations:
     dokku.com/managed: "true"
   labels:
+    {{ include "print.labels" (dict "config" $.Values.global "key" "traefik_middleware") | indent 4 }}
+    {{ include "print.labels" (dict "config" $config "key" "traefik_middleware") | indent 4 }}
     app.kubernetes.io/instance: {{ $.Values.global.app_name }}-{{ $processName }}-redirect-{{ $redirect.slug }}
     app.kubernetes.io/name: {{ $processName }}
     app.kubernetes.io/part-of: {{ $.Values.global.app_name }}
-    {{ include "print.labels" (dict "config" $.Values.global "key" "traefik_middleware") | indent 4 }}
-    {{ include "print.labels" (dict "config" $config "key" "traefik_middleware") | indent 4 }}
   name: {{ $.Values.global.app_name }}-{{ $processName }}-redirect-{{ $redirect.slug }}
   namespace: {{ $.Values.global.namespace }}
 spec:
@@ -86,11 +86,11 @@ metadata:
   annotations:
     dokku.com/managed: "true"
   labels:
+    {{ include "print.labels" (dict "config" $.Values.global "key" "traefik_ingressroute") | indent 4 }}
+    {{ include "print.labels" (dict "config" $config "key" "traefik_ingressroute") | indent 4 }}
     app.kubernetes.io/instance: {{ $.Values.global.app_name }}-{{ $processName }}-redirect-{{ $redirect.slug }}
     app.kubernetes.io/name: {{ $processName }}
     app.kubernetes.io/part-of: {{ $.Values.global.app_name }}
-    {{ include "print.labels" (dict "config" $.Values.global "key" "traefik_ingressroute") | indent 4 }}
-    {{ include "print.labels" (dict "config" $config "key" "traefik_ingressroute") | indent 4 }}
   name: {{ $.Values.global.app_name }}-{{ $processName }}-redirect-{{ $redirect.slug }}{{- if eq $entryPoint "websecure" }}-{{ $entryPoint }}{{- end }}
   namespace: {{ $.Values.global.namespace }}
 spec:
