@@ -108,7 +108,56 @@ assert_nginx_property_set_get() {
   assert_nginx_property_set_get "proxy-http-version" "2" "1.1"
   assert_nginx_property_set_get "proxy-keepalive" "8" "16"
   assert_nginx_property_set_get "nginx-conf-sigil-path" "custom.sigil" "global.sigil"
-  assert_nginx_property_set_get "nginx-service-command" "/usr/sbin/nginx-app" "/usr/sbin/nginx-global"
+}
+
+@test "(nginx:set) nginx-service-command is global only" {
+  run /bin/bash -c "dokku nginx:set $TEST_APP nginx-service-command /usr/sbin/nginx-app"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "The key 'nginx-service-command' can only be set globally"
+
+  run /bin/bash -c "dokku nginx:set --global nginx-service-command /usr/sbin/nginx-global"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku nginx:report $TEST_APP --format json | jq -r '.\"computed-nginx-service-command\"'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "/usr/sbin/nginx-global"
+
+  run /bin/bash -c "dokku nginx:set --global nginx-service-command"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+}
+
+@test "(nginx:set) rejects values that do not match the property format" {
+  run /bin/bash -c "dokku nginx:set $TEST_APP proxy-read-timeout forever"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid value for proxy-read-timeout: must be a time value such as 60s"
+
+  run /bin/bash -c "dokku nginx:set $TEST_APP access-log-path relative.log"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid value for access-log-path: must be off or an absolute path"
+
+  run /bin/bash -c "dokku nginx:set --global x-forwarded-for-value '\$remote_addr; return 200'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid value for x-forwarded-for-value: must not contain semicolons, braces, quotes, backslashes or newlines"
+
+  run /bin/bash -c "dokku nginx:report $TEST_APP --format json | jq -r '.\"proxy-read-timeout\"'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output ""
 }
 
 @test "(nginx:set) http2 rejects invalid values" {

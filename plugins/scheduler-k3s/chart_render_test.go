@@ -1,6 +1,7 @@
 package scheduler_k3s
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -9,6 +10,8 @@ import (
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
+	"k8s.io/apimachinery/pkg/labels"
+	k8syaml "sigs.k8s.io/yaml"
 )
 
 func storageEntryK3s(name string) *storage.Entry {
@@ -236,5 +239,61 @@ func TestCronJobRendersOneVolumePerName(t *testing.T) {
 	spec := podSpecFrom(t, manifest, "spec")
 	if spec["schedule"] != "*/5 * * * *" {
 		t.Errorf("expected the schedule to survive rendering, got %v", spec["schedule"])
+	}
+}
+
+// TestDeploymentLabelsRenderDokkuKeysLast renders custom pod labels that reuse
+// dokku's own keys and checks that dokku's values are the ones Kubernetes sees,
+// so the pod still matches only its own app's Service.
+func TestDeploymentLabelsRenderDokkuKeysLast(t *testing.T) {
+	manifest := renderProcessChart(t, "deployment.yaml", "web", ProcessValues{
+		ProcessType: ProcessType_Web,
+		Replicas:    1,
+		Labels: ProcessLabels{
+			PodLabels: map[string]string{
+				"app.kubernetes.io/instance": "other-web",
+				"app.kubernetes.io/name":     "web",
+				"app.kubernetes.io/part-of":  "other",
+				"example.com/team":           "payments",
+			},
+		},
+	})
+
+	raw, err := k8syaml.YAMLToJSON([]byte(manifest))
+	if err != nil {
+		t.Fatalf("convert manifest: %v\n%s", err, manifest)
+	}
+
+	var doc struct {
+		Spec struct {
+			Template struct {
+				Metadata struct {
+					Labels map[string]string `json:"labels"`
+				} `json:"metadata"`
+			} `json:"template"`
+		} `json:"spec"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("decode manifest: %v", err)
+	}
+
+	podLabels := doc.Spec.Template.Metadata.Labels
+	if podLabels["app.kubernetes.io/part-of"] != "demo" {
+		t.Errorf("expected part-of demo, got %q", podLabels["app.kubernetes.io/part-of"])
+	}
+	if podLabels["app.kubernetes.io/instance"] != "demo-web" {
+		t.Errorf("expected instance demo-web, got %q", podLabels["app.kubernetes.io/instance"])
+	}
+	if podLabels["example.com/team"] != "payments" {
+		t.Errorf("expected the custom label to be kept, got %q", podLabels["example.com/team"])
+	}
+
+	otherSelector := labels.SelectorFromSet(labels.Set{
+		"app.kubernetes.io/instance": "other-web",
+		"app.kubernetes.io/name":     "web",
+		"app.kubernetes.io/part-of":  "other",
+	})
+	if otherSelector.Matches(labels.Set(podLabels)) {
+		t.Errorf("selector for app other matches the demo pod: %v", podLabels)
 	}
 }

@@ -481,8 +481,20 @@ dokku nginx:set --global property-name
 
 Changing these value globally or on a per-app basis will require rebuilding the nginx config via the `proxy:build-config` command.
 
-> [!WARNING]
-> Validation is not performed against the values, and they are used as is within Dokku. The exceptions are `http2` and `http3`, which only accept `true` or `false`, and `proxy-keepalive`, which only accepts an integer.
+Values are validated when they are set:
+
+- Timeouts (`*-timeout`) take an nginx time value, such as `60s`, `30` or `1m`.
+- `client-max-body-size`, `proxy-buffer-size` and `proxy-busy-buffers-size` take a size, such as `8k` or `1m`, and `proxy-buffers` takes a number and a size, such as `8 8k`.
+- `hsts-max-age` and `proxy-keepalive` take an integer.
+- `access-log-path` and `error-log-path` take `off` or an absolute path, and `access-log-format` takes the name of a log format.
+- `proxy-buffering`, `underscore-in-headers` and `x-forwarded-ssl` take `on` or `off`.
+- `disable-custom-config`, `hsts`, `hsts-include-subdomains`, `hsts-preload`, `http2` and `http3` take `true` or `false`.
+- `proxy-http-version` takes `1.0`, `1.1` or `2`.
+- `bind-address-ipv4` and `bind-address-ipv6` take an IPv4 or IPv6 address.
+- `nginx-conf-sigil-path` takes a relative path within the app, and `nginx-service-command` takes an absolute path.
+- Any other value may not contain semicolons, braces, quotes, backslashes or newlines.
+
+An empty value always unsets the property. When an app uses the `k3s` scheduler, a deploy fails before the build starts if a stored value does not match its format, for example one set before these checks existed.
 
 | Property                  | Default                               | Type    | Explanation                                                                         |
 | --------------------------|---------------------------------------|---------|-------------------------------------------------------------------------------------|
@@ -503,7 +515,7 @@ Changing these value globally or on a per-app basis will require rebuilding the 
 | keepalive-timeout         | `75s`                                 | string  | Timeout (with units) during which a keep-alive client connection will stay open on the server side |
 | lingering-timeout         | `5s`                                  | string  | Timeout (with units) is the maximum waiting time for more client data to arrive     |
 | nginx-conf-sigil-path     | `nginx.conf.sigil`                    | string  | Path in the repository to the `nginx.conf.sigil` file                               |
-| nginx-service-command     |                                       | string  | Full path to an executable script or binary to invoke instead of the system's init process when interacting with nginx |
+| nginx-service-command     |                                       | string  | Full path to an executable script or binary to invoke instead of the system's init process when interacting with nginx. This property can only be set globally |
 | proxy-buffer-size         | `8k` (# is os pagesize)               | string  | Size of the buffer used for reading the first part of proxied server response       |
 | proxy-buffering           | `on`                                  | string  | Enables or disables buffering of responses from the proxied server                  |
 | proxy-buffers             | `8 8k`                                | string  | Number and size of the buffers used for reading the proxied server response, for a single connection |
@@ -774,7 +786,7 @@ All nginx-vhosts properties are settable at both the app and global scope.
 | `keepalive-timeout` | app + global | `75s` | `--nginx-keepalive-timeout`, `--nginx-global-keepalive-timeout`, `--nginx-computed-keepalive-timeout` | Time an idle keep-alive connection stays open |
 | `lingering-timeout` | app + global | `5s` | `--nginx-lingering-timeout`, `--nginx-global-lingering-timeout`, `--nginx-computed-lingering-timeout` | Time nginx waits for more client data when closing a connection |
 | `nginx-conf-sigil-path` | app + global | `nginx.conf.sigil` | `--nginx-nginx-conf-sigil-path`, `--nginx-global-nginx-conf-sigil-path`, `--nginx-computed-nginx-conf-sigil-path` | Path within the app to a custom `nginx.conf.sigil` template |
-| `nginx-service-command` | app + global | none | `--nginx-nginx-service-command`, `--nginx-global-nginx-service-command`, `--nginx-computed-nginx-service-command` | Override command used by `nginx:start`/`nginx:stop`/`nginx:reload` |
+| `nginx-service-command` | global only | none | `--nginx-nginx-service-command`, `--nginx-global-nginx-service-command`, `--nginx-computed-nginx-service-command` | Override command used by `nginx:start`/`nginx:stop`/`nginx:reload`. App-level values set before this property became global only are ignored |
 | `proxy-buffer-size` | app + global | _system pagesize_ | `--nginx-proxy-buffer-size`, `--nginx-global-proxy-buffer-size`, `--nginx-computed-proxy-buffer-size` | Buffer size for reading the first part of the upstream response |
 | `proxy-buffering` | app + global | `on` | `--nginx-proxy-buffering`, `--nginx-global-proxy-buffering`, `--nginx-computed-proxy-buffering` | Whether nginx buffers upstream responses (`on` or `off`) |
 | `proxy-buffers` | app + global | _`8 {pagesize}`_ | `--nginx-proxy-buffers`, `--nginx-global-proxy-buffers`, `--nginx-computed-proxy-buffers` | Number and size of buffers used for an upstream response |

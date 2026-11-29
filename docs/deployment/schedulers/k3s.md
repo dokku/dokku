@@ -257,6 +257,9 @@ The k3s plugin provides a number of settings that can be used to managed deploym
 | `rollback-on-failure` | Whether to rollback failed deploys                | `false`            |
 | `shm-size`            | Default shared memory size for pods               | Kubernetes default |
 
+> [!WARNING]
+> Set the `namespace` property with care. Every app uses the `default` namespace unless the property is set, and apps in the same namespace can reach each other's Kubernetes objects, such as Services, Secrets and ConfigMaps. When apps are managed by different users, give each set of apps its own namespace, and only let trusted users change the `namespace` property, since an app moved into another app's namespace shares that namespace's objects.
+
 All settings can be set via the `scheduler-k3s:set` command. Using `deploy-timeout` as an example:
 
 ```shell
@@ -611,7 +614,17 @@ The following resource types are supported:
 - `traefik_ingressroute`
 - `traefik_middleware`
 
-Annotation keys may contain `/` (e.g. Kubernetes-style keys such as `prometheus.io/scrape`) and values may span multiple lines; both are preserved verbatim.
+Annotation keys may contain `/` (e.g. Kubernetes-style keys such as `prometheus.io/scrape`) and values may span multiple lines; both are preserved verbatim. Keys must be valid Kubernetes annotation names.
+
+Annotations that Dokku sets itself cannot be overridden. This covers every key under `dokku.com/`, `app.kubernetes.io/version`, `kubectl.kubernetes.io/default-container`, `httpscaledobject.keda.sh/skip-scaledobject-creation`, and the `nginx.ingress.kubernetes.io/*` annotations Dokku generates from `nginx:set` properties and routing (`force-ssl-redirect`, `proxy-body-size`, `proxy-buffer-size`, `proxy-buffering`, `proxy-buffers-number`, `proxy-buffers-size`, `proxy-connect-timeout`, `proxy-http-version`, `proxy-read-timeout`, `proxy-send-timeout` and `rewrite-target`). Use the matching `nginx:set` property to change those values instead.
+
+Snippet annotations (any `nginx.ingress.kubernetes.io/*-snippet` key, such as `server-snippet` or `configuration-snippet`) are refused by default. They can be enabled for all apps by setting the global `allow-snippet-annotations` property, in which case a custom snippet also replaces the snippet Dokku generates from `nginx:set` properties:
+
+```shell
+dokku scheduler-k3s:set --global allow-snippet-annotations true
+```
+
+A deploy fails before the build starts if a stored annotation is not allowed, for example one set before these checks existed. Remove the key with `scheduler-k3s:annotations:set` and an empty value, or with `scheduler-k3s:annotations:clear`.
 
 A `ps:restart` is required after setting annotations in order to have them apply to running resources.
 
@@ -726,7 +739,11 @@ The following resource types are supported:
 - `traefik_ingressroute`
 - `traefik_middleware`
 
-Label keys may contain `/` (e.g. Kubernetes-style keys such as `app.kubernetes.io/part-of`) and values may span multiple lines; both are preserved verbatim.
+Label keys may contain `/` (e.g. Kubernetes-style keys such as `example.com/team`). Keys must be valid Kubernetes label names and values must be valid Kubernetes label values.
+
+Labels that Dokku uses to identify an app's resources cannot be overridden. This covers `app.kubernetes.io/instance`, `app.kubernetes.io/managed-by`, `app.kubernetes.io/name`, `app.kubernetes.io/part-of`, `app.kubernetes.io/version`, and every key under `dokku.com/`.
+
+A deploy fails before the build starts if a stored label is not allowed, for example one set before these checks existed. Remove the key with `scheduler-k3s:labels:set` and an empty value, or with `scheduler-k3s:labels:clear`.
 
 A `ps:restart` is required after setting labels in order to have them apply to running resources.
 
@@ -1109,6 +1126,30 @@ patches:
 
 When using Kustomize with Dokku, all Kustomize-files _must_ be placed in the `config/kustomize` folder, with a `kustomization.yaml` file being the entrypoint to Kustomize. Dokku will render the helm chart to a `rendered.yaml` file, and then execute Kustomize with the `config/kustomize` folder as the context.
 
+The folder can be changed with the `kustomize-root-path` property. The value must be a relative path within the app's source, and cannot be an absolute path or contain `..`.
+
+#### Kustomize output rules
+
+Dokku checks the Kustomize output before it is applied. Resources Dokku rendered may be patched, with the following limits:
+
+- The namespace cannot be changed.
+- Labels and annotations that Dokku manages (see [Customizing Annotations and Labels](#customizing-annotations-and-labels)) cannot be added, removed or changed, including the labels on pod templates. Snippet annotations follow the `allow-snippet-annotations` property.
+- Service selectors, types, `externalIPs` and `externalName`, Deployment selectors, Ingress hosts, Traefik IngressRoute match rules, Certificate `dnsNames`, and KEDA scale targets and hosts cannot be changed.
+- Pod templates keep the pod and container `securityContext`, `hostNetwork`, `hostPID`, `hostIPC` and service account that Dokku rendered. Added volumes may use `configMap`, `secret`, `emptyDir`, `projected` or `persistentVolumeClaim` sources, and any other volume must match one Dokku rendered.
+- Secrets, ConfigMaps and PersistentVolumeClaims referenced from a pod template, including `imagePullSecrets`, must be ones Dokku already references for the app or ones added by the kustomization.
+
+Resources Dokku rendered may also be removed. New resources may be added if they are one of the following kinds: `ConfigMap`, `Secret`, `PodDisruptionBudget`, `HorizontalPodAutoscaler`, `NetworkPolicy` or `ServiceMonitor`. Added resources are placed in the app's namespace and labelled with `app.kubernetes.io/part-of: <app>`, and:
+
+- `PodDisruptionBudget`, `NetworkPolicy` and `ServiceMonitor` selectors must include `app.kubernetes.io/part-of: <app>`.
+- A `ServiceMonitor` may only select the app's namespace.
+- A `HorizontalPodAutoscaler` must target one of the app's Deployments.
+
+A deploy fails if the output breaks any of these rules. The checks can be disabled for every app by setting the global `allow-unrestricted-kustomize` property:
+
+```shell
+dokku scheduler-k3s:set --global allow-unrestricted-kustomize true
+```
+
 See the [Kustomize](https://kustomize.io/) website for more details on how to use Kustomize.
 
 ### Using kubectl remotely
@@ -1366,6 +1407,8 @@ If unspecified for any task, the default reservation will be `.1` CPU and `128Mi
 
 | Property | Scope | Default | Report flags | Description |
 | --- | --- | --- | --- | --- |
+| `allow-snippet-annotations` | global only | `false` | `--scheduler-k3s-global-allow-snippet-annotations`, `--scheduler-k3s-computed-allow-snippet-annotations` | When `true`, `nginx.ingress.kubernetes.io/*-snippet` annotations may be set with `scheduler-k3s:annotations:set` |
+| `allow-unrestricted-kustomize` | global only | `false` | `--scheduler-k3s-global-allow-unrestricted-kustomize`, `--scheduler-k3s-computed-allow-unrestricted-kustomize` | When `true`, Kustomize output is applied without the [Kustomize output rules](#kustomize-output-rules) checks |
 | `cert-issuer-kind` | app + global | `ClusterIssuer` | `--scheduler-k3s-cert-issuer-kind`, `--scheduler-k3s-global-cert-issuer-kind`, `--scheduler-k3s-computed-cert-issuer-kind` | Kind of the manually managed cert-manager issuer referenced by `cert-issuer-name`, either `Issuer` or `ClusterIssuer` |
 | `cert-issuer-name` | app + global | none | `--scheduler-k3s-cert-issuer-name`, `--scheduler-k3s-global-cert-issuer-name`, `--scheduler-k3s-computed-cert-issuer-name` | Name of a manually managed cert-manager issuer to request certificates from, taking precedence over the letsencrypt integration. Set to `false` to opt an app out of a global value |
 | `deploy-timeout` | app + global | `300s` | `--scheduler-k3s-deploy-timeout`, `--scheduler-k3s-global-deploy-timeout`, `--scheduler-k3s-computed-deploy-timeout` | Timeout for a single helm install/upgrade cycle |
@@ -1373,11 +1416,11 @@ If unspecified for any task, the default reservation will be `.1` CPU and `128Mi
 | `ingress-class` | global only | `nginx` | `--scheduler-k3s-global-ingress-class`, `--scheduler-k3s-computed-ingress-class` | IngressClass name used for app ingresses (e.g. `nginx`, `traefik`) |
 | `kube-context` | global only | none | `--scheduler-k3s-global-kube-context`, `--scheduler-k3s-computed-kube-context` | Kube context name used by helm and kubectl invocations |
 | `kubeconfig-path` | global only | `/etc/rancher/k3s/k3s.yaml` | `--scheduler-k3s-global-kubeconfig-path`, `--scheduler-k3s-computed-kubeconfig-path` | Filesystem path to the kubeconfig used to talk to the cluster |
-| `kustomize-root-path` | app + global | `config/kustomize` | `--scheduler-k3s-kustomize-root-path`, `--scheduler-k3s-global-kustomize-root-path`, `--scheduler-k3s-computed-kustomize-root-path` | Path within the app to a kustomize root applied after the helm install |
+| `kustomize-root-path` | app + global | `config/kustomize` | `--scheduler-k3s-kustomize-root-path`, `--scheduler-k3s-global-kustomize-root-path`, `--scheduler-k3s-computed-kustomize-root-path` | Relative path within the app to a kustomize root applied after the helm install |
 | `letsencrypt-email-prod` | app + global | none | `--scheduler-k3s-letsencrypt-email-prod`, `--scheduler-k3s-global-letsencrypt-email-prod`, `--scheduler-k3s-computed-letsencrypt-email-prod` | Contact email for production certificates. App-level values render a per-app namespaced Issuer; otherwise the shared production ClusterIssuer is used |
 | `letsencrypt-email-stag` | app + global | none | `--scheduler-k3s-letsencrypt-email-stag`, `--scheduler-k3s-global-letsencrypt-email-stag`, `--scheduler-k3s-computed-letsencrypt-email-stag` | Contact email for staging certificates. App-level values render a per-app namespaced Issuer; otherwise the shared staging ClusterIssuer is used |
 | `letsencrypt-server` | app + global | `prod` | `--scheduler-k3s-letsencrypt-server`, `--scheduler-k3s-global-letsencrypt-server`, `--scheduler-k3s-computed-letsencrypt-server` | ACME directory (`prod` or `staging`) used for app certificates, or `false` to disable all automatic certificate issuance |
-| `namespace` | app + global | `default` | `--scheduler-k3s-namespace`, `--scheduler-k3s-global-namespace`, `--scheduler-k3s-computed-namespace` | Kubernetes namespace into which the app's resources are installed |
+| `namespace` | app + global | `default` | `--scheduler-k3s-namespace`, `--scheduler-k3s-global-namespace`, `--scheduler-k3s-computed-namespace` | Kubernetes namespace into which the app's resources are installed. See the warning in [Changing deployment settings](#changing-deployment-settings) before changing it |
 | `network-interface` | global only | `eth0` | `--scheduler-k3s-global-network-interface`, `--scheduler-k3s-computed-network-interface` | Host network interface used by k3s |
 | `node-sysctls-image` | global only | `busybox:1.36` | `--scheduler-k3s-global-node-sysctls-image`, `--scheduler-k3s-computed-node-sysctls-image` | Image used to apply node-level sysctls, override for air-gapped clusters |
 | `node-sysctls-pause-image` | global only | `registry.k8s.io/pause:3.9` | `--scheduler-k3s-global-node-sysctls-pause-image`, `--scheduler-k3s-computed-node-sysctls-pause-image` | Image keeping the node sysctls daemonset pods running |

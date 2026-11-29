@@ -920,21 +920,21 @@ func getComputedIngressClass() string {
 	return ingressClass
 }
 
-func getIngressAnnotations(appName string, processType string) (map[string]string, error) {
-	type annotation struct {
-		annotation      string
-		getter          func(appName string) string
-		modifier        func(value string) string
-		locationSnippet func(value string) string
-		serverSnippet   func(value string) string
-	}
+// ingressNginxProperty maps an nginx property onto the ingress-nginx annotation or
+// snippet line it is rendered as
+type ingressNginxProperty struct {
+	annotation      string
+	getter          func(appName string) string
+	modifier        func(value string) string
+	locationSnippet func(value string) string
+	serverSnippet   func(value string) string
+}
 
-	locationLines := []string{}
-	serverLines := []string{}
-
+// ingressNginxProperties returns the nginx properties that are rendered into ingress annotations
+func ingressNginxProperties() map[string]ingressNginxProperty {
 	numericOnlyRegex := regexp.MustCompile("[^0-9]")
 
-	properties := map[string]annotation{
+	return map[string]ingressNginxProperty{
 		"access-log-path": {
 			getter: nginxvhosts.ComputedAccessLogPath,
 			serverSnippet: func(value string) string {
@@ -1110,7 +1110,39 @@ func getIngressAnnotations(appName string, processType string) (map[string]strin
 			},
 		},
 	}
+}
 
+// validateIngressNginxProperties checks the computed nginx property values that are
+// rendered into an app's ingress annotations
+func validateIngressNginxProperties(appName string) error {
+	properties := ingressNginxProperties()
+	keys := make([]string, 0, len(properties))
+	for key := range properties {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	for _, key := range keys {
+		propertyName := key
+		if strings.HasPrefix(key, "proxy-buffers-") {
+			propertyName = "proxy-buffers"
+		}
+
+		if err := nginxvhosts.ValidatePropertyValue(propertyName, properties[key].getter(appName)); err != nil {
+			return fmt.Errorf("Stored nginx property %s: %w", propertyName, err)
+		}
+	}
+
+	return nil
+}
+
+// getIngressAnnotations returns the annotations generated from nginx properties for
+// an app's ingress resources, merged with the custom ingress-scoped annotations
+func getIngressAnnotations(appName string, processType string) (map[string]string, error) {
+	locationLines := []string{}
+	serverLines := []string{}
+
+	properties := ingressNginxProperties()
 	annotations := map[string]string{}
 	keys := make([]string, 0, len(properties))
 	for key := range properties {
@@ -1154,7 +1186,7 @@ func getIngressAnnotations(appName string, processType string) (map[string]strin
 		annotations["nginx.ingress.kubernetes.io/server-snippet"] = serverSnippet
 	}
 
-	customAnnotations, err := getAnnotation(appName, processType, "deployment")
+	customAnnotations, err := getAnnotation(appName, processType, "ingress")
 	if err != nil {
 		return map[string]string{}, err
 	}

@@ -54,6 +54,10 @@ func CommandPreview(appName string, diffContext int, showSecrets bool, showSecre
 
 	warnMissingCertIssuer(ctx, appName)
 
+	if err := validateAppDeployInputs(appName); err != nil {
+		return err
+	}
+
 	namespace := getComputedNamespace(appName)
 	helmAgent, err := NewHelmAgent(namespace, DevNullPrinter)
 	if err != nil {
@@ -161,8 +165,9 @@ func deploymentIDFromRelease(rel *release.Release) int64 {
 
 func renderUpgradeDryRun(ctx context.Context, helmAgent *HelmAgent, chartResult BuildResult, chartRequested *chart.Chart) (string, error) {
 	kustomizeRenderer := KustomizeRenderer{
-		ReleaseName:       chartResult.ReleaseName,
 		KustomizeRootPath: chartResult.KustomizeRootPath,
+		Namespace:         chartResult.Namespace,
+		ReleaseName:       chartResult.ReleaseName,
 	}
 
 	client := action.NewUpgrade(helmAgent.Configuration)
@@ -180,8 +185,9 @@ func renderUpgradeDryRun(ctx context.Context, helmAgent *HelmAgent, chartResult 
 
 func renderInstallDryRun(ctx context.Context, helmAgent *HelmAgent, chartResult BuildResult, chartRequested *chart.Chart) (string, error) {
 	kustomizeRenderer := KustomizeRenderer{
-		ReleaseName:       chartResult.ReleaseName,
 		KustomizeRootPath: chartResult.KustomizeRootPath,
+		Namespace:         chartResult.Namespace,
+		ReleaseName:       chartResult.ReleaseName,
 	}
 
 	client := action.NewInstall(helmAgent.Configuration)

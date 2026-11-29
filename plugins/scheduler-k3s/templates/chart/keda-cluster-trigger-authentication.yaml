@@ -4,13 +4,13 @@ apiVersion: keda.sh/v1alpha1
 kind: ClusterTriggerAuthentication
 metadata:
   annotations:
-    dokku.com/managed: "true"
     {{ include "print.annotations" (dict "config" $.Values.global "key" "keda_trigger_authentication") | indent 4 }}
+    dokku.com/managed: "true"
   labels:
+    {{ include "print.labels" (dict "config" $.Values.global "key" "keda_trigger_authentication") | indent 4 }}
     app.kubernetes.io/instance: {{ $.Values.type }}
     app.kubernetes.io/name: {{ $.Values.type }}
     app.kubernetes.io/part-of: cluster
-    {{ include "print.labels" (dict "config" $.Values.global "key" "keda_trigger_authentication") | indent 4 }}
   name: {{ $.Values.type }}
 spec:
   secretTargetRef:

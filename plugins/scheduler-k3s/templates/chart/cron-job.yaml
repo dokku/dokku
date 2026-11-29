@@ -8,6 +8,8 @@ apiVersion: batch/v1
 kind: CronJob
 metadata:
   annotations:
+    {{ include "print.annotations" (dict "config" $.Values.global "key" "cronjob") | indent 4 }}
+    {{ include "print.annotations" (dict "config" $config "key" "cronjob") | indent 4 }}
     app.kubernetes.io/version: {{ $.Values.global.deployment_id | quote }}
     dokku.com/builder-type: {{ $.Values.global.image.type | quote }}
     dokku.com/cron-hash: {{ $config.cron.hash | quote }}
@@ -15,15 +17,13 @@ metadata:
     dokku.com/job-suffix: {{ $config.cron.suffix | quote }}
     dokku.com/managed: "true"
     kubectl.kubernetes.io/default-container: {{ printf "%s-cron" $.Values.global.app_name | quote }}
-    {{ include "print.annotations" (dict "config" $.Values.global "key" "cronjob") | indent 4 }}
-    {{ include "print.annotations" (dict "config" $config "key" "cronjob") | indent 4 }}
   labels:
+    {{ include "print.labels" (dict "config" $.Values.global "key" "cronjob") | indent 4 }}
+    {{ include "print.labels" (dict "config" $config "key" "cronjob") | indent 4 }}
     app.kubernetes.io/instance: {{ printf "%s-cron-%s" $.Values.global.app_name $config.cron.suffix | quote }}
     app.kubernetes.io/name: cron
     app.kubernetes.io/part-of: {{ $.Values.global.app_name | quote }}
     dokku.com/cron-hash: {{ $config.cron.hash | quote }}
-    {{ include "print.labels" (dict "config" $.Values.global "key" "cronjob") | indent 4 }}
-    {{ include "print.labels" (dict "config" $config "key" "cronjob") | indent 4 }}
   name: {{ $.Values.global.app_name }}-cron-{{ $config.cron.suffix }}
   namespace: {{ $.Values.global.namespace }}
 spec:
@@ -32,6 +32,8 @@ spec:
   jobTemplate:
     metadata:
       annotations:
+        {{ include "print.annotations" (dict "config" $.Values.global "key" "job") | indent 8 }}
+        {{ include "print.annotations" (dict "config" $config "key" "job") | indent 8 }}
         app.kubernetes.io/version: {{ $.Values.global.deployment_id | quote }}
         dokku.com/builder-type: {{ $.Values.global.image.type | quote }}
         dokku.com/cron-hash: {{ $config.cron.hash | quote }}
@@ -39,15 +41,13 @@ spec:
         dokku.com/job-suffix: {{ $config.cron.suffix | quote }}
         dokku.com/managed: "true"
         kubectl.kubernetes.io/default-container: {{ printf "%s-cron" $.Values.global.app_name | quote }}
-        {{ include "print.annotations" (dict "config" $.Values.global "key" "job") | indent 8 }}
-        {{ include "print.annotations" (dict "config" $config "key" "job") | indent 8 }}
       labels:
+        {{ include "print.labels" (dict "config" $.Values.global "key" "job") | indent 8 }}
+        {{ include "print.labels" (dict "config" $config "key" "job") | indent 8 }}
         app.kubernetes.io/instance: {{ printf "%s-cron-%s" $.Values.global.app_name $config.cron.suffix | quote }}
         app.kubernetes.io/name: cron
         app.kubernetes.io/part-of: {{ $.Values.global.app_name | quote }}
         dokku.com/cron-hash: {{ $config.cron.hash | quote }}
-        {{ include "print.labels" (dict "config" $.Values.global "key" "job") | indent 8 }}
-        {{ include "print.labels" (dict "config" $config "key" "job") | indent 8 }}
     spec:
       backoffLimit: 0
       podReplacementPolicy: Failed
@@ -56,6 +56,8 @@ spec:
       template:
         metadata:
           annotations:
+            {{ include "print.annotations" (dict "config" $.Values.global "key" "pod") | indent 12 }}
+            {{ include "print.annotations" (dict "config" $config "key" "pod") | indent 12 }}
             app.kubernetes.io/version: {{ $.Values.global.deployment_id | quote }}
             dokku.com/builder-type: {{ $.Values.global.image.type | quote }}
             dokku.com/cron-hash: {{ $config.cron.hash | quote }}
@@ -63,15 +65,13 @@ spec:
             dokku.com/job-suffix: {{ $config.cron.suffix | quote }}
             dokku.com/managed: "true"
             kubectl.kubernetes.io/default-container: {{ printf "%s-cron" $.Values.global.app_name | quote }}
-            {{ include "print.annotations" (dict "config" $.Values.global "key" "pod") | indent 12 }}
-            {{ include "print.annotations" (dict "config" $config "key" "pod") | indent 12 }}
           labels:
+            {{ include "print.labels" (dict "config" $.Values.global "key" "pod") | indent 12 }}
+            {{ include "print.labels" (dict "config" $config "key" "pod") | indent 12 }}
             app.kubernetes.io/instance: {{ printf "%s-cron-%s" $.Values.global.app_name $config.cron.suffix | quote }}
             app.kubernetes.io/name: cron
             app.kubernetes.io/part-of: {{ $.Values.global.app_name | quote }}
             dokku.com/cron-hash: {{ $config.cron.hash | quote }}
-            {{ include "print.labels" (dict "config" $.Values.global "key" "pod") | indent 12 }}
-            {{ include "print.labels" (dict "config" $config "key" "pod") | indent 12 }}
         spec:
           {{- if and (hasKey $.Values.global "security_context") $.Values.global.security_context.sysctls }}
           securityContext:

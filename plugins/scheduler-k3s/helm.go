@@ -286,8 +286,9 @@ func (h *HelmAgent) InstallChart(ctx context.Context, input ChartInput) error {
 	}
 
 	kustomizeRenderer := KustomizeRenderer{
-		ReleaseName:       input.ReleaseName,
 		KustomizeRootPath: input.KustomizeRootPath,
+		Namespace:         namespace,
+		ReleaseName:       input.ReleaseName,
 	}
 
 	client := action.NewInstall(h.Configuration)
@@ -418,8 +419,9 @@ func (h *HelmAgent) UpgradeChart(ctx context.Context, input ChartInput) error {
 	}
 
 	kustomizeRenderer := KustomizeRenderer{
-		ReleaseName:       input.ReleaseName,
 		KustomizeRootPath: input.KustomizeRootPath,
+		Namespace:         namespace,
+		ReleaseName:       input.ReleaseName,
 	}
 
 	client := action.NewUpgrade(h.Configuration)
@@ -504,7 +506,10 @@ type KustomizeRenderer struct {
 	// KustomizeRootPath is the path to the kustomize root path to use
 	KustomizeRootPath string
 
-	// ReleaseName is the name of the release to kustomize
+	// Namespace is the namespace the release is installed into
+	Namespace string
+
+	// ReleaseName is the name of the release to kustomize, which is also the app name
 	ReleaseName string
 }
 
@@ -551,6 +556,21 @@ func (p *KustomizeRenderer) Run(renderedManifests *bytes.Buffer) (*bytes.Buffer,
 	}
 
 	resources, err := m.AsYaml()
+	if err != nil {
+		return nil, err
+	}
+
+	if getGlobalAllowUnrestrictedKustomize() {
+		return bytes.NewBuffer(resources), nil
+	}
+
+	resources, err = validateKustomizeOutput(KustomizeValidationInput{
+		AppName:       p.ReleaseName,
+		Namespace:     p.Namespace,
+		Rendered:      renderedManifests.Bytes(),
+		Output:        resources,
+		AllowSnippets: getGlobalAllowSnippetAnnotations(),
+	})
 	if err != nil {
 		return nil, err
 	}

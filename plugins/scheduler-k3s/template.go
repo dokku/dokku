@@ -550,6 +550,7 @@ func templateKubernetesJob(input Job) (batchv1.Job, error) {
 
 	podAnnotations := annotations
 	podAnnotations["kubectl.kubernetes.io/default-container"] = fmt.Sprintf("%s-%s", input.AppName, input.ProcessType)
+	dokkuAnnotations := maps.Clone(annotations)
 
 	globalAnnotations, err := getGlobalAnnotations(input.AppName)
 	if err != nil {
@@ -572,6 +573,8 @@ func templateKubernetesJob(input Job) (batchv1.Job, error) {
 	for key, value := range processAnnotations.PodAnnotations {
 		podAnnotations[key] = value
 	}
+	maps.Copy(annotations, dokkuAnnotations)
+	maps.Copy(podAnnotations, dokkuAnnotations)
 
 	securityContext := input.SecurityContext.ToCoreV1SecurityContext()
 
