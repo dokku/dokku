@@ -7,7 +7,7 @@ setup() {
 }
 
 teardown() {
-  for prop in allow-snippet-annotations cert-issuer-kind cert-issuer-name deploy-timeout image-pull-secrets ingress-class kubeconfig-path kube-context kustomize-root-path namespace network-interface node-sysctls-image node-sysctls-pause-image rollback-on-failure shm-size token; do
+  for prop in allow-snippet-annotations allow-unrestricted-kustomize cert-issuer-kind cert-issuer-name deploy-timeout image-pull-secrets ingress-class kubeconfig-path kube-context kustomize-root-path namespace network-interface node-sysctls-image node-sysctls-pause-image rollback-on-failure shm-size token; do
     dokku scheduler-k3s:set --global "$prop" >/dev/null 2>/dev/null || true
   done
   global_teardown
@@ -253,7 +253,7 @@ assert_k3s_global_unset_set() {
   run /bin/bash -c "dokku apps:create $TEST_APP"
   assert_success
 
-  for prop in allow-snippet-annotations; do
+  for prop in allow-snippet-annotations allow-unrestricted-kustomize; do
     run /bin/bash -c "dokku scheduler-k3s:report --global --format json | jq -r '.\"scheduler-k3s-computed-$prop\"'"
     assert_success
     assert_output "false"
@@ -276,4 +276,20 @@ assert_k3s_global_unset_set() {
     run /bin/bash -c "dokku scheduler-k3s:set --global $prop"
     assert_success
   done
+}
+
+@test "(scheduler-k3s:set) kustomize-root-path must stay within the app" {
+  run /bin/bash -c "dokku apps:create $TEST_APP"
+  assert_success
+
+  run /bin/bash -c "dokku scheduler-k3s:set $TEST_APP kustomize-root-path ../other"
+  assert_failure
+  assert_output_contains "Invalid kustomize-root-path ../other: must not contain .."
+
+  run /bin/bash -c "dokku scheduler-k3s:set --global kustomize-root-path /etc/kustomize"
+  assert_failure
+  assert_output_contains "Invalid kustomize-root-path /etc/kustomize: must be a relative path"
+
+  run /bin/bash -c "dokku scheduler-k3s:set $TEST_APP kustomize-root-path deploy/kustomize"
+  assert_success
 }

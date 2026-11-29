@@ -1512,8 +1512,12 @@ func CommandSet(appName string, property string, value string) error {
 	}
 
 	switch property {
-	case "allow-snippet-annotations":
+	case "allow-snippet-annotations", "allow-unrestricted-kustomize":
 		if err := validateBooleanProperty(property, value); err != nil {
+			return err
+		}
+	case "kustomize-root-path":
+		if err := validateKustomizeRootPath(value); err != nil {
 			return err
 		}
 	case "cert-issuer-kind":

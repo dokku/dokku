@@ -1123,6 +1123,30 @@ patches:
 
 When using Kustomize with Dokku, all Kustomize-files _must_ be placed in the `config/kustomize` folder, with a `kustomization.yaml` file being the entrypoint to Kustomize. Dokku will render the helm chart to a `rendered.yaml` file, and then execute Kustomize with the `config/kustomize` folder as the context.
 
+The folder can be changed with the `kustomize-root-path` property. The value must be a relative path within the app's source, and cannot be an absolute path or contain `..`.
+
+#### Kustomize output rules
+
+Dokku checks the Kustomize output before it is applied. Resources Dokku rendered may be patched, with the following limits:
+
+- The namespace cannot be changed.
+- Labels and annotations that Dokku manages (see [Customizing Annotations and Labels](#customizing-annotations-and-labels)) cannot be added, removed or changed, including the labels on pod templates. Snippet annotations follow the `allow-snippet-annotations` property.
+- Service selectors, types, `externalIPs` and `externalName`, Deployment selectors, Ingress hosts, Traefik IngressRoute match rules, Certificate `dnsNames`, and KEDA scale targets and hosts cannot be changed.
+- Pod templates keep the pod and container `securityContext`, `hostNetwork`, `hostPID`, `hostIPC` and service account that Dokku rendered. Added volumes may use `configMap`, `secret`, `emptyDir`, `projected` or `persistentVolumeClaim` sources, and any other volume must match one Dokku rendered.
+- Secrets, ConfigMaps and PersistentVolumeClaims referenced from a pod template, including `imagePullSecrets`, must be ones Dokku already references for the app or ones added by the kustomization.
+
+Resources Dokku rendered may also be removed. New resources may be added if they are one of the following kinds: `ConfigMap`, `Secret`, `PodDisruptionBudget`, `HorizontalPodAutoscaler`, `NetworkPolicy` or `ServiceMonitor`. Added resources are placed in the app's namespace and labelled with `app.kubernetes.io/part-of: <app>`, and:
+
+- `PodDisruptionBudget`, `NetworkPolicy` and `ServiceMonitor` selectors must include `app.kubernetes.io/part-of: <app>`.
+- A `ServiceMonitor` may only select the app's namespace.
+- A `HorizontalPodAutoscaler` must target one of the app's Deployments.
+
+A deploy fails if the output breaks any of these rules. The checks can be disabled for every app by setting the global `allow-unrestricted-kustomize` property:
+
+```shell
+dokku scheduler-k3s:set --global allow-unrestricted-kustomize true
+```
+
 See the [Kustomize](https://kustomize.io/) website for more details on how to use Kustomize.
 
 ### Using kubectl remotely
@@ -1381,6 +1405,7 @@ If unspecified for any task, the default reservation will be `.1` CPU and `128Mi
 | Property | Scope | Default | Report flags | Description |
 | --- | --- | --- | --- | --- |
 | `allow-snippet-annotations` | global only | `false` | `--scheduler-k3s-global-allow-snippet-annotations`, `--scheduler-k3s-computed-allow-snippet-annotations` | When `true`, `nginx.ingress.kubernetes.io/*-snippet` annotations may be set with `scheduler-k3s:annotations:set` |
+| `allow-unrestricted-kustomize` | global only | `false` | `--scheduler-k3s-global-allow-unrestricted-kustomize`, `--scheduler-k3s-computed-allow-unrestricted-kustomize` | When `true`, Kustomize output is applied without the [Kustomize output rules](#kustomize-output-rules) checks |
 | `cert-issuer-kind` | app + global | `ClusterIssuer` | `--scheduler-k3s-cert-issuer-kind`, `--scheduler-k3s-global-cert-issuer-kind`, `--scheduler-k3s-computed-cert-issuer-kind` | Kind of the manually managed cert-manager issuer referenced by `cert-issuer-name`, either `Issuer` or `ClusterIssuer` |
 | `cert-issuer-name` | app + global | none | `--scheduler-k3s-cert-issuer-name`, `--scheduler-k3s-global-cert-issuer-name`, `--scheduler-k3s-computed-cert-issuer-name` | Name of a manually managed cert-manager issuer to request certificates from, taking precedence over the letsencrypt integration. Set to `false` to opt an app out of a global value |
 | `deploy-timeout` | app + global | `300s` | `--scheduler-k3s-deploy-timeout`, `--scheduler-k3s-global-deploy-timeout`, `--scheduler-k3s-computed-deploy-timeout` | Timeout for a single helm install/upgrade cycle |
@@ -1388,7 +1413,7 @@ If unspecified for any task, the default reservation will be `.1` CPU and `128Mi
 | `ingress-class` | global only | `nginx` | `--scheduler-k3s-global-ingress-class`, `--scheduler-k3s-computed-ingress-class` | IngressClass name used for app ingresses (e.g. `nginx`, `traefik`) |
 | `kube-context` | global only | none | `--scheduler-k3s-global-kube-context`, `--scheduler-k3s-computed-kube-context` | Kube context name used by helm and kubectl invocations |
 | `kubeconfig-path` | global only | `/etc/rancher/k3s/k3s.yaml` | `--scheduler-k3s-global-kubeconfig-path`, `--scheduler-k3s-computed-kubeconfig-path` | Filesystem path to the kubeconfig used to talk to the cluster |
-| `kustomize-root-path` | app + global | `config/kustomize` | `--scheduler-k3s-kustomize-root-path`, `--scheduler-k3s-global-kustomize-root-path`, `--scheduler-k3s-computed-kustomize-root-path` | Path within the app to a kustomize root applied after the helm install |
+| `kustomize-root-path` | app + global | `config/kustomize` | `--scheduler-k3s-kustomize-root-path`, `--scheduler-k3s-global-kustomize-root-path`, `--scheduler-k3s-computed-kustomize-root-path` | Relative path within the app to a kustomize root applied after the helm install |
 | `letsencrypt-email-prod` | app + global | none | `--scheduler-k3s-letsencrypt-email-prod`, `--scheduler-k3s-global-letsencrypt-email-prod`, `--scheduler-k3s-computed-letsencrypt-email-prod` | Contact email for production certificates. App-level values render a per-app namespaced Issuer; otherwise the shared production ClusterIssuer is used |
 | `letsencrypt-email-stag` | app + global | none | `--scheduler-k3s-letsencrypt-email-stag`, `--scheduler-k3s-global-letsencrypt-email-stag`, `--scheduler-k3s-computed-letsencrypt-email-stag` | Contact email for staging certificates. App-level values render a per-app namespaced Issuer; otherwise the shared staging ClusterIssuer is used |
 | `letsencrypt-server` | app + global | `prod` | `--scheduler-k3s-letsencrypt-server`, `--scheduler-k3s-global-letsencrypt-server`, `--scheduler-k3s-computed-letsencrypt-server` | ACME directory (`prod` or `staging`) used for app certificates, or `false` to disable all automatic certificate issuance |

@@ -114,7 +114,8 @@ func validateMetadataKey(field metadataField, key string, value string, allowSni
 
 // globalOnlyProperties lists scheduler-k3s properties that cannot be set on an app
 var globalOnlyProperties = map[string]bool{
-	"allow-snippet-annotations": true,
+	"allow-snippet-annotations":    true,
+	"allow-unrestricted-kustomize": true,
 }
 
 // validateBooleanProperty checks that a property value is empty, true or false
@@ -190,6 +191,10 @@ func validateAppDeployInputs(appName string) error {
 	}
 
 	if err := validateIngressNginxProperties(appName); err != nil {
+		return err
+	}
+
+	if err := validateKustomizeRootPath(getComputedKustomizeRootPath(appName)); err != nil {
 		return err
 	}
 
