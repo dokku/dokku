@@ -920,6 +920,8 @@ func getComputedIngressClass() string {
 	return ingressClass
 }
 
+// getIngressAnnotations returns the annotations generated from nginx properties for
+// an app's ingress resources, merged with the custom ingress-scoped annotations
 func getIngressAnnotations(appName string, processType string) (map[string]string, error) {
 	type annotation struct {
 		annotation      string
@@ -1154,7 +1156,7 @@ func getIngressAnnotations(appName string, processType string) (map[string]strin
 		annotations["nginx.ingress.kubernetes.io/server-snippet"] = serverSnippet
 	}
 
-	customAnnotations, err := getAnnotation(appName, processType, "deployment")
+	customAnnotations, err := getAnnotation(appName, processType, "ingress")
 	if err != nil {
 		return map[string]string{}, err
 	}

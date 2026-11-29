@@ -246,6 +246,11 @@ teardown() {
   echo "status: $status"
   assert_success
 
+  run /bin/bash -c "dokku scheduler-k3s:annotations:set $TEST_APP --resource-type ingress test.dokku.com/resource-type ingress"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
   run /bin/bash -c "dokku git:sync --build $TEST_APP https://github.com/dokku/smoke-test-app.git"
   echo "output: $output"
   echo "status: $status"
@@ -264,6 +269,12 @@ teardown() {
   echo "status: $status"
   assert_success
   assert_output "pod"
+
+  run /bin/bash -c "kubectl get ingress -l app.kubernetes.io/part-of=$TEST_APP -o json | jq -r '.items[0].metadata.annotations.\"test.dokku.com/resource-type\"'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "ingress"
 
   run /bin/bash -c "kubectl get cronjob -o json | jq -r '.items[0].metadata.annotations.\"test.dokku.com/resource-type\"'"
   echo "output: $output"
