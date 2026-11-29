@@ -396,12 +396,9 @@ func AppNginxServiceCommand(appName string) string {
 	return common.PropertyGet("nginx", appName, "nginx-service-command")
 }
 
+// ComputedNginxServiceCommand returns the nginx service command, which is only
+// read from the global scope
 func ComputedNginxServiceCommand(appName string) string {
-	appValue := AppNginxServiceCommand(appName)
-	if appValue != "" {
-		return appValue
-	}
-
 	return GlobalNginxServiceCommand()
 }
 

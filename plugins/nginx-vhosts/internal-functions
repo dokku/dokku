@@ -1007,6 +1007,10 @@ fn-nginx-vhosts-nginx-init-cmd() {
   declare CMD="$1"
 
   local NGINX_SERVICE_COMMAND="$(fn-nginx-computed-nginx-service-command "$APP")"
+  if [[ -n "$APP" ]] && [[ -n "$(fn-nginx-nginx-service-command "$APP")" ]]; then
+    dokku_log_warn "Ignoring app-level nginx-service-command for $APP, the property can only be set globally"
+  fi
+
   if [[ -n "$NGINX_SERVICE_COMMAND" ]]; then
     "$NGINX_SERVICE_COMMAND" $CMD
     return

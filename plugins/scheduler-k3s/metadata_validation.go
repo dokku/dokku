@@ -189,5 +189,9 @@ func validateAppDeployInputs(appName string) error {
 		return err
 	}
 
+	if err := validateIngressNginxProperties(appName); err != nil {
+		return err
+	}
+
 	return nil
 }

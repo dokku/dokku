@@ -14,9 +14,18 @@ func main() {
 	appName := args.String("app", "", "app: the app to inspect")
 	global := args.Bool("global", false, "global: inspect global property")
 	computed := args.Bool("computed", false, "computed: inspect computed property")
+	validate := args.Bool("validate", false, "validate: check a property value")
 	err := args.Parse(os.Args[1:])
 	if err != nil {
 		os.Exit(1)
+	}
+
+	if *validate {
+		if err := nginx_vhosts.ValidatePropertyValue(args.Arg(0), args.Arg(1)); err != nil {
+			fmt.Fprintln(os.Stderr, err.Error())
+			os.Exit(1)
+		}
+		return
 	}
 
 	property := args.Arg(0)
