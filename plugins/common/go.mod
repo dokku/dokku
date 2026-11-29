@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	github.com/alexellis/go-execute/v2 v2.2.1
+	github.com/distribution/reference v0.6.0
 	github.com/fatih/color v1.19.0
 	github.com/hashicorp/go-multierror v1.1.1
 	github.com/melbahja/goph v1.5.2
@@ -24,6 +25,7 @@ require (
 	github.com/kr/fs v0.1.0 // indirect
 	github.com/mattn/go-colorable v0.1.14 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
+	github.com/opencontainers/go-digest v1.0.0 // indirect
 	github.com/otiai10/mint v1.6.3 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/pkg/sftp v1.13.11 // indirect

@@ -35,6 +35,10 @@ func main() {
 	case "deployed-app-repository":
 		appName := flag.Arg(0)
 		err = registry.TriggerDeployedAppRepository(appName)
+	case "image-repo-owner":
+		image := flag.Arg(0)
+		appName := flag.Arg(1)
+		err = registry.TriggerImageRepoOwner(image, appName)
 	case "install":
 		err = registry.TriggerInstall()
 	case "post-create":
@@ -51,6 +55,9 @@ func main() {
 	case "post-delete":
 		appName := flag.Arg(0)
 		err = registry.TriggerPostDelete(appName)
+	case "pre-build":
+		appName := flag.Arg(1)
+		err = registry.TriggerPreBuild(appName)
 	case "post-release-builder":
 		appName := flag.Arg(1)
 		image := flag.Arg(2)

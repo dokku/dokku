@@ -47,6 +47,21 @@ func main() {
 		source := flag.Arg(3)
 		destination := flag.Arg(4)
 		err = common.CopyFromImage(appName, image, source, destination)
+	case "image-archive-retag":
+		appName := flag.Arg(1)
+		image := flag.Arg(2)
+		if err = common.VerifyAppName(appName); err != nil {
+			break
+		}
+		var result common.ImageArchiveRetagResult
+		result, err = common.ImageArchiveRetag(common.ImageArchiveRetagInput{
+			AppName:        appName,
+			RequestedImage: image,
+			Archive:        os.Stdin,
+		})
+		if err == nil {
+			fmt.Println(result.Tag)
+		}
 	case "docker-cleanup":
 		appName := flag.Arg(1)
 		force := common.ToBool(flag.Arg(2))

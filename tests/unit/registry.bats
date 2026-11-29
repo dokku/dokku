@@ -1011,6 +1011,46 @@ teardown() {
   assert_output "true"
 }
 
+@test "(registry:set) image-repo cannot use another app's image repository" {
+  local OTHER_APP="other-registry-app"
+  run /bin/bash -c "dokku apps:create $OTHER_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku registry:set $TEST_APP image-repo dokku/$OTHER_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "belongs to another app"
+
+  run /bin/bash -c "dokku registry:set $OTHER_APP image-repo myorg/$OTHER_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku registry:set $TEST_APP image-repo-template 'myorg/{{ .AppName }}'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku registry:set $TEST_APP image-repo myorg/$OTHER_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "belongs to another app"
+
+  run /bin/bash -c "dokku registry:set $TEST_APP image-repo myorg/$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku --force apps:destroy $OTHER_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+}
+
 fake_registry_auth() {
   declare desc="base64 encodes a username and password as docker stores them"
   declare USERNAME="$1" PASSWORD="$2"

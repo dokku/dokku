@@ -429,6 +429,24 @@ cron_run_wrapper() {
   mv -f "$APP_REPO_DIR/app-cron.json" "$APP_REPO_DIR/app.json"
 }
 
+@test "(builder-dockerfile) build options do not add image tags" {
+  run /bin/bash -c "dokku docker-options:add $TEST_APP build '--tag dokku-test/extra-$TEST_APP:latest'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run deploy_app dockerfile dokku@$DOKKU_DOMAIN:$TEST_APP
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "docker image inspect dokku-test/extra-$TEST_APP:latest"
+  echo "output: $output"
+  echo "status: $status"
+  docker image rm "dokku-test/extra-$TEST_APP:latest" &>/dev/null || true
+  assert_failure
+}
+
 failing_build_callback() {
   local APP="$1"
   local APP_REPO_DIR="$2"

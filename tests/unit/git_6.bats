@@ -174,7 +174,8 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output "dokku-test/$TEST_APP:latest"
+  assert_equal "$(echo "$output" | grep -cxE "dokku/$TEST_APP:load-[0-9a-f]{12}")" "1"
+  local FIRST_SOURCE_IMAGE="$output"
 
   run /bin/bash -c "dokku config:set --no-restart $TEST_APP FAIL_ON_STARTUP=true"
   echo "output: $output"
@@ -190,7 +191,7 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output "dokku-test/$TEST_APP:latest"
+  assert_output "$FIRST_SOURCE_IMAGE"
 
   run /bin/bash -c "dokku config:set --no-restart $TEST_APP FAIL_ON_STARTUP=false"
   echo "output: $output"
@@ -207,12 +208,12 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output "dokku-test/$TEST_APP:v2"
+  assert_equal "$(echo "$output" | grep -cxE "dokku/$TEST_APP:load-[0-9a-f]{12}")" "1"
+  assert_not_equal "$output" "$FIRST_SOURCE_IMAGE"
 }
 
 @test "(git) git:load-image [onbuild]" {
-  local TMP=$(mktemp -d "/tmp/${DOKKU_DOMAIN}.XXXXX")
-  trap 'popd &>/dev/null || true; rm -rf "$TMP"' INT TERM
+  local TMP="/var/lib/dokku/data/git/$TEST_APP/build-dir"
 
   run /bin/bash -c "dokku storage:mount $TEST_APP /var/run/docker.sock:/var/run/docker.sock"
   echo "output: $output"
@@ -309,5 +310,5 @@ EOF
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output_contains "linuxserver/foldingathome:7.6.21"
+  assert_output_contains "dokku/$TEST_APP:load-"
 }

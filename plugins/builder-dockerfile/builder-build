@@ -238,15 +238,6 @@ trigger-builder-dockerfile-builder-build() {
         DOCKERFILE_ARGS+=("--ssh" "${1#--ssh=}")
         shift 1
         ;;
-      --tag)
-        DOCKERFILE_ARGS+=("--tag")
-        DOCKERFILE_ARGS+=("$2")
-        shift 2
-        ;;
-      --tag=*)
-        DOCKERFILE_ARGS+=("--tag" "${1#--tag=}")
-        shift 1
-        ;;
       --target)
         DOCKERFILE_ARGS+=("--target")
         DOCKERFILE_ARGS+=("$2")

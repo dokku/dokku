@@ -223,6 +223,26 @@ func CommandReport(appName string, format string, infoFlag string) error {
 
 // CommandSet set or clear a registry property for an app
 func CommandSet(appName string, property string, value string) error {
+	if appName != "--global" && strings.TrimSpace(value) != "" {
+		imageRepo := ""
+		switch property {
+		case "image-repo":
+			imageRepo = strings.TrimSpace(value)
+		case "image-repo-template":
+			rendered, err := renderImageRepoTemplate(strings.TrimSpace(value), appName)
+			if err != nil {
+				return err
+			}
+			imageRepo = rendered
+		}
+
+		if imageRepo != "" {
+			if err := validateImageRepositoryForApp(appName, getRegistryServerForApp(appName)+imageRepo); err != nil {
+				return err
+			}
+		}
+	}
+
 	common.CommandPropertySet("registry", appName, property, value, DefaultProperties, GlobalProperties)
 	return nil
 }

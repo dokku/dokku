@@ -17,6 +17,7 @@ trigger-git-post-app-rename-setup() {
   popd &>/dev/null || pushd "/tmp" >/dev/null
 
   fn-git-create-hook "$NEW_APP"
+  fn-git-move-build-dir "$OLD_APP" "$NEW_APP"
 }
 
 trigger-git-post-app-rename-setup "$@"

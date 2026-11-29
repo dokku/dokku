@@ -180,6 +180,8 @@ The following are the values that should be used for common remote servers:
 
 By default, Dokku uses the value `dokku/$APP_NAME` as the image repository that is pushed and deployed. For certain registries, the `dokku` namespace may not be available to your user. In these cases, the value can be set by changing the value of the `image-repo` property via the `registry:set` command.
 
+Each app must use its own image repository. An `image-repo` - whether set directly or rendered from an `image-repo-template` - that matches the `dokku/$APP_NAME` repository of another app, or the image repository another app pushes to on the same registry server, is rejected by `registry:set`, and fails the next build of the app.
+
 ```shell
 dokku registry:set node-js-app image-repo my-awesome-prefix/node-js-app
 ```

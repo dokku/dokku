@@ -4,6 +4,7 @@ set -eo pipefail
 source "$PLUGIN_CORE_AVAILABLE_PATH/common/functions"
 source "$PLUGIN_CORE_AVAILABLE_PATH/common/property-functions"
 source "$PLUGIN_AVAILABLE_PATH/config/functions"
+source "$PLUGIN_AVAILABLE_PATH/git/internal-functions"
 
 trigger-git-install() {
   declare desc="installs the git plugin"
@@ -13,8 +14,18 @@ trigger-git-install() {
   chown -R "${DOKKU_SYSTEM_USER}:${DOKKU_SYSTEM_GROUP}" "${DOKKU_LIB_ROOT}/data/git"
 
   fn-plugin-property-setup "git"
+  migrate_build_dirs "$@"
   migrate_git_vars_0_12_0 "$@"
   migrate_netrc_permissions "$@"
+}
+
+migrate_build_dirs() {
+  declare desc="creates the default build directory for existing apps"
+  local app
+
+  for app in $(dokku_apps "false" 2>/dev/null); do
+    fn-git-ensure-build-dir "$app"
+  done
 }
 
 migrate_netrc_permissions() {

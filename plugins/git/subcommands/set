@@ -9,13 +9,17 @@ cmd-git-set() {
   declare cmd="git:set"
   [[ "$1" == "$cmd" ]] && shift 1
   declare APP="$1" KEY="$2" VALUE="$3"
-  local VALID_KEYS=("archive-max-files" "archive-max-size" "deploy-branch" "keep-git-dir" "rev-env-var" "source-image")
+  local VALID_KEYS=("archive-max-files" "archive-max-size" "build-dir-allowed-paths" "deploy-branch" "keep-git-dir" "rev-env-var")
   [[ "$APP" == "--global" ]] || verify_app_name "$APP"
 
   [[ -z "$KEY" ]] && dokku_log_fail "No key specified"
 
   if ! fn-in-array "$KEY" "${VALID_KEYS[@]}"; then
-    dokku_log_fail "Invalid key specified, valid keys include: archive-max-files, archive-max-size, deploy-branch, keep-git-dir, rev-env-var, source-image"
+    dokku_log_fail "Invalid key specified, valid keys include: archive-max-files, archive-max-size, build-dir-allowed-paths, deploy-branch, keep-git-dir, rev-env-var"
+  fi
+
+  if [[ "$KEY" == "build-dir-allowed-paths" ]] && [[ "$APP" != "--global" ]]; then
+    dokku_log_fail "The build-dir-allowed-paths property can only be set globally"
   fi
 
   if [[ -n "$VALUE" ]]; then
