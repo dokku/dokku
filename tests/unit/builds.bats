@@ -200,6 +200,19 @@ EOF
   assert_output "3"
 }
 
+@test "(builds) [lock] a malformed inherited build id is replaced" {
+  run /bin/bash -c "sudo -u dokku env PLUGIN_PATH=$PLUGIN_PATH PLUGIN_AVAILABLE_PATH=$PLUGIN_AVAILABLE_PATH PLUGIN_ENABLED_PATH=$PLUGIN_ENABLED_PATH PLUGIN_CORE_AVAILABLE_PATH=$PLUGIN_CORE_AVAILABLE_PATH DOKKU_LIB_ROOT=$DOKKU_LIB_ROOT DOKKU_BUILD_ID=Bad.Id bash -c 'source $PLUGIN_CORE_AVAILABLE_PATH/common/functions; acquire_app_deploy_lock $TEST_APP exclusive; echo \"build-id=\$DOKKU_BUILD_ID\"'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_not_contains "build-id=Bad.Id"
+
+  run grep -cE '^build-id=[a-z0-9][a-z0-9-]*$' <<<"$output"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "1"
+}
+
 @test "(builds:list --kind=build) filters to build-kind records" {
   write_finished_record "$TEST_APP" "b1" "succeeded" "git-hook" 1001 "build"
   write_finished_record "$TEST_APP" "d1" "succeeded" "ps:restart" 1002 "deploy"
@@ -313,6 +326,14 @@ EOF
   assert_output_contains "\"log_path\":"
 }
 
+@test "(builds:info) rejects a malformed build id" {
+  run /bin/bash -c "dokku builds:info $TEST_APP bad.id"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid build id"
+}
+
 @test "(builds:cancel) returns 0 with a friendly message when no lock is present" {
   run /bin/bash -c "dokku builds:cancel $TEST_APP"
   echo "output: $output"
@@ -365,6 +386,14 @@ EOF
   echo "status: $status"
   assert_success
   assert_output_contains "build log line"
+}
+
+@test "(builds:output) rejects a malformed build id" {
+  run /bin/bash -c "dokku builds:output $TEST_APP bad.id"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid build id"
 }
 
 @test "(builds:prune) prunes an app's records to retention" {

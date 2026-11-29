@@ -1067,6 +1067,23 @@ fn-build-capture-app-name() {
   done
 }
 
+dokku_ensure_build_id() {
+  declare desc="ensure DOKKU_BUILD_ID holds a well-formed build id, generating one when needed"
+  if [[ -n "$DOKKU_BUILD_ID" ]] && [[ ! "$DOKKU_BUILD_ID" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+    DOKKU_BUILD_ID=""
+  fi
+
+  if [[ -z "$DOKKU_BUILD_ID" ]]; then
+    DOKKU_BUILD_ID="$(plugn trigger builds-generate-id 2>/dev/null)"
+  fi
+
+  if [[ ! "$DOKKU_BUILD_ID" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+    DOKKU_BUILD_ID="pid-${DOKKU_PID}"
+  fi
+
+  export DOKKU_BUILD_ID
+}
+
 dokku_setup_build_capture() {
   declare desc="generate a build-id, write a record, and redirect output to log + journald"
   declare APP="$1" SOURCE="${2:-unknown}"
@@ -1075,13 +1092,7 @@ dokku_setup_build_capture() {
     return 0
   fi
   export DOKKU_REDIRECT_OUTPUT=true
-  if [[ -z "$DOKKU_BUILD_ID" ]]; then
-    DOKKU_BUILD_ID="$(plugn trigger builds-generate-id 2>/dev/null)"
-    if [[ -z "$DOKKU_BUILD_ID" ]]; then
-      DOKKU_BUILD_ID="pid-${DOKKU_PID}"
-    fi
-    export DOKKU_BUILD_ID
-  fi
+  dokku_ensure_build_id
   export DOKKU_BUILD_SOURCE="$SOURCE"
   local DIR="$DOKKU_LIB_ROOT/data/builds/$APP"
   local LOG="$DIR/${DOKKU_BUILD_ID}.log"
@@ -1140,14 +1151,7 @@ acquire_app_deploy_lock() {
   local APP="$1"
   local LOCK_TYPE="${2:-waiting}"
 
-  if [[ -z "$DOKKU_BUILD_ID" ]]; then
-    DOKKU_BUILD_ID="$(plugn trigger builds-generate-id 2>/dev/null)"
-    if [[ -z "$DOKKU_BUILD_ID" ]]; then
-      DOKKU_BUILD_ID="pid-${DOKKU_PID}"
-    fi
-    export DOKKU_BUILD_ID
-  fi
-
+  dokku_ensure_build_id
   acquire_app_advisory_lock "$APP" "$LOCK_TYPE"
   trap "release_app_deploy_lock '$APP' \"\$?\"" EXIT
 }

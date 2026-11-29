@@ -233,6 +233,9 @@ func CommandInfo(appName, buildID, format string) error {
 	if buildID == "" {
 		return errors.New("Please specify a build id")
 	}
+	if err := ValidateBuildID(buildID); err != nil {
+		return err
+	}
 
 	b, err := ReadBuild(appName, buildID)
 	if err != nil {
@@ -393,6 +396,10 @@ func CommandOutput(appName, buildID string) error {
 			common.LogInfo1("No matching app deploy found")
 			return nil
 		}
+	}
+
+	if err := ValidateBuildID(buildID); err != nil {
+		return err
 	}
 
 	logPath := LogPathFor(appName, buildID)

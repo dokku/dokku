@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,7 +31,20 @@ var (
 	GlobalProperties = map[string]bool{
 		"retention": true,
 	}
+
+	// buildIDPattern matches the ids produced by GenerateBuildID as well as
+	// the pid-based fallback used when an id cannot be generated
+	buildIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 )
+
+// ValidateBuildID returns an error when the build id is not made up of
+// lowercase letters, digits and hyphens, starting with a letter or digit
+func ValidateBuildID(buildID string) error {
+	if !buildIDPattern.MatchString(buildID) {
+		return fmt.Errorf("Invalid build id %q", buildID)
+	}
+	return nil
+}
 
 // BuildKind represents whether a record is a full build or a deploy-only run.
 type BuildKind string
@@ -232,6 +246,10 @@ func LogPathFor(appName, buildID string) string {
 
 // WriteBuild writes a Build record to disk. It creates the data dir as needed.
 func WriteBuild(b Build) error {
+	if err := ValidateBuildID(b.ID); err != nil {
+		return err
+	}
+
 	if err := os.MkdirAll(AppDataDir(b.App), 0755); err != nil {
 		return fmt.Errorf("create builds data dir: %w", err)
 	}
@@ -255,6 +273,10 @@ func WriteBuild(b Build) error {
 // record does not exist.
 func ReadBuild(appName, buildID string) (Build, error) {
 	var b Build
+	if err := ValidateBuildID(buildID); err != nil {
+		return b, err
+	}
+
 	body, err := os.ReadFile(RecordPath(appName, buildID))
 	if err != nil {
 		return b, err
@@ -461,6 +483,11 @@ func DiscardBuild(appName, buildID string) error {
 }
 
 func removeBuildFiles(appName, buildID string) {
+	if err := ValidateBuildID(buildID); err != nil {
+		common.LogWarn(fmt.Sprintf("Could not remove build files for %s: %s", appName, err))
+		return
+	}
+
 	if err := os.Remove(RecordPath(appName, buildID)); err != nil && !os.IsNotExist(err) {
 		common.LogWarn(fmt.Sprintf("Could not remove build record %s/%s: %s", appName, buildID, err))
 	}

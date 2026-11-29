@@ -2,6 +2,7 @@ package builds
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -724,4 +725,129 @@ func TestCommandOutputMissingLogWithRecordDoesNotClaimUnknown(t *testing.T) {
 	}
 	// Without a log file, the next step is journalctl (or a clear "not available"
 	// error). Either outcome is fine; the regression is the false "success".
+}
+
+// captureStdout runs fn with os.Stdout redirected and returns what it printed
+func captureStdout(t *testing.T, fn func() error) (string, error) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	orig := os.Stdout
+	os.Stdout = w
+	runErr := fn()
+	w.Close()
+	os.Stdout = orig
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("read stdout: %v", err)
+	}
+	return string(out), runErr
+}
+
+var invalidBuildIDs = []string{"", ".", "..", "a/b", "a.b", "ABC", "-x", "x y", "x\n"}
+
+func TestValidateBuildID(t *testing.T) {
+	for _, id := range []string{GenerateBuildID(), "pid-123", "info001", "0"} {
+		if err := ValidateBuildID(id); err != nil {
+			t.Errorf("ValidateBuildID(%q) = %v, want nil", id, err)
+		}
+	}
+	for _, id := range invalidBuildIDs {
+		if err := ValidateBuildID(id); err == nil {
+			t.Errorf("ValidateBuildID(%q) = nil, want error", id)
+		}
+	}
+}
+
+func TestReadBuildRejectsInvalidBuildID(t *testing.T) {
+	setupTestRoot(t)
+
+	for _, id := range invalidBuildIDs {
+		if _, err := ReadBuild("demo", id); err == nil || os.IsNotExist(err) {
+			t.Errorf("ReadBuild(demo, %q) = %v, want an invalid build id error", id, err)
+		}
+	}
+}
+
+func TestWriteBuildRejectsInvalidBuildID(t *testing.T) {
+	setupTestRoot(t)
+	b := Build{ID: "a.b", App: "demo", Kind: BuildKindBuild, Status: BuildStatusRunning, Source: BuildSourceGitHook}
+	if err := WriteBuild(b); err == nil {
+		t.Fatal("WriteBuild with an invalid id = nil, want error")
+	}
+	if _, err := os.Stat(AppDataDir("demo")); !os.IsNotExist(err) {
+		t.Errorf("builds dir created for an invalid id, stat err = %v", err)
+	}
+}
+
+func TestCommandInfoRejectsInvalidBuildID(t *testing.T) {
+	tmp := setupTestRoot(t)
+	setupTestAppRoot(t, tmp, "demo")
+
+	for _, id := range invalidBuildIDs[1:] {
+		out, err := captureStdout(t, func() error { return CommandInfo("demo", id, "json") })
+		if err == nil || !strings.Contains(err.Error(), "Invalid build id") {
+			t.Errorf("CommandInfo(demo, %q) err = %v, want an invalid build id error", id, err)
+		}
+		if out != "" {
+			t.Errorf("CommandInfo(demo, %q) printed %q, want no output", id, out)
+		}
+	}
+}
+
+func TestCommandOutputRejectsInvalidBuildID(t *testing.T) {
+	tmp := setupTestRoot(t)
+	setupTestAppRoot(t, tmp, "demo")
+
+	for _, id := range invalidBuildIDs[1:] {
+		out, err := captureStdout(t, func() error { return CommandOutput("demo", id) })
+		if err == nil || !strings.Contains(err.Error(), "Invalid build id") {
+			t.Errorf("CommandOutput(demo, %q) err = %v, want an invalid build id error", id, err)
+		}
+		if out != "" {
+			t.Errorf("CommandOutput(demo, %q) printed %q, want no output", id, out)
+		}
+	}
+}
+
+func TestCommandOutputRejectsInvalidLockedBuildID(t *testing.T) {
+	tmp := setupTestRoot(t)
+	setupTestAppRoot(t, tmp, "demo")
+
+	if err := os.MkdirAll(filepath.Dir(deployLockPath("demo")), 0755); err != nil {
+		t.Fatalf("mkdir lock dir: %v", err)
+	}
+	if err := os.WriteFile(deployLockPath("demo"), []byte("Bad.Id\n"), 0644); err != nil {
+		t.Fatalf("write lock: %v", err)
+	}
+
+	out, err := captureStdout(t, func() error { return CommandOutput("demo", "current") })
+	if err == nil || !strings.Contains(err.Error(), "Invalid build id") {
+		t.Errorf("CommandOutput(demo, current) err = %v, want an invalid build id error", err)
+	}
+	if out != "" {
+		t.Errorf("CommandOutput(demo, current) printed %q, want no output", out)
+	}
+}
+
+func TestRecordTriggersRejectInvalidBuildID(t *testing.T) {
+	setupTestRoot(t)
+
+	for _, id := range invalidBuildIDs[1:] {
+		if err := TriggerBuildsRecordStart("demo", id, strconv.Itoa(os.Getpid()), string(BuildSourceGitHook)); err == nil {
+			t.Errorf("record-start with %q = nil, want error", id)
+		}
+		if err := TriggerBuildsRecordFinalize("demo", id, "0"); err == nil {
+			t.Errorf("record-finalize with %q = nil, want error", id)
+		}
+		if err := TriggerBuildsRecordDiscard("demo", id); err == nil {
+			t.Errorf("record-discard with %q = nil, want error", id)
+		}
+	}
+
+	if _, err := os.Stat(AppDataDir("demo")); !os.IsNotExist(err) {
+		t.Errorf("builds dir created for invalid ids, stat err = %v", err)
+	}
 }
