@@ -207,7 +207,7 @@ dokku storage:annotations:set node-js-data backup.velero.io/backup-volumes node-
 dokku storage:labels:set node-js-data app.kubernetes.io/part-of billing
 ```
 
-Keys may contain `/`, as the Kubernetes-style keys above do, and are stored verbatim. To clear a single key, omit the value. Other keys are left untouched, so a declarative caller does not need to re-send the whole set on every call:
+Keys may contain `/`, as the Kubernetes-style keys above do, and are stored verbatim. Keys must be valid Kubernetes label or annotation names, and label values must be valid Kubernetes label values. Keys that Dokku sets on storage resources cannot be overridden: the `app.kubernetes.io/name` and `app.kubernetes.io/managed-by` labels, and any label or annotation under `dokku.com/`. To clear a single key, omit the value. Other keys are left untouched, so a declarative caller does not need to re-send the whole set on every call:
 
 ```shell
 dokku storage:annotations:set node-js-data backup.velero.io/backup-volumes

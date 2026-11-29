@@ -64,7 +64,8 @@ func CommandLabelsReport(name string, format string, infoFlag string) error {
 
 // setEntryMapKey writes a single key on one of an entry's metadata maps.
 // An empty value deletes just that key, leaving its siblings in place -
-// the behavior the wholesale --annotation flag could never express.
+// the behavior the wholesale --annotation flag could never express. A
+// delete skips validation so a key that no longer validates can be removed.
 func setEntryMapKey(field entryMapField, name string, key string, value string) error {
 	if name == "" {
 		return errors.New("storage entry name is required")
@@ -93,6 +94,10 @@ func setEntryMapKey(field entryMapField, name string, key string, value string) 
 			values = nil
 		}
 		field.Set(entry, values)
+
+		if value == "" {
+			return nil
+		}
 
 		return entry.Validate()
 	})

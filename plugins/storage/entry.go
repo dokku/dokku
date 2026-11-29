@@ -281,6 +281,13 @@ func (e *Entry) Validate() error {
 		return fmt.Errorf("storage entry %q has unsupported scheduler %q (supported: docker-local, k3s)", e.Name, e.Scheduler)
 	}
 
+	if err := validateEntryMetadata(labelsField, e.Name, e.Labels); err != nil {
+		return err
+	}
+	if err := validateEntryMetadata(annotationsField, e.Name, e.Annotations); err != nil {
+		return err
+	}
+
 	// The reclaim policy governs whether the underlying volume survives a
 	// storage:destroy on both schedulers, so it is validated for both.
 	if e.ReclaimPolicy != "" && e.ReclaimPolicy != ReclaimPolicyRetain && e.ReclaimPolicy != ReclaimPolicyDelete {

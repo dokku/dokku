@@ -737,6 +737,44 @@ teardown() {
   assert_success
 }
 
+@test "(storage:labels:set) rejects keys managed by dokku and invalid label syntax" {
+  run /bin/bash -c "dokku storage:create rdmtest-label-invalid"
+  assert_success
+
+  for key in app.kubernetes.io/name app.kubernetes.io/managed-by dokku.com/managed; do
+    run /bin/bash -c "dokku storage:labels:set rdmtest-label-invalid $key value"
+    echo "output: $output"
+    echo "status: $status"
+    assert_failure
+    assert_output_contains "label key $key is managed by dokku and cannot be set"
+  done
+
+  run /bin/bash -c "dokku storage:labels:set rdmtest-label-invalid 'bad key' value"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "invalid label key bad key"
+
+  run /bin/bash -c "dokku storage:labels:set rdmtest-label-invalid example.com/team 'not valid'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "invalid label value for example.com/team"
+
+  run /bin/bash -c "dokku storage:annotations:set rdmtest-label-invalid dokku.com/managed false"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "annotation key dokku.com/managed is managed by dokku and cannot be set"
+
+  run /bin/bash -c "dokku storage:info rdmtest-label-invalid --format json | jq -r '.labels // empty'"
+  assert_success
+  assert_output ""
+
+  run /bin/bash -c "dokku storage:destroy rdmtest-label-invalid --destroy-host-dir --force"
+  assert_success
+}
+
 @test "(storage:labels:report) reports one entry" {
   run /bin/bash -c "dokku storage:create rdmtest-label-rpt"
   assert_success

@@ -221,7 +221,7 @@ func TestEntryRoundTrip(t *testing.T) {
 		AccessMode:   "ReadWriteOnce",
 		Namespace:    "dokku",
 		Annotations:  map[string]string{"backup.velero.io/backup-volumes": "demo-data"},
-		Labels:       map[string]string{"app.kubernetes.io/managed-by": "dokku"},
+		Labels:       map[string]string{"example.com/team": "payments"},
 	}
 
 	Expect(SaveEntry(original)).To(Succeed())
