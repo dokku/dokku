@@ -23,6 +23,8 @@ Every build is identified by a sortable base36 ULID-style id (`DOKKU_BUILD_ID`) 
 - `$DOKKU_LIB_ROOT/data/builds/<app>/<build-id>.json` - the structured record
 - `$DOKKU_LIB_ROOT/data/builds/<app>/<build-id>.log` - the captured stdout/stderr of the deploy
 
+Build ids are made up of lowercase letters, digits and hyphens. The `builds` commands and build record triggers reject any other value with an `Invalid build id` error, and an inherited `DOKKU_BUILD_ID` that does not match this format is replaced with a newly generated id.
+
 Output is also tagged into syslog as `dokku-<build-id>` so `journalctl -t dokku-<build-id>` continues to work. The on-disk log file is the durable source of truth and is read for `builds:output` even when journald has rotated old entries away.
 
 A deploy that exits early - for example when the build fails - still finalizes its record as `failed` with its exit code.

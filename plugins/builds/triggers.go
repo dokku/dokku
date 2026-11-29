@@ -72,6 +72,9 @@ func TriggerBuildsRecordStart(appName, buildID, pidStr, sourceStr string) error 
 	if buildID == "" {
 		return errors.New("builds-record-start: missing build id")
 	}
+	if err := ValidateBuildID(buildID); err != nil {
+		return fmt.Errorf("builds-record-start: %w", err)
+	}
 
 	pid, err := strconv.Atoi(pidStr)
 	if err != nil {
@@ -109,6 +112,9 @@ func TriggerBuildsRecordDiscard(appName, buildID string) error {
 	if buildID == "" {
 		return errors.New("builds-record-discard: missing build id")
 	}
+	if err := ValidateBuildID(buildID); err != nil {
+		return fmt.Errorf("builds-record-discard: %w", err)
+	}
 
 	return DiscardBuild(appName, buildID)
 }
@@ -124,6 +130,9 @@ func TriggerBuildsRecordFinalize(appName, buildID, exitStr string) error {
 	}
 	if buildID == "" {
 		return errors.New("builds-record-finalize: missing build id")
+	}
+	if err := ValidateBuildID(buildID); err != nil {
+		return fmt.Errorf("builds-record-finalize: %w", err)
 	}
 
 	exitCode, err := strconv.Atoi(exitStr)
