@@ -133,11 +133,12 @@ To allow other Unix user accounts to be able to run Dokku commands, without givi
 Use `visudo /etc/sudoers.d/dokku-users`, or `visudo /etc/sudoers` to add the following line:
 
 ```
-%dokku ALL=(ALL:ALL) NOPASSWD:SETENV: /usr/bin/dokku
+%dokku ALL=(dokku) NOPASSWD:SETENV: /usr/bin/dokku
 ```
 
-The `SETENV:` tag is required. When a user other than `dokku` runs the `dokku` binary, it re-executes
-itself as the `dokku` user and names the environment variables that have to survive that step via
-`sudo --preserve-env=`. Without `SETENV:` those variables are filtered out, and global flags such as
-`--quiet`, `--trace` and `--force` stop taking effect. See
-[Forwarding environment variables](/docs/configuration/environment-variables.md#forwarding-environment-variables).
+This rule only allows running the `dokku` binary as the `dokku` user. When a user other than `dokku` runs the `dokku` binary, it re-executes itself as the `dokku` user and names the environment variables that have to survive that step via `sudo --preserve-env=`. The `SETENV:` tag is required. Without it those variables are filtered out, and global flags such as `--quiet`, `--trace` and `--force` stop taking effect. See [Forwarding environment variables](/docs/configuration/environment-variables.md#forwarding-environment-variables).
+
+Commands that must run as root, such as `plugin:install`, `ssh-keys:add` and `ssh-keys:remove`, are not covered by this rule and still require full sudo access.
+
+> [!WARNING]
+> Do not combine `SETENV:` with a `(ALL)` or `(ALL:ALL)` run-as list. That lets members of the group run the `dokku` binary as root with environment variables of their choosing, such as `BASH_ENV`, which gives them full root access.
