@@ -80,6 +80,7 @@ else
 	sed --in-place 's/Port 22 \r/Port $(DOKKU_SSH_PORT) \r/g' /root/.ssh/config
 	cat /root/.ssh/config
 endif
+	chmod 600 /root/.ssh/config
 
 ifneq ($(wildcard /etc/ssh/sshd_config),)
 	sed --in-place "s/^#Port 22$\/Port 22/g" /etc/ssh/sshd_config
@@ -123,6 +124,7 @@ prime-ssh-known-hosts:
 	ssh -o StrictHostKeyChecking=no dokku@$(DOKKU_DOMAIN) help
 	@echo "=====> SSH 127.0.0.1"
 	ssh -o StrictHostKeyChecking=no dokku@127.0.0.1 help
+	chmod 600 /root/.ssh/known_hosts
 
 lint-setup:
 	@mkdir -p test-results/shellcheck tmp/shellcheck
