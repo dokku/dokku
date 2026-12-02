@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+set -eo pipefail
+
+install-packages() {
+  declare desc="install base packages and the devcontainer's build tools"
+  apt-get update
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    build-essential ca-certificates curl file git gnupg help2man nano openssh-server \
+    shellcheck software-properties-common uuid-runtime wget xmlstarlet
+}
+
+install-docker() {
+  declare desc="install docker from get.docker.com"
+  if command -v docker >/dev/null; then
+    return
+  fi
+  curl -fsSL https://get.docker.com | sh
+}
+
+install-dhparam() {
+  declare desc="place the test dhparam before dokku installs so it does not generate one"
+  mkdir -p /etc/nginx
+  cp tests/dhparam.pem /etc/nginx/dhparam.pem
+}
+
+install-dokku() {
+  declare desc="install dokku from packagecloud with preseeded debconf answers"
+  wget -qO- https://packagecloud.io/dokku/dokku/gpgkey >/etc/apt/trusted.gpg.d/dokku.asc
+  echo "deb https://packagecloud.io/dokku/dokku/ubuntu/ noble main" >/etc/apt/sources.list.d/dokku.list
+  apt-get update
+  debconf-set-selections <<EOF
+dokku dokku/hostname string dokku.me
+dokku dokku/vhost_enable boolean true
+dokku dokku/skip_key_file boolean true
+dokku dokku/nginx_enable boolean true
+dokku dokku/install_default_site boolean true
+EOF
+  DEBIAN_FRONTEND=noninteractive apt-get install -y dokku
+  dokku plugin:install-dependencies --core
+}
+
+install-go() {
+  declare desc="install the go version from common.mk and gopls"
+  local version arch
+  version="$(grep BUILD_IMAGE common.mk | cut -d' ' -f3 | cut -d':' -f2)"
+  arch="$(dpkg --print-architecture)"
+  if [[ "$(/usr/local/go/bin/go env GOVERSION 2>/dev/null)" != "go$version" ]]; then
+    rm -rf /usr/local/go
+    wget -qO- "https://dl.google.com/go/go${version}.linux-${arch}.tar.gz" | tar -C /usr/local -xz
+  fi
+  GOROOT=/usr/local/go /usr/local/go/bin/go install golang.org/x/tools/gopls@latest
+}
+
+main() {
+  declare desc="provision a dokku development environment in an orbstack machine"
+  cd "$(dirname "$0")/../.."
+  install-packages
+  install-docker
+  install-dhparam
+  install-dokku
+  install-go
+  make -f tests.mk ci-dependencies
+  dokku builder-herokuish:set --global allowed true
+}
+
+main "$@"

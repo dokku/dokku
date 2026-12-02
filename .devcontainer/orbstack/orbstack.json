@@ -1,0 +1,55 @@
+{
+  "containerEnv": {
+    "DOKKU_HOSTNAME": "dokku.me",
+    "GOROOT": "/usr/local/go",
+    "PLUGIN_MAKE_TARGET": "build"
+  },
+  "customizations": {
+    "orbstack": {
+      "distro": "ubuntu:noble",
+      "httpPort": 80,
+      "forwardEnv": [
+        "DOCKERHUB_USERNAME",
+        "DOCKERHUB_TOKEN"
+      ],
+      "shims": [
+        "make",
+        "dokku",
+        "copy-plugin",
+        "deploy-test-app",
+        "bump-modules",
+        "add-mac-keys",
+        "bats"
+      ],
+      "tasks": [
+        {
+          "label": "make copyfiles",
+          "type": "shell",
+          "command": "make copyfiles",
+          "problemMatcher": []
+        },
+        {
+          "label": "bats current file",
+          "type": "shell",
+          "command": "bats ${relativeFile}",
+          "problemMatcher": []
+        }
+      ]
+    },
+    "vscode": {
+      "extensions": [
+        "golang.go",
+        "mads-hartmann.bash-ide-vscode",
+        "ms-vscode.makefile-tools",
+        "sleistner.vscode-fileutils"
+      ]
+    }
+  },
+  "onCreateCommand": ".devcontainer/bin/setup-orbstack",
+  "postCreateCommand": "setup-dev-env && add-mac-keys",
+  "remoteEnv": {
+    "PATH": "/usr/local/go/bin:/root/go/bin:${containerEnv:PATH}"
+  },
+  "remoteUser": "root",
+  "updateContentCommand": "ln -sf \"$PWD\"/.devcontainer/bin/* /usr/local/bin/"
+}

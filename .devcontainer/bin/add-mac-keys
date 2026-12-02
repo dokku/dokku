@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -eo pipefail
+
+remove-mac-keys() {
+  declare desc="remove keys previously added by this script"
+  local name names
+  names="$(dokku ssh-keys:list --format json 2>/dev/null | jq -r '.[].name' 2>/dev/null)" || true
+  for name in $names; do
+    if [[ "$name" == mac-* ]]; then
+      dokku ssh-keys:remove "$name"
+    fi
+  done
+}
+
+mac-keys() {
+  declare desc="print the macOS public keys, one per line"
+  local keys file
+  if keys="$(ssh-add -L 2>/dev/null)"; then
+    echo "$keys"
+    return
+  fi
+  for file in "$DCO_HOST_HOME"/.ssh/id_*.pub; do
+    if [[ -f "$file" ]]; then
+      cat "$file"
+    fi
+  done
+}
+
+main() {
+  declare desc="allow the macOS user's ssh keys to push to dokku"
+  local key n=0
+  remove-mac-keys
+  while read -r key; do
+    if [[ -z "$key" ]]; then
+      continue
+    fi
+    n=$((n + 1))
+    echo "$key" | dokku ssh-keys:add "mac-$n"
+  done < <(mac-keys)
+  if [[ "$n" -eq 0 ]]; then
+    echo "No macOS ssh keys found in the ssh agent or $DCO_HOST_HOME/.ssh" >&2
+  fi
+}
+
+main "$@"
