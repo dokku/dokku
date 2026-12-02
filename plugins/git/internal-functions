@@ -49,7 +49,7 @@ cmd-git-from-archive() {
   [[ -z "$ARCHIVE_URL" ]] && dokku_log_fail "Please specify an archive url or -- to fetch the archive from stdin"
 
   local VALID_ARCHIVE_TYPES=("tar" "tar.gz" "zip")
-  if ! fn-in-array "$ARCHIVE_TYPE" "${ARCHIVE_TYPE[@]}"; then
+  if ! fn-in-array "$ARCHIVE_TYPE" "${VALID_ARCHIVE_TYPES[@]}"; then
     dokku_log_fail "Invalid archive type specified, valid archive types include: tar, tar.gz, zip"
   fi
 

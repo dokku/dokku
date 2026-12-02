@@ -22,11 +22,12 @@ teardown() {
   assert_failure
 }
 
-@test "(git) git:from-archive [invalid archive type]" {
-  run /bin/bash -c "dokku git:from-archive --archive-type tarball $TEST_APP http://example.com/src.tar"
+@test "(git) git:from-archive rejects an unknown archive type" {
+  run /bin/bash -c "dokku git:from-archive --archive-type rar $TEST_APP https://example.com/src.rar"
   echo "output: $output"
   echo "status: $status"
   assert_failure
+  assert_output_contains "Invalid archive type specified"
 }
 
 @test "(git) git:from-archive [tar]" {
