@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 
 export GOWORK=off
-pushd /root/go/src/github.com/dokku/dokku/plugins/ >/dev/null || exit 1
+dokku_root="$(git rev-parse --show-toplevel)" || exit 1
+pushd "$dokku_root/plugins/" >/dev/null || exit 1
 for plugin in *; do
-  if [[ ! -f "/root/go/src/github.com/dokku/dokku/plugins/$plugin/go.mod" ]]; then continue; fi
+  if [[ ! -f "$dokku_root/plugins/$plugin/go.mod" ]]; then continue; fi
   echo "$plugin"
-  pushd /root/go/src/github.com/dokku/dokku/plugins/$plugin || exit 1
+  pushd "$dokku_root/plugins/$plugin" || exit 1
   echo "running go mod tidy for $plugin"
   if ! go mod tidy; then
     echo "go mod tidy failed for $plugin"

@@ -9,6 +9,11 @@ main() {
 
   dokku builder-herokuish:set $APP allowed true
   dokku git:sync --build $APP https://github.com/dokku/smoke-test-app.git
+
+  if [[ -n "$DCO_MACHINE" ]]; then
+    dokku domains:add "$APP" "$APP.$DCO_MACHINE.orb.local"
+    echo "http://$APP.$DCO_MACHINE.orb.local"
+  fi
 }
 
 main "$@"

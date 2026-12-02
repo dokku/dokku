@@ -7,8 +7,9 @@ install-go-devtools() {
 }
 
 setup-ci() {
-  local dokku_root="/root/go/src/github.com/dokku/dokku"
-  pushd "$plugin_root" >/dev/null || true
+  local dokku_root
+  dokku_root="$(git rev-parse --show-toplevel)"
+  pushd "$dokku_root" >/dev/null || true
   make ci-dependencies setup-deploy-tests
   popd >/dev/null || true
 }
