@@ -257,7 +257,7 @@ An autoscaling trigger consists of the following properties:
 - `uptime`: (int, optional)
 - `wait`: (int, optional)
 - `warn`: (boolean, optional)
-- `onFailure`: (object, optional)
+- `onFailure`: (object, optional) Actions to take after a healthcheck fails. `command` (list of strings) runs on the Dokku host as the `dokku` user, and `url` (string) is sent a POST request from the Dokku host.
 
 ## Scripts
 

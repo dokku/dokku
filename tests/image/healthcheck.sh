@@ -67,6 +67,21 @@ wait-for-healthy() {
   log-fail "Container '$CONTAINER_NAME' did not reach healthy status (last status: ${status:-unknown})"
 }
 
+assert-docker-socket-access() {
+  log-info "Verifying the dokku user is in the group that owns the docker socket"
+  local socket_gid dokku_gids
+  socket_gid=$(docker exec "$CONTAINER_NAME" stat -c %g /var/run/docker.sock)
+  if [[ "$socket_gid" == "0" ]]; then
+    log-info "Docker socket is owned by group 0, skipping"
+    return 0
+  fi
+
+  dokku_gids=$(docker exec "$CONTAINER_NAME" id -G dokku)
+  if [[ " $dokku_gids " != *" $socket_gid "* ]]; then
+    log-fail "Expected the dokku user to be in group ${socket_gid}, got: ${dokku_gids}"
+  fi
+}
+
 assert-endpoint-ok() {
   log-info "Verifying /_dokku/health returns ok from inside the container"
   local body
@@ -119,6 +134,7 @@ main() {
   start-container
   wait-for-catchall-vhost
   wait-for-healthy
+  assert-docker-socket-access
   assert-endpoint-ok
   assert-port-not-published
   assert-unhealthy-after-sentinel-removed
