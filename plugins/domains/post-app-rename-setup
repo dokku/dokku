@@ -22,10 +22,31 @@ trigger-domains-post-app-rename-setup() {
     return
   fi
 
+  local GLOBAL_VHOSTS=()
   while read -r VHOST || [[ -n "$VHOST" ]]; do
     [[ -z "$VHOST" ]] && continue
-    sed -i -e "s/${OLD_APP}\.${VHOST}/${NEW_APP}.${VHOST}/g" "$DOKKU_ROOT/$NEW_APP/VHOST"
+    GLOBAL_VHOSTS+=("$VHOST")
   done <"$DOKKU_ROOT/VHOST"
+
+  fn-domains-rename-app-vhosts "$DOKKU_ROOT/$NEW_APP/VHOST" "$OLD_APP" "$NEW_APP" "${GLOBAL_VHOSTS[@]}"
+}
+
+fn-domains-rename-app-vhosts() {
+  declare desc="replaces old app subdomains of each global vhost with the new app name in a vhost file"
+  declare VHOST_FILE="$1" OLD_APP="$2" NEW_APP="$3"
+  shift 3
+  local LINE TMP_FILE VHOST
+
+  TMP_FILE=$(mktemp "/tmp/dokku-${DOKKU_PID}-${FUNCNAME[0]}.XXXXXX")
+  while read -r LINE || [[ -n "$LINE" ]]; do
+    for VHOST in "$@"; do
+      LINE="${LINE//"${OLD_APP}.${VHOST}"/"${NEW_APP}.${VHOST}"}"
+    done
+    echo "$LINE"
+  done <"$VHOST_FILE" >"$TMP_FILE"
+
+  cat "$TMP_FILE" >"$VHOST_FILE"
+  rm -f "$TMP_FILE"
 }
 
 trigger-domains-post-app-rename-setup "$@"

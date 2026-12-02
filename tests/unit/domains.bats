@@ -212,6 +212,43 @@ teardown() {
   assert_output "$TEST_APP.${DOKKU_DOMAIN}"
 }
 
+@test "(domains:remove) invalid domain" {
+  run /bin/bash -c "dokku domains:add $TEST_APP test.app.${DOKKU_DOMAIN}"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku domains:remove $TEST_APP 'invalid@domain'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "invalid@domain is invalid"
+
+  run /bin/bash -c "dokku domains:report $TEST_APP --domains-app-vhosts"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "$TEST_APP.${DOKKU_DOMAIN} test.app.${DOKKU_DOMAIN}"
+}
+
+@test "(domains:remove) only removes exact matches" {
+  run /bin/bash -c "dokku domains:add $TEST_APP test.app.${DOKKU_DOMAIN} testxapp.${DOKKU_DOMAIN}"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku domains:remove $TEST_APP test.app.${DOKKU_DOMAIN}"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku domains:report $TEST_APP --domains-app-vhosts"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "$TEST_APP.${DOKKU_DOMAIN} testxapp.${DOKKU_DOMAIN}"
+}
+
 @test "(domains) domains:set" {
   run /bin/bash -c "dokku domains:add $TEST_APP www.test.app.${DOKKU_DOMAIN} test.app.${DOKKU_DOMAIN}"
   echo "output: $output"
@@ -323,7 +360,51 @@ teardown() {
   run /bin/bash -c "dokku domains:remove-global global.${DOKKU_DOMAIN}"
   echo "output: $output"
   echo "status: $status"
-  refute_line "global.${DOKKU_DOMAIN}"
+  assert_success
+
+  run /bin/bash -c "dokku domains:report --global --domains-global-vhosts"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "global.${DOKKU_DOMAIN}" 0
+}
+
+@test "(domains:remove-global) invalid domain" {
+  run /bin/bash -c "dokku domains:add-global global.app.${DOKKU_DOMAIN}"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku domains:remove-global 'invalid@domain'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "invalid@domain is invalid"
+
+  run /bin/bash -c "dokku domains:report --global --domains-global-vhosts"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "global.app.${DOKKU_DOMAIN}"
+}
+
+@test "(domains:remove-global) only removes exact matches" {
+  run /bin/bash -c "dokku domains:add-global global.app.${DOKKU_DOMAIN} globalxapp.${DOKKU_DOMAIN}"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku domains:remove-global global.app.${DOKKU_DOMAIN}"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku domains:report --global --domains-global-vhosts"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "global.app.${DOKKU_DOMAIN}" 0
+  assert_output_contains "globalxapp.${DOKKU_DOMAIN}"
 }
 
 @test "(domains) domains (multiple global domains)" {
@@ -459,6 +540,34 @@ teardown() {
   echo "status: $status"
   assert_success
   assert_output "other-name.${DOKKU_DOMAIN} other-name.dokku.test custom.example.com"
+
+  run /bin/bash -c "dokku apps:rename other-name $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+}
+
+@test "(domains) app rename only replaces exact global domain matches" {
+  run /bin/bash -c "dokku domains:set-global ${DOKKU_DOMAIN}"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku domains:set $TEST_APP $TEST_APP.${DOKKU_DOMAIN} $TEST_APP.${DOKKU_DOMAIN//./-}"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku apps:rename $TEST_APP other-name"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku domains:report other-name --domains-app-vhosts"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "other-name.${DOKKU_DOMAIN} $TEST_APP.${DOKKU_DOMAIN//./-}"
 
   run /bin/bash -c "dokku apps:rename other-name $TEST_APP"
   echo "output: $output"
