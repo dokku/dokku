@@ -826,6 +826,32 @@ install_k3s() {
 }
 
 uninstall_k3s() {
+  declare desc="unsets the global properties set by install_k3s and uninstalls k3s"
+  run /bin/bash -c "dokku scheduler:set --global selected"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku proxy:set --global type"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku registry:set --global server"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku registry:set --global image-repo-template"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku registry:set --global push-on-release"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
   run /bin/bash -c "dokku scheduler-k3s:uninstall"
   echo "output: $output"
   echo "status: $status"
