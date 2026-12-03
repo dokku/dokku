@@ -81,6 +81,22 @@ fn-domains-apply-vhost-change() {
   plugn trigger post-domains-update "$APP" "$ACTION"
 }
 
+fn-domains-remove-line() {
+  declare desc="removes every line exactly matching a value from a file"
+  declare FILE="$1" VALUE="$2"
+  local TMP_FILE EXIT_CODE=0
+
+  TMP_FILE=$(mktemp "/tmp/dokku-${DOKKU_PID}-${FUNCNAME[0]}.XXXXXX")
+  grep -vxF -- "$VALUE" "$FILE" >"$TMP_FILE" || EXIT_CODE="$?"
+  if [[ "$EXIT_CODE" -gt 1 ]]; then
+    rm -f "$TMP_FILE"
+    dokku_log_fail "Unable to update $FILE"
+  fi
+
+  cat "$TMP_FILE" >"$FILE"
+  rm -f "$TMP_FILE"
+}
+
 domains_setup() {
   declare desc="setup domains to default state"
   local APP="$1"
@@ -134,9 +150,15 @@ domains_remove() {
   local APP_VHOST_PATH="$DOKKU_ROOT/$APP/VHOST"
   shift 1
 
+  for DOMAIN in "$@"; do
+    if ! (is_valid_hostname "$DOMAIN"); then
+      dokku_log_fail "$DOMAIN is invalid. exiting..."
+    fi
+  done
+
   touch "$APP_VHOST_PATH"
   for DOMAIN in "$@"; do
-    sed -i "\|^$DOMAIN\$|d" "$APP_VHOST_PATH"
+    fn-domains-remove-line "$APP_VHOST_PATH" "$DOMAIN"
     dokku_log_info1 "Removed $DOMAIN from $APP"
   done
   plugn trigger post-domains-update "$APP" "remove" "$@"
@@ -228,9 +250,15 @@ domains_remove_global() {
   declare desc="remove list of domains"
   local GLOBAL_VHOST_PATH="$DOKKU_ROOT/VHOST"
 
+  for DOMAIN in "$@"; do
+    if ! (is_valid_hostname "$DOMAIN"); then
+      dokku_log_fail "$DOMAIN is invalid. exiting..."
+    fi
+  done
+
   touch "$GLOBAL_VHOST_PATH"
   for DOMAIN in "$@"; do
-    sed -i "\|^$DOMAIN\$|d" "$GLOBAL_VHOST_PATH"
+    fn-domains-remove-line "$GLOBAL_VHOST_PATH" "$DOMAIN"
     dokku_log_info1 "Removed $DOMAIN"
   done
 }

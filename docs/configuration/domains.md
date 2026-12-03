@@ -89,6 +89,8 @@ dokku domains:set node-js-app dokku.me dokku.org
 dokku domains:reset node-js-app
 ```
 
+Domains passed to `domains:remove` and `domains:remove-global` must be valid hostnames, as with `domains:add`. Only entries that exactly match a given domain are removed.
+
 ## Displaying domains reports for an app
 
 > [!IMPORTANT]
