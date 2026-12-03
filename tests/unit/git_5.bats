@@ -23,10 +23,21 @@ teardown() {
 }
 
 @test "(git) git:from-archive [invalid archive type]" {
-  run /bin/bash -c "dokku git:from-archive --archive-type tarball $TEST_APP http://example.com/src.tar"
+  run /bin/bash -c "dokku git:from-archive --archive-type rar $TEST_APP https://example.com/src.rar"
   echo "output: $output"
   echo "status: $status"
   assert_failure
+  assert_output_contains "Invalid archive type specified"
+  assert_output_not_contains "Downloading"
+}
+
+@test "(git) git:from-archive [invalid archive type trigger]" {
+  run /bin/bash -c "dokku plugin:trigger git-from-archive $TEST_APP https://example.com/src.rar rar"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid archive type specified"
+  assert_output_not_contains "Downloading"
 }
 
 @test "(git) git:from-archive [tar]" {
