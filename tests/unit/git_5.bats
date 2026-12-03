@@ -40,6 +40,84 @@ teardown() {
   assert_output_not_contains "Downloading"
 }
 
+@test "(git) git:from-archive [invalid archive url]" {
+  run /bin/bash -c "dokku git:from-archive $TEST_APP ftp://example.com/src.tar"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid archive url specified"
+  assert_output_not_contains "Downloading"
+
+  run /bin/bash -c "dokku git:from-archive $TEST_APP -invalid"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid archive url specified"
+  assert_output_not_contains "Downloading"
+}
+
+@test "(git) git:from-archive [invalid archive url trigger]" {
+  run /bin/bash -c "dokku plugin:trigger git-from-archive $TEST_APP ftp://example.com/src.tar tar"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid archive url specified"
+  assert_output_not_contains "Downloading"
+}
+
+@test "(git:sync) invalid remote and ref" {
+  run /bin/bash -c "dokku git:sync $TEST_APP -invalid"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid git remote specified"
+
+  run /bin/bash -c "dokku git:sync $TEST_APP https://github.com/dokku/smoke-test-app.git -invalid"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid git ref specified"
+}
+
+@test "(git:allow-host) invalid host" {
+  run /bin/bash -c "dokku git:allow-host -invalid"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid git host specified"
+}
+
+@test "(git:auth) invalid host" {
+  run /bin/bash -c "dokku git:auth -invalid username password"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid git host specified"
+
+  run /bin/bash -c "dokku git:auth-status -invalid username password"
+  echo "output: $output"
+  echo "status: $status"
+  assert_equal "$status" 3
+  assert_output_contains "Invalid git host specified"
+}
+
+@test "(git:auth) password starting with a hyphen" {
+  run /bin/bash -c "dokku git:auth hyphen.example.com username -password"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku git:auth-status hyphen.example.com username -password"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku git:auth hyphen.example.com"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+}
+
 @test "(git) git:from-archive [author]" {
   run /bin/bash -c "tar -C ${BATS_TEST_DIRNAME}/../../tests/apps -cf - python | dokku git:from-archive $TEST_APP -- Camila camila@example.com"
   echo "output: $output"

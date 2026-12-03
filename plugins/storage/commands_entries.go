@@ -367,6 +367,10 @@ type CommandExecInput struct {
 // Exit codes from the underlying tool are propagated verbatim via
 // os.Exit so callers in scripts see the right status.
 func CommandExec(input CommandExecInput) error {
+	if strings.HasPrefix(input.Image, "-") {
+		return fmt.Errorf("Invalid image specified: %s", input.Image)
+	}
+
 	if !EntryExists(input.Name) {
 		return fmt.Errorf("storage entry %q does not exist", input.Name)
 	}

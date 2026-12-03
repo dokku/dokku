@@ -604,6 +604,14 @@ teardown() {
   assert_success
 }
 
+@test "(storage:exec) invalid image" {
+  run /bin/bash -c "dokku storage:exec --image -invalid rdmtest-exec -- ls"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid image specified"
+}
+
 @test "(storage) storage:migrate converts legacy docker-options -v lines into attachments" {
   # Stage a legacy `-v` line directly via docker-options:add. This
   # bypasses the new storage:mount path so the line lives in

@@ -5,14 +5,24 @@ source "$PLUGIN_CORE_AVAILABLE_PATH/common/archive-functions"
 set -eo pipefail
 [[ $DOKKU_TRACE ]] && set -x
 
+fn-git-validate-value() {
+  declare desc="fails if a value starts with a hyphen"
+  declare NAME="$1" VALUE="$2"
+
+  if [[ "$VALUE" == -* ]]; then
+    dokku_log_fail "Invalid $NAME specified: $VALUE"
+  fi
+}
+
 cmd-git-allow-host() {
   declare desc="adds a host to known_hosts"
   local cmd="git:allow-host"
   [[ "$1" == "$cmd" ]] && shift 1
   declare HOST="$1"
   [[ -z "$HOST" ]] && dokku_log_fail "Please supply a git host"
+  fn-git-validate-value "git host" "$HOST"
 
-  ssh-keyscan -t rsa "$HOST" >>"$DOKKU_ROOT/.ssh/known_hosts"
+  ssh-keyscan -t rsa -- "$HOST" >>"$DOKKU_ROOT/.ssh/known_hosts"
   dokku_log_info1 "$HOST added to known hosts"
 }
 
@@ -48,6 +58,7 @@ cmd-git-from-archive() {
   verify_app_name "$APP"
   [[ -z "$ARCHIVE_URL" ]] && dokku_log_fail "Please specify an archive url or -- to fetch the archive from stdin"
 
+  fn-archive-validate-url "$ARCHIVE_URL"
   fn-archive-validate-type "$ARCHIVE_TYPE"
 
   dokku_setup_build_capture "$APP" "git:from-archive"
@@ -74,6 +85,7 @@ cmd-git-auth() {
   [[ "$1" == "$cmd" ]] && shift 1
   declare HOST="$1" USERNAME="$2" PASSWORD="$3"
   [[ -z "$HOST" ]] && dokku_log_fail "Please supply a git host"
+  fn-git-validate-value "git host" "$HOST"
 
   PASSWORD="$(fn-git-auth-read-password "$USERNAME" "$PASSWORD")"
 
@@ -83,14 +95,14 @@ cmd-git-auth() {
 
   if [[ -z "$USERNAME" ]]; then
     dokku_log_info1 "Removing netrc auth entry for host $HOST"
-    netrc unset "$HOST"
+    netrc unset -- "$HOST"
     local exit_code=$?
     fn-git-auth-secure-netrc
     return $exit_code
   fi
 
   dokku_log_info1 "Setting netrc auth entry for host $HOST"
-  netrc set "$HOST" "$USERNAME" "$PASSWORD"
+  netrc set -- "$HOST" "$USERNAME" "$PASSWORD"
   fn-git-auth-secure-netrc
 }
 
@@ -108,6 +120,7 @@ cmd-git-auth-status() {
   local exit_code_missing_entry=1 exit_code_differing_entry=2 exit_code_invalid_arguments=3
   declare HOST="$1" USERNAME="$2" PASSWORD="$3"
   [[ -z "$HOST" ]] && DOKKU_FAIL_EXIT_CODE="$exit_code_invalid_arguments" dokku_log_fail "Please supply a git host"
+  DOKKU_FAIL_EXIT_CODE="$exit_code_invalid_arguments" fn-git-validate-value "git host" "$HOST"
 
   PASSWORD="$(fn-git-auth-read-password "$USERNAME" "$PASSWORD")"
 
@@ -116,7 +129,7 @@ cmd-git-auth-status() {
   fi
 
   local current
-  current="$(netrc get "$HOST" 2>/dev/null)" || current=""
+  current="$(netrc get -- "$HOST" 2>/dev/null)" || current=""
 
   if [[ -z "$current" ]]; then
     [[ -z "$USERNAME" ]] && return 0
@@ -281,6 +294,9 @@ cmd-git-sync() {
     return
   fi
 
+  fn-git-validate-value "git remote" "$GIT_REMOTE"
+  fn-git-validate-value "git ref" "$GIT_REF"
+
   local APP_ROOT="$DOKKU_ROOT/$APP"
   local APP_DEPLOY_LOCK_FILE="$(app_deploy_lock_file "$APP")"
   local fetch_exit_code=0
@@ -427,11 +443,14 @@ fn-git-clone() {
     GIT_REF="$(fn-git-computed-deploy-branch "$APP")"
   fi
 
+  fn-git-validate-value "git remote" "$GIT_REMOTE"
+  fn-git-validate-value "git ref" "$GIT_REF"
+
   local TMP_IS_REF_DIR=$(mktemp -d "/tmp/dokku-ref-${DOKKU_PID}-${FUNCNAME[0]}.XXXXXX")
   trap "rm -rf '$TMP_IS_REF_DIR' >/dev/null" RETURN INT TERM EXIT
 
   is_ref=true
-  if GIT_TERMINAL_PROMPT=0 git clone --depth 1 -n --branch "$GIT_REF" "$GIT_REMOTE" "$TMP_IS_REF_DIR" 2>/dev/null; then
+  if GIT_TERMINAL_PROMPT=0 git clone --depth 1 -n --branch "$GIT_REF" -- "$GIT_REMOTE" "$TMP_IS_REF_DIR" 2>/dev/null; then
     is_ref=false
   fi
   rm -rf "$TMP_IS_REF_DIR"
@@ -440,10 +459,10 @@ fn-git-clone() {
   trap "rm -rf '$TMP_CLONE_DIR' >/dev/null" RETURN INT TERM EXIT
 
   if [[ "$is_ref" == "true" ]]; then
-    GIT_TERMINAL_PROMPT=0 suppress_output git clone -n "$GIT_REMOTE" "$TMP_CLONE_DIR"
+    GIT_TERMINAL_PROMPT=0 suppress_output git clone -n -- "$GIT_REMOTE" "$TMP_CLONE_DIR"
     fn-git-cmd "$TMP_CLONE_DIR" checkout -qq "$GIT_REF"
   else
-    GIT_TERMINAL_PROMPT=0 suppress_output git clone -n --branch "$GIT_REF" "$GIT_REMOTE" "$TMP_CLONE_DIR"
+    GIT_TERMINAL_PROMPT=0 suppress_output git clone -n --branch "$GIT_REF" -- "$GIT_REMOTE" "$TMP_CLONE_DIR"
     if fn-git-cmd "$TMP_CLONE_DIR" show-ref --verify "refs/heads/$GIT_REF" &>/dev/null; then
       if [[ "$SKIP_DEPLOY_BRANCH" != "true" ]]; then
         dokku_log_verbose "Detected branch, setting deploy-branch to $GIT_REF"
@@ -485,6 +504,9 @@ fn-git-fetch() {
   local DOKKU_DEPLOY_BRANCH
   local APP_ROOT="$DOKKU_ROOT/$APP"
 
+  fn-git-validate-value "git remote" "$GIT_REMOTE"
+  fn-git-validate-value "git ref" "$GIT_REF"
+
   local DOKKU_DEPLOY_BRANCH="$(fn-git-computed-deploy-branch "$APP")"
   if ! fn-git-cmd "$APP_ROOT" rev-parse "$DOKKU_DEPLOY_BRANCH" &>/dev/null; then
     dokku_log_fail "The fetch subcommand can only be executed for existing applications"
@@ -498,7 +520,7 @@ fn-git-fetch() {
   fi
 
   fn-git-cmd "$APP_ROOT" remote rm remote &>/dev/null || true
-  fn-git-cmd "$APP_ROOT" remote add --mirror=fetch --no-tags remote "$GIT_REMOTE"
+  fn-git-cmd "$APP_ROOT" remote add --mirror=fetch --no-tags -- remote "$GIT_REMOTE"
   if [[ -z "$GIT_REF" ]]; then
     GIT_TERMINAL_PROMPT=0 fn-git-cmd "$APP_ROOT" fetch --update-head-ok remote "$DOKKU_DEPLOY_BRANCH"
   else

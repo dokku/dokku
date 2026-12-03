@@ -516,3 +516,11 @@ EOF
   echo "injecting requirements.txt -> $APP_REPO_DIR/requirements.txt"
   touch "$APP_REPO_DIR/requirements.txt"
 }
+
+@test "(buildpacks:detect) invalid branch" {
+  run /bin/bash -c "dokku buildpacks:detect $TEST_APP --branch -invalid"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid branch specified"
+}

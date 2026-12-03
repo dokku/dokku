@@ -109,7 +109,13 @@ func validBuildpackURL(buildpack string) (string, error) {
 	return buildpack, fmt.Errorf("Invalid buildpack specified: %v", buildpack)
 }
 
+// checkoutBareGitRepo checks out a branch of a bare git repository into a
+// temporary directory, which the caller must remove
 func checkoutBareGitRepo(sourceWorkDir string, branch string) (string, error) {
+	if strings.HasPrefix(branch, "-") {
+		return "", fmt.Errorf("Invalid branch specified: %s", branch)
+	}
+
 	tmpdir, err := os.MkdirTemp("", "bare-git-checkout")
 	if err != nil {
 		return "", fmt.Errorf("Unable to create temporary directory: %s", err.Error())

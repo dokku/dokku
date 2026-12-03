@@ -1286,7 +1286,7 @@ APP="$1"; PROPERTY="$2"
 
 ### `git-from-archive`
 
-- Description: Updates an app's git repository from an archive and then triggers a build
+- Description: Updates an app's git repository from an archive and then triggers a build. The `$ARCHIVE_URL` must be an `http://` or `https://` url, or `--` to read the archive from stdin.
 - Invoked by: `git:from-archive`
 - Arguments: `$APP $ARCHIVE_URL $ARCHIVE_TYPE $USER_NAME $USER_EMAIL`
 - Example:
