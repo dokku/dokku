@@ -223,7 +223,7 @@ is_http3_supported() {
     return
   fi
 
-  if "$NGINX_LOCATION" -V 2>&1 | grep -q -- "--with-http_v3_module"; then
+  if grep -q -- "--with-http_v3_module" < <("$NGINX_LOCATION" -V 2>&1); then
     echo true
     return
   fi

@@ -93,12 +93,12 @@ fn-archive-validate-tar-entries() {
     VERBOSE="$(tar -tvf "$ARCHIVE_PATH" 2>/dev/null)"
   fi
 
-  if echo "$NAMES" | grep -qE '^/'; then
+  if grep -qE '^/' <<<"$NAMES"; then
     fn-archive-log-security-event "rejected_absolute_path" "$ARCHIVE_TYPE" "$ARCHIVE_PATH" "absolute path detected"
     dokku_log_fail "Archive contains entries with absolute paths"
   fi
 
-  if echo "$NAMES" | grep -qE '(^|/)\.\.(/|$)'; then
+  if grep -qE '(^|/)\.\.(/|$)' <<<"$NAMES"; then
     fn-archive-log-security-event "rejected_path_traversal" "$ARCHIVE_TYPE" "$ARCHIVE_PATH" "parent directory traversal detected"
     dokku_log_fail "Archive contains entries with parent directory traversal"
   fi
@@ -143,7 +143,7 @@ fn-archive-validate-extracted-symlinks() {
 
 fn-archive-tar-supports-no-unsafe-links() {
   declare desc="returns 0 if the tar binary supports --no-unsafe-links"
-  if tar --help 2>&1 | grep -q -- "--no-unsafe-links"; then
+  if grep -q -- "--no-unsafe-links" < <(tar --help 2>&1); then
     return 0
   fi
   return 1
@@ -216,7 +216,7 @@ fn-archive-extract-zip() {
     dokku_log_fail "Archive contains ${FILE_COUNT} entries which exceeds the maximum of ${MAX_FILES}"
   fi
 
-  if unzip -l "$ARCHIVE_PATH" 2>/dev/null | awk 'NR>3 {print $NF}' | grep -qE '(^/|(^|/)\.\.(/|$))'; then
+  if grep -qE '(^/|(^|/)\.\.(/|$))' < <(unzip -l "$ARCHIVE_PATH" 2>/dev/null | awk 'NR>3 {print $NF}'); then
     fn-archive-log-security-event "rejected_unsafe_zip_path" "zip" "$ARCHIVE_PATH" "absolute or traversal path detected"
     dokku_log_fail "Archive contains entries with unsafe paths"
   fi

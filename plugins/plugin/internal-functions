@@ -46,7 +46,7 @@ cmd-plugin-installed() {
   [[ "$1" == "$cmd" ]] && shift 1
   declare PLUGIN_NAME="$1"
 
-  plugn list | awk '{print $1}' | grep -q "^${PLUGIN_NAME}$"
+  grep -q "^${PLUGIN_NAME}$" < <(plugn list | awk '{print $1}')
 }
 
 fn-plugin-set-permissions() {

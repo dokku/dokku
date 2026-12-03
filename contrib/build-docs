@@ -6,7 +6,7 @@ readonly ROOT_DIR="$(cd "$(dirname "$(dirname "${BASH_SOURCE[0]}")")" && pwd)"
 main() {
   pushd "$ROOT_DIR" >/dev/null || return 1
   rm -rf docs-main tmp/docs-source tmp/docs-build # tmp/docs-build
-  cp -r docs docs-main
+  cp -R docs docs-main
 
   echo "====> Generating docs image"
   make docs-build-image
@@ -20,12 +20,12 @@ main() {
 
   rm -rf docs/assets
   mkdir -p docs/assets
-  cp -r docs-main/assets/extra.css docs/assets/extra.css
-  cp -r docs-main/assets/favicons docs/assets/favicons
-  cp -r docs-main/assets/dokku-logo.svg docs/assets/dokku-logo.svg
+  cp -R docs-main/assets/extra.css docs/assets/extra.css
+  cp -R docs-main/assets/favicons docs/assets/favicons
+  cp -R docs-main/assets/dokku-logo.svg docs/assets/dokku-logo.svg
 
   rm -rf tmp/docs-build/assets
-  cp -r docs-main/assets tmp/docs-build/assets
+  cp -R docs-main/assets tmp/docs-build/assets
   cp docs-main/_build/app-nginx.conf.sigil tmp/docs-build/app-nginx.conf.sigil
   mkdir -p tmp/docs-build/nginx.conf.d
   touch tmp/docs-build/.static
@@ -72,9 +72,9 @@ main() {
       if [[ -d "tmp/docs-build/docs~v${version}" ]]; then
         echo " !    Docs exist, skipping regeneration"
         rm -rf "tmp/docs-build/docs~v${version}/assets/favicons"
-        cp -r docs-main/assets/favicons "tmp/docs-build/docs~v${version}/assets/favicons"
-        cp -r docs-main/assets/dokku-logo.svg "tmp/docs-build/docs~v${version}/assets/dokku-logo.svg"
-        cp -r docs-main/assets/extra.css "tmp/docs-build/docs~v${version}/assets/extra.css"
+        cp -R docs-main/assets/favicons "tmp/docs-build/docs~v${version}/assets/favicons"
+        cp -R docs-main/assets/dokku-logo.svg "tmp/docs-build/docs~v${version}/assets/dokku-logo.svg"
+        cp -R docs-main/assets/extra.css "tmp/docs-build/docs~v${version}/assets/extra.css"
         patch=$((patch - 1))
         continue
       fi
@@ -86,12 +86,12 @@ main() {
 
       rm -rf docs/assets
       mkdir -p docs/assets
-      cp -r docs-main/assets/favicons docs/assets/favicons
-      cp -r docs-main/assets/dokku-logo.svg docs/assets/dokku-logo.svg
-      cp -r docs-main/assets/extra.css docs/assets/extra.css
+      cp -R docs-main/assets/favicons docs/assets/favicons
+      cp -R docs-main/assets/dokku-logo.svg docs/assets/dokku-logo.svg
+      cp -R docs-main/assets/extra.css docs/assets/extra.css
 
-      cp -r docs-main/_build docs/_build
-      cp -r docs-main/_overrides docs/_overrides
+      cp -R docs-main/_build docs/_build
+      cp -R docs-main/_overrides docs/_overrides
       git checkout -q -- mkdocs.yml
       sed -i.bak "s/site_dir: site/site_dir: docs~v$version/g" mkdocs.yml && rm mkdocs.yml.bak
       if [[ ! -f docs/template.html ]]; then

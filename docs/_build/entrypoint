@@ -17,7 +17,7 @@ main() {
     echo "----> Executing mkdocs build"
     mkdocs build
     site_dir="$(grep site_dir mkdocs.yml | awk '{print $2}')"
-    cp -r "/usr/src/app/${site_dir}" "/usr/src/source/${site_dir}"
+    cp -R "/usr/src/app/${site_dir}" "/usr/src/source/${site_dir}"
 
     return $?
   fi

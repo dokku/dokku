@@ -69,7 +69,7 @@ ssh "$REMOTE" events:on
 ssh "$REMOTE" nginx:set --global dns-resolver 127.0.0.1:1053
 
 TMP=$(mktemp -d "/tmp/$TARGET.XXXXX")
-rmdir "$TMP" && cp -r "$(dirname "$SELF")/apps/python" "$TMP"
+rmdir "$TMP" && cp -R "$(dirname "$SELF")/apps/python" "$TMP"
 
 pushd "$TMP" >/dev/null
 git init -q
