@@ -29,6 +29,15 @@ fn-archive-log-security-event() {
   echo "[archive-security] timestamp=${TIMESTAMP} user=${USERNAME} event=${EVENT} archive_type=${ARCHIVE_TYPE} source=${SOURCE} details=${DETAILS}" 1>&2
 }
 
+fn-archive-validate-type() {
+  declare desc="fails if the archive type is not a supported archive type"
+  declare ARCHIVE_TYPE="$1"
+  local VALID_ARCHIVE_TYPES=("tar" "tar.gz" "zip")
+  if ! fn-in-array "$ARCHIVE_TYPE" "${VALID_ARCHIVE_TYPES[@]}"; then
+    dokku_log_fail "Invalid archive type specified, valid archive types include: tar, tar.gz, zip"
+  fi
+}
+
 fn-archive-tar-flag() {
   declare desc="returns the appropriate decompression flag for tar based on archive type"
   declare ARCHIVE_TYPE="$1"
