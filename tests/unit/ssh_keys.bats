@@ -419,3 +419,16 @@ teardown() {
   assert_success
   assert_equal "$output" "1"
 }
+
+@test "(ssh-keys:list) --format json matches names literally" {
+  run /bin/bash -c "dokku ssh-keys:add new-user /tmp/testkey.pub"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku ssh-keys:list --format json 'new-user\"'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[]"
+}
