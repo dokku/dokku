@@ -206,6 +206,21 @@ teardown() {
   assert_success
 }
 
+@test "(git:from-image) uses the specified git author" {
+  build_test_images
+
+  run /bin/bash -c "dokku git:from-image $TEST_APP dokku-test/$TEST_APP:latest Camila camila@example.com"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "sudo -u dokku git --git-dir=/home/dokku/$TEST_APP log -1 --format='%an <%ae>' master"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "Camila <camila@example.com>"
+}
+
 build_test_images() {
   declare desc="builds two distinct test images from the python app"
 
