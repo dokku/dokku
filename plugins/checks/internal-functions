@@ -22,17 +22,19 @@ fn-checks-skipped-list() {
 }
 
 fn-checks-computed-wait-to-retire() {
+  declare desc="returns the first integer wait-to-retire value for an app, falling back to the global value and then the default"
   declare APP="$1"
+  local value
 
-  file="$(fn-checks-wait-to-retire "$APP")"
-  if [[ "$file" == "" ]]; then
-    file="$(fn-checks-global-wait-to-retire "$APP")"
+  value="$(fn-checks-wait-to-retire "$APP")"
+  if ! is_number "$value"; then
+    value="$(fn-checks-global-wait-to-retire "$APP")"
   fi
-  if [[ "$file" == "" ]]; then
-    file="60"
+  if ! is_number "$value"; then
+    value="60"
   fi
 
-  echo "$file"
+  echo "$value"
 }
 
 fn-checks-global-wait-to-retire() {

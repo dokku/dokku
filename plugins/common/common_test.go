@@ -277,3 +277,13 @@ func TestParseReportArgsMultipleInfoFlags(t *testing.T) {
 	_, err := ParseReportArgs("scheduler", []string{"--scheduler-selected", "--scheduler-global-selected"})
 	Expect(err).To(HaveOccurred())
 }
+
+func TestIsNumber(t *testing.T) {
+	RegisterTestingT(t)
+	for _, value := range []string{"0", "08", "60", "1073741824"} {
+		Expect(IsNumber(value)).To(BeTrue(), value)
+	}
+	for _, value := range []string{"", " ", "-1", "1.5", "30s", "60\n", "1 2"} {
+		Expect(IsNumber(value)).To(BeFalse(), value)
+	}
+}

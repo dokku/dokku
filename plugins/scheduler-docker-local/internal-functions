@@ -284,8 +284,12 @@ fn-scheduler-docker-local-register-retired() {
   fi
   local CURRENT_TIME DEAD_TIME
 
+  if ! is_number "$WAIT"; then
+    WAIT="60"
+  fi
+
   CURRENT_TIME="$(date +%s)"
-  DEAD_TIME=$((CURRENT_TIME + WAIT))
+  DEAD_TIME=$((CURRENT_TIME + 10#$WAIT))
   touch "$DEAD_FILE"
   if ! grep -q "$DOCKER_ID" "$DEAD_FILE"; then
     echo "${APP} ${DOCKER_ID} ${DEAD_TIME}" >>"${DEAD_FILE}"

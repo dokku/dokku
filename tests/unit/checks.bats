@@ -12,6 +12,7 @@ setup() {
 }
 
 teardown() {
+  dokku checks:set --global wait-to-retire >/dev/null 2>&1 || true
   destroy_app
   global_teardown
 }
@@ -412,6 +413,102 @@ teardown() {
   rm -f /tmp/dokku-checks-on-failure-user
   assert_success
   assert_output "dokku"
+}
+
+@test "(checks:set) wait-to-retire must be an integer" {
+  run /bin/bash -c "dokku checks:set $TEST_APP wait-to-retire 30s"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid value for wait-to-retire: must be an integer"
+
+  run /bin/bash -c "dokku checks:report $TEST_APP --checks-wait-to-retire"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output ""
+
+  run /bin/bash -c "dokku checks:set --global wait-to-retire 30s"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid value for wait-to-retire: must be an integer"
+
+  run /bin/bash -c "dokku checks:report --global --checks-global-wait-to-retire"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output ""
+}
+
+@test "(checks) wait-to-retire ignores stored values that are not integers" {
+  run /bin/bash -c "dokku checks:set $TEST_APP wait-to-retire 10 && dokku checks:set --global wait-to-retire 90"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "echo -n 30s | sudo -u dokku tee $DOKKU_LIB_ROOT/config/checks/$TEST_APP/wait-to-retire"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku plugin:trigger checks-get-property $TEST_APP wait-to-retire"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "90"
+
+  run /bin/bash -c "dokku checks:report $TEST_APP --checks-computed-wait-to-retire"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "90"
+
+  run /bin/bash -c "echo -n 30s | sudo -u dokku tee $DOKKU_LIB_ROOT/config/checks/--global/wait-to-retire"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku plugin:trigger checks-get-property $TEST_APP wait-to-retire"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "60"
+
+  run /bin/bash -c "dokku checks:report $TEST_APP --checks-computed-wait-to-retire"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "60"
+}
+
+@test "(checks) install unsets wait-to-retire values that are not integers" {
+  run /bin/bash -c "dokku checks:set $TEST_APP wait-to-retire 10 && dokku checks:set --global wait-to-retire 90"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "echo -n 30s | sudo -u dokku tee $DOKKU_LIB_ROOT/config/checks/$TEST_APP/wait-to-retire"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku plugin:install --core"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku checks:report $TEST_APP --checks-wait-to-retire"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output ""
+
+  run /bin/bash -c "dokku checks:report --global --checks-global-wait-to-retire"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "90"
 }
 
 on_failure_command_callback() {

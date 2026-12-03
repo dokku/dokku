@@ -38,7 +38,7 @@ The `wait-to-retire` value controls the grace period and is useful for ensuring 
 dokku checks:set node-js-app wait-to-retire 30
 ```
 
-Defaults to `60`.
+The value must be a whole number of seconds. Defaults to `60`.
 
 ## Setting stop grace period
 
@@ -286,4 +286,4 @@ Invalid container id specified (APP.web.3)
 
 | Property | Scope | Default | Report flags | Description |
 |---|---|---|---|---|
-| `wait-to-retire` | app + global | `60` | `--checks-wait-to-retire`, `--checks-global-wait-to-retire`, `--checks-computed-wait-to-retire` | Seconds to wait between deploying the new container and stopping the old one |
+| `wait-to-retire` | app + global | `60` | `--checks-wait-to-retire`, `--checks-global-wait-to-retire`, `--checks-computed-wait-to-retire` | Whole number of seconds to wait between deploying the new container and stopping the old one |

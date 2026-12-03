@@ -3123,7 +3123,7 @@ DOKKU_SCHEDULER="$1"; APP="$2"; CONTAINER_ID="$3";
 
 - Description: Allows scheduling retiring a local container and any related images
 - Invoked by: `internally`
-- Arguments: `$APP $CONTAINER_ID`
+- Arguments: `$APP $CONTAINER_ID [$WAIT]`, where `$WAIT` is a whole number of seconds (default: `60`)
 - Example:
 
 ```shell
@@ -3132,6 +3132,7 @@ DOKKU_SCHEDULER="$1"; APP="$2"; CONTAINER_ID="$3";
 set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 APP="$1";
 CONTAINER_ID="$2";
+WAIT="${3:-60}";
 
 # TODO
 ```

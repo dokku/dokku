@@ -943,3 +943,19 @@ failing_check_callback() {
   local APP_REPO_DIR="$2"
   mv "$APP_REPO_DIR/app-failing-check.json" "$APP_REPO_DIR/app.json"
 }
+
+@test "(scheduler-docker-local) scheduler-register-retired uses the default wait when it is not an integer" {
+  local dead_containers="$DOKKU_LIB_ROOT/data/scheduler-docker-local/dead-containers"
+
+  run_plugn_trigger scheduler-register-retired "$TEST_APP" test-retired-cid 30s
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "grep -cxE '$TEST_APP test-retired-cid [0-9]+' $dead_containers"
+  echo "output: $output"
+  echo "status: $status"
+  sed -i '/test-retired-cid/d' "$dead_containers"
+  assert_success
+  assert_output "1"
+}
