@@ -74,16 +74,18 @@ PY
 }
 
 create_traversal_path_tar() {
-  local OUTPUT="$1" FORMAT="${2:-tar}"
-  python3 - "$OUTPUT" "$FORMAT" <<'PY'
+  local OUTPUT="$1" FORMAT="${2:-tar}" EXTRA_ENTRIES="${3:-0}"
+  python3 - "$OUTPUT" "$FORMAT" "$EXTRA_ENTRIES" <<'PY'
 import io, sys, tarfile
-output, fmt = sys.argv[1], sys.argv[2]
+output, fmt, extra = sys.argv[1], sys.argv[2], int(sys.argv[3])
 mode = "w:gz" if fmt == "tar.gz" else "w"
 with tarfile.open(output, mode) as t:
     payload = b"traversal payload\n"
     fi = tarfile.TarInfo("../../../tmp/dokku-archive-security-canary.txt")
     fi.size = len(payload)
     t.addfile(fi, io.BytesIO(payload))
+    for i in range(extra):
+        t.addfile(tarfile.TarInfo("%s/%d" % ("d" * 60, i)))
 PY
 }
 
@@ -168,6 +170,16 @@ PY
 
 @test "(archive-security) git:from-archive rejects tar with parent traversal" {
   create_traversal_path_tar "$ARCHIVE_TMP_DIR/evil.tar" "tar"
+  run /bin/bash -c "cat $ARCHIVE_TMP_DIR/evil.tar | dokku git:from-archive $TEST_APP --"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Archive contains entries with parent directory traversal"
+  [[ ! -f /tmp/dokku-archive-security-canary.txt ]]
+}
+
+@test "(archive-security) git:from-archive rejects parent traversal followed by many entries" {
+  create_traversal_path_tar "$ARCHIVE_TMP_DIR/evil.tar" "tar" 9000
   run /bin/bash -c "cat $ARCHIVE_TMP_DIR/evil.tar | dokku git:from-archive $TEST_APP --"
   echo "output: $output"
   echo "status: $status"

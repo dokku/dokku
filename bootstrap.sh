@@ -635,7 +635,7 @@ fetch-url() {
 package-installed() {
   declare desc="return true if a debian package is installed"
   local package="$1"
-  dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q "ok installed"
+  grep -q "ok installed" < <(dpkg-query -W -f='${Status}' "$package" 2>/dev/null)
 }
 
 docker-version() {
@@ -1006,7 +1006,7 @@ nginx-notice() {
 
 linode-notice() {
   declare desc="warn linode users about aufs messages from docker"
-  if command -v docker &>/dev/null || ! uname -r | grep -q linode; then
+  if command -v docker &>/dev/null || ! grep -q linode < <(uname -r); then
     return 0
   fi
   ui-countdown "Docker may warn about missing AUFS support on Linode." 10 \

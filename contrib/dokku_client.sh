@@ -67,7 +67,7 @@ fn-dokku-app() {
   remote_output="$(git remote -v 2>/dev/null | grep -Ei "^${DOKKU_GIT_REMOTE}\s" | head -n 1 | awk '{print $2}')"
 
   # check if there is a scheme
-  if echo "$remote_output" | grep -qEi "ssh://"; then
+  if grep -qEi "ssh://" <<<"$remote_output"; then
     echo "$remote_output" | grep -Ei "ssh://dokku@$DOKKU_REMOTE_HOST" | cut -f2 -d'@' | cut -f2 -d'/' 2>/dev/null
   else
     echo "$remote_output" | grep -Ei "dokku@$DOKKU_REMOTE_HOST" | cut -f2 -d'@' | cut -f2 -d':' 2>/dev/null
@@ -78,10 +78,10 @@ fn-dokku-port() {
   declare DOKKU_GIT_REMOTE="$1" DOKKU_REMOTE_HOST="$2"
   remote_output="$(git remote -v 2>/dev/null | grep -Ei "^${DOKKU_GIT_REMOTE}\s" | head -n 1 | awk '{print $2}')"
 
-  if echo "$remote_output" | grep -qEi "ssh://"; then
+  if grep -qEi "ssh://" <<<"$remote_output"; then
     local output="$(echo "$remote_output" | grep -Ei "ssh://dokku@$DOKKU_REMOTE_HOST" | cut -f2 -d'@' | cut -f1 -d'/' 2>/dev/null)"
     # check if output has a : and if so, get the port
-    if echo "$output" | grep -qEi ":"; then
+    if grep -qEi ":" <<<"$output"; then
       echo "$output" | cut -f2 -d':' 2>/dev/null
     else
       echo "22"
@@ -177,7 +177,7 @@ main() {
       if [[ -z "$APP" ]] && [[ -z "$APP_ARG" ]]; then
         APP=$(fn-random-name)
         counter=0
-        while ssh -p "$DOKKU_PORT" "dokku@$DOKKU_REMOTE_HOST" apps 2>/dev/null | grep -q "$APP"; do
+        while grep -q "$APP" < <(ssh -p "$DOKKU_PORT" "dokku@$DOKKU_REMOTE_HOST" apps 2>/dev/null); do
           if [[ $counter -ge 100 ]]; then
             echo " !     Could not reasonably generate a new app name. Try cleaning up some apps..." 1>&2
             ssh -p "$DOKKU_PORT" "dokku@$DOKKU_REMOTE_HOST" apps

@@ -20,12 +20,12 @@ release-dns-resolver() {
   declare desc="move dns resolution off an address that is about to be claimed locally"
   declare IFACE="$1" CLAIMED_IP="$2"
 
-  resolvectl dns 2>/dev/null | grep -qw "$CLAIMED_IP" || return 0
+  grep -qw "$CLAIMED_IP" < <(resolvectl dns 2>/dev/null) || return 0
 
   echo "$CLAIMED_IP is the dns resolver on this runner, switching $IFACE to $AWS_LINK_LOCAL_RESOLVER_IP"
   sudo resolvectl dns "$IFACE" "$AWS_LINK_LOCAL_RESOLVER_IP"
   sudo resolvectl flush-caches
-  if resolvectl dns 2>/dev/null | grep -qw "$CLAIMED_IP"; then
+  if grep -qw "$CLAIMED_IP" < <(resolvectl dns 2>/dev/null); then
     echo "!     $CLAIMED_IP is still configured as a dns resolver and cannot be claimed for $DOKKU_DOMAIN" >&2
     resolvectl dns >&2 || true
     return 1

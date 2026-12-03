@@ -80,7 +80,7 @@ assert-port-not-published() {
   log-info "Verifying port 18080 is not published to the host"
   local ports
   ports=$(docker inspect --format='{{json .NetworkSettings.Ports}}' "$CONTAINER_NAME")
-  if echo "$ports" | grep -q "18080/tcp"; then
+  if grep -q "18080/tcp" <<<"$ports"; then
     log-fail "Port 18080/tcp should not be published to the host. Inspect output: $ports"
   fi
 

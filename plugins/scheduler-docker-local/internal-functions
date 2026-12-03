@@ -235,7 +235,7 @@ fn-scheduler-docker-local-retire-images() {
       continue
     fi
 
-    if echo "$RM_OUTPUT" | grep -q "image has dependent child images"; then
+    if grep -q "image has dependent child images" <<<"$RM_OUTPUT"; then
       TAG_COUNT="$(docker inspect "$IMAGE_ID" --format '{{ json .RepoTags }}' | jq '. | length')"
       if [[ "$TAG_COUNT" -eq 0 ]]; then
         dokku_log_warn "Image ${IMAGE_ID} has children images and is untagged, skipping rm and marking dead"
@@ -247,7 +247,7 @@ fn-scheduler-docker-local-retire-images() {
       continue
     fi
 
-    if echo "$RM_OUTPUT" | grep -q "image is being used by running container"; then
+    if grep -q "image is being used by running container" <<<"$RM_OUTPUT"; then
       if fn-scheduler-docker-local-image-in-use-by-app "$RETIRE_APP" "$IMAGE_ID" ""; then
         dokku_log_warn "Image ${IMAGE_ID} is still in use by ${RETIRE_APP}, removing from retire list"
         DEAD_IMAGES+=("$IMAGE_ID")

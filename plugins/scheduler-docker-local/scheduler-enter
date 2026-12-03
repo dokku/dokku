@@ -78,7 +78,7 @@ trigger-scheduler-docker-local-scheduler-enter() {
   else
     local DOKKU_APP_CIDS=($(get_app_container_ids "$APP"))
 
-    if ! (printf -- '%s\n' "${DOKKU_APP_CIDS[@]}" | grep -q -e "^$CONTAINER_ID"); then
+    if ! grep -q -e "^$CONTAINER_ID" < <(printf -- '%s\n' "${DOKKU_APP_CIDS[@]}"); then
       dokku_log_warn "Invalid container id for app: $CONTAINER_ID"
       dokku_log_fail "Available ids for app ($APP): ${DOKKU_APP_CIDS[*]}"
     fi
