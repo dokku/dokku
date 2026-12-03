@@ -6,7 +6,7 @@ set -eo pipefail
 trigger-git-git-from-archive() {
   declare desc="updates a repository from an archive"
   declare trigger="git-from-archive"
-  declare APP="$1" ARCHIVE_URL="$2" ARCHIVE_TYPE="$3" USER_NAME="${4:-Dokku}" USER_EMAIL="${4:-automated@dokku.sh}"
+  declare APP="$1" ARCHIVE_URL="$2" ARCHIVE_TYPE="$3" USER_NAME="${4:-Dokku}" USER_EMAIL="${5:-automated@dokku.sh}"
 
   fn-archive-validate-type "$ARCHIVE_TYPE"
 

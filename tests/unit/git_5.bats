@@ -40,6 +40,19 @@ teardown() {
   assert_output_not_contains "Downloading"
 }
 
+@test "(git) git:from-archive [author]" {
+  run /bin/bash -c "tar -C ${BATS_TEST_DIRNAME}/../../tests/apps -cf - python | dokku git:from-archive $TEST_APP -- Camila camila@example.com"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "sudo -u dokku git --git-dir=/home/dokku/$TEST_APP log -1 --format='%an <%ae>' master"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "Camila <camila@example.com>"
+}
+
 @test "(git) git:from-archive [tar]" {
   run /bin/bash -c "dokku git:from-archive $TEST_APP https://github.com/dokku/smoke-test-app/releases/download/2.0.0/smoke-test-app.tar"
   echo "output: $output"
