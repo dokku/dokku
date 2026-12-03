@@ -26,10 +26,10 @@
     },
     {
       "name": "lambda-builder",
-      "version": "0.9.4",
+      "version": "0.10.0",
       "urls": {
-        "amd64": "https://github.com/dokku/lambda-builder/releases/download/v0.9.4/lambda-builder-linux-amd64",
-        "arm64": "https://github.com/dokku/lambda-builder/releases/download/v0.9.4/lambda-builder-linux-arm64"
+        "amd64": "https://github.com/dokku/lambda-builder/releases/download/v0.10.0/lambda-builder-linux-amd64",
+        "arm64": "https://github.com/dokku/lambda-builder/releases/download/v0.10.0/lambda-builder-linux-arm64"
       }
     },
     {
