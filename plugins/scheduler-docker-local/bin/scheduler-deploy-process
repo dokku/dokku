@@ -33,7 +33,7 @@ fn-scheduler-deploy-process() {
   trap "rm -rf '$PROCESS_TMP_FILE' >/dev/null" RETURN INT TERM EXIT
 
   while [[ $CONTAINER_INDEX -le $PROC_COUNT ]]; do
-    echo "$PLUGIN_AVAILABLE_PATH/scheduler-docker-local/bin/scheduler-deploy-process-container $APP $IMAGE_SOURCE_TYPE $IMAGE $IMAGE_TAG $PROC_TYPE $PROC_COUNT $CONTAINER_INDEX" >>"$PROCESS_TMP_FILE"
+    fn-scheduler-docker-local-quote-command "$PLUGIN_AVAILABLE_PATH/scheduler-docker-local/bin/scheduler-deploy-process-container" "$APP" "$IMAGE_SOURCE_TYPE" "$IMAGE" "$IMAGE_TAG" "$PROC_TYPE" "$PROC_COUNT" "$CONTAINER_INDEX" >>"$PROCESS_TMP_FILE"
     CONTAINER_INDEX=$((CONTAINER_INDEX + 1))
   done
 

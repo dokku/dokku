@@ -278,7 +278,7 @@ dokku ps:scale node-js-app web=1 worker=1
 ```
 
 > [!NOTE]
-> Each argument must name a process type, and process counts must be zero or greater. Scaling a process type to `0` stops all of its containers, while a negative count is rejected.
+> Each argument must name a process type, and process counts must be zero or greater. Process types may contain at most 63 characters, and only letters, numbers, dashes, and underscores. Scaling a process type to `0` stops all of its containers, while a negative count is rejected.
 
 If desired, the corresponding deploy will be skipped by using the `--skip-deploy` flag:
 

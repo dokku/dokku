@@ -116,7 +116,7 @@ trigger-scheduler-docker-local-check-deploy() {
 
     rm -rf "$TMP_FILE" >/dev/null
   }
-  trap "checks_check_deploy_cleanup $APP $DOKKU_APP_CONTAINER_TYPE $DOKKU_APP_CONTAINER_ID $CONTAINER_INDEX $TMP_APP_JSON_OUTPUT" RETURN INT TERM EXIT
+  trap "$(fn-scheduler-docker-local-quote-command checks_check_deploy_cleanup "$APP" "$DOKKU_APP_CONTAINER_TYPE" "$DOKKU_APP_CONTAINER_ID" "$CONTAINER_INDEX" "$TMP_APP_JSON_OUTPUT")" RETURN INT TERM EXIT
 
   local DOKKU_DEFAULT_CHECKS_WAIT="$(fn-plugin-property-get-default "checks" "--global" "default-wait" "10")"
   content="$(docker-container-healthchecker add "$DOKKU_APP_CONTAINER_TYPE" --app-json "$TMP_APP_JSON_OUTPUT" --if-empty --pretty --uptime "$DOKKU_DEFAULT_CHECKS_WAIT")"

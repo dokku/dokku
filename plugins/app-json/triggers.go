@@ -35,7 +35,7 @@ func TriggerAppJSONProcessDeployParallelism(appName string, processType string) 
 	return nil
 }
 
-// TriggerAppJSONIsValid validates the healthchecks in an extracted app.json file
+// TriggerAppJSONIsValid validates the healthchecks and formation in an extracted app.json file
 func TriggerAppJSONIsValid(appName string, appJSONPath string) error {
 	if !common.FileExists(appJSONPath) {
 		return nil
@@ -46,7 +46,11 @@ func TriggerAppJSONIsValid(appName string, appJSONPath string) error {
 		return err
 	}
 
-	return validateHealthchecks(appJSON)
+	if err := validateHealthchecks(appJSON); err != nil {
+		return err
+	}
+
+	return validateFormation(appJSON)
 }
 
 // TriggerAppJSONGetContent outputs the contents of the app-json file, if any

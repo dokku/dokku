@@ -309,7 +309,8 @@ func TriggerPsCanScale(appName string, canScale bool) error {
 	return common.PropertyWrite("ps", appName, "can-scale", strconv.FormatBool(canScale))
 }
 
-// TriggerPsCurrentScale prints out the current scale contents (process-type=quantity) delimited by newlines
+// TriggerPsCurrentScale prints out the current scale contents (process-type=quantity) delimited by newlines,
+// skipping process types that are not valid
 func TriggerPsCurrentScale(appName string) error {
 	formations, err := getFormations(appName)
 	if err != nil {
@@ -317,7 +318,7 @@ func TriggerPsCurrentScale(appName string) error {
 	}
 
 	lines := []string{}
-	for _, formation := range formations {
+	for _, formation := range deployableFormations(formations) {
 		lines = append(lines, fmt.Sprintf("%s=%d", formation.ProcessType, formation.Quantity))
 	}
 

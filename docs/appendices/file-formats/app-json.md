@@ -159,7 +159,7 @@ On subsequent deploys:
 }
 ```
 
-(object, optional) A key-value object for process type configuration. Keys are the names of the process types. The values are an object containing one or more of the following properties:
+(object, optional) A key-value object for process type configuration. Keys are the names of the process types. A process type with a `quantity` may contain at most 63 characters, and only letters, numbers, dashes, and underscores. The values are an object containing one or more of the following properties:
 
 - `autoscaling` (map of string to object, optional) autoscaling rules. See the autoscaling section for more details
 - `max_parallel`: (int, optional) number of instances to deploy in parallel at a given time

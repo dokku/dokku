@@ -625,19 +625,22 @@ get_app_container_ids() {
   local CONTAINER_TYPE="$2"
   [[ -f $DOKKU_ROOT/$APP/CONTAINER ]] && DOKKU_CIDS+=$(<"$DOKKU_ROOT/$APP/CONTAINER")
 
-  if [[ -n "$CONTAINER_TYPE" ]]; then
-    local CONTAINER_PATTERN="$DOKKU_ROOT/$APP/CONTAINER.$CONTAINER_TYPE.*"
-    if [[ $CONTAINER_TYPE == *.* ]]; then
-      local CONTAINER_PATTERN="$DOKKU_ROOT/$APP/CONTAINER.$CONTAINER_TYPE"
-      [[ ! -f $CONTAINER_PATTERN ]] && echo "" && return 0
-    fi
+  local DOKKU_CID_FILES=()
+  shopt -s nullglob
+  if [[ -z "$CONTAINER_TYPE" ]]; then
+    DOKKU_CID_FILES=("$DOKKU_ROOT/$APP"/CONTAINER.*)
+  elif [[ "$CONTAINER_TYPE" != *.* ]]; then
+    DOKKU_CID_FILES=("$DOKKU_ROOT/$APP/CONTAINER.$CONTAINER_TYPE".*)
+  elif [[ -f "$DOKKU_ROOT/$APP/CONTAINER.$CONTAINER_TYPE" ]]; then
+    DOKKU_CID_FILES=("$DOKKU_ROOT/$APP/CONTAINER.$CONTAINER_TYPE")
   else
-    local CONTAINER_PATTERN="$DOKKU_ROOT/$APP/CONTAINER.*"
+    shopt -u nullglob
+    echo ""
+    return 0
   fi
 
-  shopt -s nullglob
   local DOKKU_CID_FILE
-  for DOKKU_CID_FILE in $CONTAINER_PATTERN; do
+  for DOKKU_CID_FILE in "${DOKKU_CID_FILES[@]}"; do
     local DOKKU_CIDS+=" "
     local DOKKU_CIDS+=$(<"$DOKKU_CID_FILE")
     local DOKKU_CIDS+=" "

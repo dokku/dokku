@@ -236,6 +236,25 @@ const (
 	HealthcheckType_Startup HealthcheckType = "startup"
 )
 
+// validateFormation ensures every process type that specifies a quantity can be scaled
+func validateFormation(appJSON AppJSON) error {
+	processTypes := make([]string, 0, len(appJSON.Formation))
+	for processType, formation := range appJSON.Formation {
+		if formation.Quantity != nil {
+			processTypes = append(processTypes, processType)
+		}
+	}
+	sort.Strings(processTypes)
+
+	for _, processType := range processTypes {
+		if err := common.ValidateProcessType(processType); err != nil {
+			return fmt.Errorf("Invalid app.json formation: %w", err)
+		}
+	}
+
+	return nil
+}
+
 // validateHealthchecks ensures healthcheck fields that are passed to schedulers and proxies are well-formed
 func validateHealthchecks(appJSON AppJSON) error {
 	processTypes := make([]string, 0, len(appJSON.Healthchecks))

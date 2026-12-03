@@ -67,7 +67,7 @@ trigger-scheduler-docker-local-scheduler-deploy() {
     fi
 
     if [[ "$PROC_TYPE" != "web" ]]; then
-      echo "$PLUGIN_AVAILABLE_PATH/scheduler-docker-local/bin/scheduler-deploy-process $APP $IMAGE_SOURCE_TYPE $IMAGE $IMAGE_TAG $PROC_TYPE $PROC_COUNT" >>"$TMP_FILE"
+      fn-scheduler-docker-local-quote-command "$PLUGIN_AVAILABLE_PATH/scheduler-docker-local/bin/scheduler-deploy-process" "$APP" "$IMAGE_SOURCE_TYPE" "$IMAGE" "$IMAGE_TAG" "$PROC_TYPE" "$PROC_COUNT" >>"$TMP_FILE"
       continue
     fi
 

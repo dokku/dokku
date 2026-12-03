@@ -62,6 +62,24 @@ func defaultProcessTuples(appName string) ([]string, error) {
 	return []string{"web=1"}, nil
 }
 
+// deployableFormations returns the formations that schedulers can act on, leaving
+// out any process type persisted by an older dokku version that is no longer valid
+func deployableFormations(formations FormationSlice) FormationSlice {
+	deployable := FormationSlice{}
+	for _, formation := range formations {
+		if err := common.ValidateProcessType(formation.ProcessType); err != nil {
+			if formation.Quantity != 0 {
+				common.LogWarn(fmt.Sprintf("Skipping process type: %s", err.Error()))
+			}
+			continue
+		}
+
+		deployable = append(deployable, formation)
+	}
+
+	return deployable
+}
+
 func getProcfileCommand(appName string, procfilePath string, processType string, port int) (string, error) {
 	if !common.FileExists(procfilePath) {
 		return "", errors.New("No procfile found")
@@ -397,7 +415,7 @@ func scaleSet(input scaleSetInput) error {
 		changedFormations = formations
 	}
 
-	for _, formation := range changedFormations {
+	for _, formation := range deployableFormations(changedFormations) {
 		_, err := common.CallPlugnTrigger(common.PlugnTriggerInput{
 			Trigger:     "deploy",
 			Args:        []string{input.appName, imageTag, formation.ProcessType},
@@ -507,6 +525,10 @@ func validateFormations(formations FormationSlice) error {
 	for _, formation := range formations {
 		if formation.ProcessType == "" {
 			return fmt.Errorf("Missing process type for count %d", formation.Quantity)
+		}
+
+		if err := common.ValidateProcessType(formation.ProcessType); err != nil {
+			return err
 		}
 
 		if formation.Quantity < 0 {
