@@ -20,12 +20,14 @@ trigger-builder-dockerfile-core-post-extract() {
     return
   fi
 
-  if [[ ! -f "$NEW_DOCKERFILE" ]]; then
+  local SOURCE_FILE
+  SOURCE_FILE="$(fn-source-resolve-path "$SOURCECODE_WORK_DIR" "$NEW_DOCKERFILE")"
+  if [[ ! -f "$SOURCE_FILE" ]]; then
     dokku_log_fail "Invalid dockerfile-path specified: $NEW_DOCKERFILE"
     return 1
   fi
 
-  mv "$NEW_DOCKERFILE" Dockerfile
+  fn-source-move-file "$SOURCECODE_WORK_DIR" "$NEW_DOCKERFILE" Dockerfile
   popd &>/dev/null || pushd "/tmp" >/dev/null
 }
 

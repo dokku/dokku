@@ -122,14 +122,9 @@ func TriggerCorePostExtract(appName string, sourceWorkDir string) error {
 		return nil
 	}
 
-	results, _ := common.CallPlugnTrigger(common.PlugnTriggerInput{
-		Trigger: "builder-get-property",
-		Args:    []string{appName, "build-dir"},
-	})
-	buildDir := results.StdoutContents()
 	return common.CorePostExtract(common.CorePostExtractInput{
 		AppName:       appName,
-		BuildDir:      buildDir,
+		BuildDir:      getBuildDir(appName),
 		Destination:   destination,
 		PluginName:    "app-json",
 		SourceWorkDir: sourceWorkDir,

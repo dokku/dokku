@@ -16,13 +16,15 @@ trigger-builder-pack-core-post-extract() {
     return
   fi
 
-  if [[ ! -f "$NEW_PROJECT_TOML" ]]; then
+  local SOURCE_FILE
+  SOURCE_FILE="$(fn-source-resolve-path "$SOURCECODE_WORK_DIR" "$NEW_PROJECT_TOML")"
+  if [[ ! -f "$SOURCE_FILE" ]]; then
     rm -f project.toml
     return
   fi
 
   if [[ "$NEW_PROJECT_TOML" != "project.toml" ]]; then
-    mv "$NEW_PROJECT_TOML" project.toml
+    fn-source-move-file "$SOURCECODE_WORK_DIR" "$NEW_PROJECT_TOML" project.toml
   fi
   popd &>/dev/null || pushd "/tmp" >/dev/null
 }

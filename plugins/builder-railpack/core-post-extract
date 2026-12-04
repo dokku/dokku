@@ -16,13 +16,15 @@ trigger-builder-railpack-core-post-extract() {
     return
   fi
 
-  if [[ ! -f "$NEW_RAILPACK_JSON" ]]; then
+  local SOURCE_FILE
+  SOURCE_FILE="$(fn-source-resolve-path "$SOURCECODE_WORK_DIR" "$NEW_RAILPACK_JSON")"
+  if [[ ! -f "$SOURCE_FILE" ]]; then
     rm -f railpack.json
     return
   fi
 
   if [[ "$NEW_RAILPACK_JSON" != "railpack.json" ]]; then
-    mv "$NEW_RAILPACK_JSON" railpack.json
+    fn-source-move-file "$SOURCECODE_WORK_DIR" "$NEW_RAILPACK_JSON" railpack.json
   fi
   popd &>/dev/null || pushd "/tmp" >/dev/null
 }

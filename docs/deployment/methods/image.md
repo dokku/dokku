@@ -121,3 +121,5 @@ dokku git:set --global build-dir-allowed-paths /srv/build-contexts,/opt/ci/conte
 ```
 
 Paths are compared after resolving symlinks. Directories within the Dokku home directory or within `/var/lib/dokku` are never accepted, with the exception of the app's own build directory.
+
+Symlinks within the directory must point to a path within the directory.

@@ -16,13 +16,15 @@ trigger-builder-lambda-core-post-extract() {
     return
   fi
 
-  if [[ ! -f "$NEW_LAMBDA_YML" ]]; then
+  local SOURCE_FILE
+  SOURCE_FILE="$(fn-source-resolve-path "$SOURCECODE_WORK_DIR" "$NEW_LAMBDA_YML")"
+  if [[ ! -f "$SOURCE_FILE" ]]; then
     rm -f lambda.yml
     return
   fi
 
   if [[ "$NEW_LAMBDA_YML" != "lambda.yml" ]]; then
-    mv "$NEW_LAMBDA_YML" lambda.yml
+    fn-source-move-file "$SOURCECODE_WORK_DIR" "$NEW_LAMBDA_YML" lambda.yml
   fi
   popd &>/dev/null || pushd "/tmp" >/dev/null
 }

@@ -16,13 +16,15 @@ trigger-builder-nixpacks-core-post-extract() {
     return
   fi
 
-  if [[ ! -f "$NEW_NIXPACKS_YML" ]]; then
+  local SOURCE_FILE
+  SOURCE_FILE="$(fn-source-resolve-path "$SOURCECODE_WORK_DIR" "$NEW_NIXPACKS_YML")"
+  if [[ ! -f "$SOURCE_FILE" ]]; then
     rm -f nixpacks.toml
     return
   fi
 
   if [[ "$NEW_NIXPACKS_YML" != "nixpacks.toml" ]]; then
-    mv "$NEW_NIXPACKS_YML" nixpacks.toml
+    fn-source-move-file "$SOURCECODE_WORK_DIR" "$NEW_NIXPACKS_YML" nixpacks.toml
   fi
   popd &>/dev/null || pushd "/tmp" >/dev/null
 }

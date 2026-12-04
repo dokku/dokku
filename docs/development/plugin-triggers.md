@@ -2074,7 +2074,7 @@ sudo service haproxy reload
 
 ### `post-extract`
 
-- Description: Allows you to modify the contents of an app _after_ it has been extracted from git but _before_ the image source type is detected.
+- Description: Allows you to modify the contents of an app _after_ it has been extracted from git but _before_ the image source type is detected. The deploy fails if this trigger fails.
 - Invoked by: The `receive-app` plugin trigger
 - Arguments: `$APP` `$TMP_WORK_DIR` `$REV`
 - Example:

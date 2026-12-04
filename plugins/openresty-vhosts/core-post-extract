@@ -63,6 +63,9 @@ fn-openresty-vhosts-copy-from-directory() {
   local CONF_PATH="openresty/http-includes"
   local LOCATION_CONF_PATH="openresty/http-location-includes"
 
+  CONF_PATH="$(fn-source-resolve-path "$SOURCECODE_WORK_DIR" "$CONF_PATH")"
+  LOCATION_CONF_PATH="$(fn-source-resolve-path "$SOURCECODE_WORK_DIR" "$LOCATION_CONF_PATH")"
+
   pushd "$SOURCECODE_WORK_DIR" >/dev/null
   if [[ -d "$CONF_PATH" ]]; then
     mkdir -p "${DOKKU_LIB_ROOT}/data/openresty-vhosts/app-$APP/openresty-http-includes.$DOKKU_PID/"

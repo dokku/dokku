@@ -1,11 +1,8 @@
 package buildpacks
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 
 	"github.com/dokku/dokku/plugins/common"
 )
@@ -99,28 +96,12 @@ func TriggerPostExtract(appName string, sourceWorkDir string) error {
 		return rewriteBuildpacksFile(sourceWorkDir)
 	}
 
-	buildpacksPath := filepath.Join(sourceWorkDir, ".buildpacks")
-	file, err := os.OpenFile(buildpacksPath, os.O_RDWR|os.O_TRUNC|os.O_CREATE, 0600)
-	if err != nil {
-		return fmt.Errorf("Error writing .buildpacks file: %s", err.Error())
-	}
-
-	w := bufio.NewWriter(file)
-	for _, buildpack := range buildpacks {
-		buildpack, err = validBuildpackURL(buildpack)
+	for i, buildpack := range buildpacks {
+		buildpacks[i], err = validBuildpackURL(buildpack)
 		if err != nil {
 			return err
 		}
-
-		fmt.Fprintln(w, buildpack)
 	}
 
-	if err = w.Flush(); err != nil {
-		return fmt.Errorf("Error writing .buildpacks file: %s", err.Error())
-	}
-	if err = file.Chmod(0600); err != nil {
-		return fmt.Errorf("Error setting .buildpacks file permissions: %s", err.Error())
-	}
-
-	return nil
+	return writeBuildpacksFile(sourceWorkDir, buildpacks)
 }

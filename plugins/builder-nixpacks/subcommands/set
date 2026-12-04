@@ -18,6 +18,10 @@ cmd-builder-nixpacks-set() {
     dokku_log_fail "Invalid key specified, valid keys include: nixpackstoml-path"
   fi
 
+  if [[ "$KEY" == "nixpackstoml-path" ]]; then
+    fn-source-validate-path "$KEY" "$VALUE"
+  fi
+
   if [[ -n "$VALUE" ]]; then
     dokku_log_info2_quiet "Setting ${KEY} to ${VALUE}"
     fn-plugin-property-write "builder-nixpacks" "$APP" "$KEY" "$VALUE"

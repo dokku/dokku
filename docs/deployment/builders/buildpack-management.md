@@ -49,6 +49,8 @@ To add a custom buildpack, use the `buildpacks:add` command:
 dokku buildpacks:add node-js-app https://github.com/heroku/heroku-buildpack-nodejs.git
 ```
 
+Buildpack urls may only contain letters, numbers, and the characters `.`, `_`, `~`, `?`, `#`, `@`, `+`, `,`, `=`, `%`, `:`, `/` and `-`. A deploy fails if the app has an invalid buildpack.
+
 When no buildpacks are currently specified, the specified buildpack will be the only one executed for detection and compilation.
 
 Multiple buildpacks may be specified by using the `buildpacks:add` command multiple times.

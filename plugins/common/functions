@@ -257,6 +257,58 @@ fn-split-command() {
   "$PLUGIN_CORE_AVAILABLE_PATH/common/common" split-command -- "$COMMAND"
 }
 
+fn-source-validate-path() {
+  declare desc="fails if a property value is not a relative path within the app source"
+  declare PROPERTY="$1" VALUE="$2"
+  "$PLUGIN_CORE_AVAILABLE_PATH/common/common" validate-source-path -- "$PROPERTY" "$VALUE"
+}
+
+fn-source-resolve-path() {
+  declare desc="outputs the resolved path of a file in a source directory, failing if it is outside of the directory"
+  declare SOURCE_DIR="$1" FILE_PATH="$2"
+  "$PLUGIN_CORE_AVAILABLE_PATH/common/common" resolve-source-path -- "$SOURCE_DIR" "$FILE_PATH"
+}
+
+fn-source-external-symlinks() {
+  declare desc="outputs the symlinks in a source directory that point outside of it, one per line"
+  declare SOURCE_DIR="$1"
+  "$PLUGIN_CORE_AVAILABLE_PATH/common/common" external-symlinks -- "$SOURCE_DIR"
+}
+
+fn-source-validate-symlinks() {
+  declare desc="fails if a source directory has symlinks that point outside of it"
+  declare SOURCE_DIR="$1"
+  local LINK LINKS
+
+  if ! LINKS="$(fn-source-external-symlinks "$SOURCE_DIR")"; then
+    dokku_log_fail "Unable to check symlinks in the source directory"
+  fi
+
+  [[ -z "$LINKS" ]] && return 0
+
+  while IFS= read -r LINK; do
+    dokku_log_warn "Symlink points outside of the source directory: $LINK"
+  done <<<"$LINKS"
+  dokku_log_fail "Symlinks must point to a path within the source directory"
+}
+
+fn-source-move-file() {
+  declare desc="moves a file in a source directory to the root of that directory under a new name"
+  declare SOURCE_DIR="$1" FILE_PATH="$2" NEW_NAME="$3"
+  local CONFIGURED_PATH NEW_PATH RESOLVED_DIR RESOLVED_PATH
+
+  RESOLVED_DIR="$(fn-source-resolve-path "$SOURCE_DIR" ".")" || return 1
+  RESOLVED_PATH="$(fn-source-resolve-path "$SOURCE_DIR" "$FILE_PATH")" || return 1
+  CONFIGURED_PATH="$(realpath -ms "$RESOLVED_DIR/$FILE_PATH")" || return 1
+  NEW_PATH="$RESOLVED_DIR/$NEW_NAME"
+  if [[ "$RESOLVED_PATH" == "$NEW_PATH" ]] || [[ "$CONFIGURED_PATH" == "$NEW_PATH" ]]; then
+    return 0
+  fi
+
+  cp -f --remove-destination "$RESOLVED_PATH" "$NEW_PATH" || return 1
+  rm -f "${CONFIGURED_PATH:?}"
+}
+
 is_valid_app_name() {
   declare desc="verify that the app name matches naming restrictions"
   local APP="$1"

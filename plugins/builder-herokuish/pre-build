@@ -32,8 +32,10 @@ trigger-builder-herokuish-pre-build-buildpack() {
 
   # create build env for 'old style' buildpacks and dokku plugins
   touch "$TMP_WORK_DIR/.env"
-  if [[ -f "$SOURCECODE_WORK_DIR/.env" ]]; then
-    cp -f "$SOURCECODE_WORK_DIR/.env" "$TMP_WORK_DIR/.env"
+  local DOTENV_FILE
+  DOTENV_FILE="$(fn-source-resolve-path "$SOURCECODE_WORK_DIR" ".env")"
+  if [[ -f "$DOTENV_FILE" ]]; then
+    cp -f "$DOTENV_FILE" "$TMP_WORK_DIR/.env"
   fi
   local dotenv_contents="$(sed -Ez '$ s/\n+$//' "$TMP_WORK_DIR/.env")"
   echo "$dotenv_contents" >"$TMP_WORK_DIR/.env"

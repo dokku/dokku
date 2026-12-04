@@ -145,22 +145,16 @@ fn-archive-validate-tar-entries() {
 fn-archive-validate-extracted-symlinks() {
   declare desc="validates that no symlinks in the extraction directory point outside it"
   declare EXTRACTION_DIR="$1"
-  local CANONICAL_DIR
-  CANONICAL_DIR="$(readlink -f "$EXTRACTION_DIR")"
-
   local SYMLINKS
-  SYMLINKS="$(find "$EXTRACTION_DIR" -type l 2>/dev/null || true)"
+
+  if ! SYMLINKS="$(fn-source-external-symlinks "$EXTRACTION_DIR")"; then
+    dokku_log_fail "Unable to check symlinks in the extraction directory"
+  fi
+
   [[ -z "$SYMLINKS" ]] && return 0
 
-  while IFS= read -r link; do
-    [[ -z "$link" ]] && continue
-    local target
-    target="$(readlink -f "$link" 2>/dev/null || echo "")"
-    if [[ -z "$target" ]] || [[ "$target" != "$CANONICAL_DIR"* ]]; then
-      fn-archive-log-security-event "rejected_extracted_symlink" "post_extraction" "$link" "target=${target} dir=${CANONICAL_DIR}"
-      dokku_log_fail "Archive contains symlinks pointing outside extraction directory"
-    fi
-  done <<<"$SYMLINKS"
+  fn-archive-log-security-event "rejected_extracted_symlink" "post_extraction" "${SYMLINKS//$'\n'/,}" "dir=${EXTRACTION_DIR}"
+  dokku_log_fail "Archive contains symlinks pointing outside extraction directory"
 }
 
 fn-archive-tar-supports-no-unsafe-links() {
