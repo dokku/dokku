@@ -138,7 +138,7 @@ func buildDockerExecArgs(entry *storage.Entry, input StorageExecInput) ([]string
 	}
 
 	args = append(args, "-v", fmt.Sprintf("%s:/data", storage.HostPathForDocker(entry.HostPath)))
-	args = append(args, input.Image)
+	args = append(args, "--", input.Image)
 	args = append(args, cmd...)
 	return args, nil
 }

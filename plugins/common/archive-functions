@@ -51,6 +51,15 @@ fn-archive-validate-type() {
   fi
 }
 
+fn-archive-validate-url() {
+  declare desc="fails if the archive url is not an http(s) url or -- for stdin"
+  declare ARCHIVE_URL="$1"
+
+  if [[ "$ARCHIVE_URL" != "--" ]] && [[ ! "${ARCHIVE_URL,,}" =~ ^https?:// ]]; then
+    dokku_log_fail "Invalid archive url specified, the archive url must be an http:// or https:// url, or -- to fetch the archive from stdin"
+  fi
+}
+
 fn-archive-tar-flag() {
   declare desc="returns the appropriate decompression flag for tar based on archive type"
   declare ARCHIVE_TYPE="$1"

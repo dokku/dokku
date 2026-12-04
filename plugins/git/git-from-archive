@@ -8,6 +8,7 @@ trigger-git-git-from-archive() {
   declare trigger="git-from-archive"
   declare APP="$1" ARCHIVE_URL="$2" ARCHIVE_TYPE="$3" USER_NAME="${4:-Dokku}" USER_EMAIL="${5:-automated@dokku.sh}"
 
+  fn-archive-validate-url "$ARCHIVE_URL"
   fn-archive-validate-type "$ARCHIVE_TYPE"
 
   local TMP_WORK_DIR=$(mktemp -d "/tmp/dokku-${DOKKU_PID}-${FUNCNAME[0]}.XXXXXX")
@@ -20,7 +21,7 @@ trigger-git-git-from-archive() {
     tee "$TMP_WORK_DIR_2/src.$ARCHIVE_TYPE" | wc -c
   else
     dokku_log_info1 "Downloading $ARCHIVE_TYPE file from $ARCHIVE_URL"
-    curl -# -L "$ARCHIVE_URL" -o "$TMP_WORK_DIR_2/src.$ARCHIVE_TYPE"
+    curl -# -L --proto '=http,https' --proto-redir '=http,https' -o "$TMP_WORK_DIR_2/src.$ARCHIVE_TYPE" -- "$ARCHIVE_URL"
   fi
 
   dokku_log_info1 "Generating build context"

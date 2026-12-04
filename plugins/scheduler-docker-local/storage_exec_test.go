@@ -138,3 +138,21 @@ func TestBuildDockerExecArgsRewritesLibHostRoot(t *testing.T) {
 		t.Fatalf("expected rewritten -v host path, got: %s", joined)
 	}
 }
+
+func TestBuildDockerExecArgsImagePosition(t *testing.T) {
+	entry := &storage.Entry{
+		Name:      "demo-data",
+		Scheduler: storage.SchedulerDockerLocal,
+		HostPath:  "/srv/demo",
+	}
+	args, err := buildDockerExecArgs(entry, StorageExecInput{
+		Image:   "alpine:3",
+		Command: []string{"ls", "/data"},
+	})
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if !strings.HasSuffix(strings.Join(args, " "), " -- alpine:3 ls /data") {
+		t.Fatalf("expected the image and command to follow --, got: %v", args)
+	}
+}

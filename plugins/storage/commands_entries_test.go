@@ -263,3 +263,10 @@ func TestStdinModesNamedPipeIsInteractiveWithoutTTY(t *testing.T) {
 		t.Fatalf("expected interactive=true for a named pipe")
 	}
 }
+
+func TestCommandExecInvalidImage(t *testing.T) {
+	RegisterTestingT(t)
+
+	err := CommandExec(CommandExecInput{Name: "demo-data", Image: "-invalid"})
+	Expect(err).To(MatchError("Invalid image specified: -invalid"))
+}

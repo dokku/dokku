@@ -13,6 +13,8 @@ dokku git:from-archive node-js-app https://github.com/dokku/smoke-test-app/relea
 
 In the above example, Dokku will build the app as if the repository contained the extracted contents of the specified archive file.
 
+The archive url must be an `http://` or `https://` url, and any redirects must also use one of those protocols. Any other value - with the exception of `--`, described below - results in an error before the archive is fetched.
+
 Triggering a build with the same archive file multiple times will result in Dokku exiting `0` early as there will be no changes detected.
 
 The `git:from-archive` command can optionally take a git `user.name` and `user.email` argument (in that order) to customize the author. If the arguments are left empty, they will fallback to `Dokku` and `automated@dokku.sh`, respectively.

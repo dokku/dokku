@@ -152,6 +152,8 @@ dokku git:sync node-js-app https://github.com/heroku/node-js-getting-started.git
 dokku git:sync node-js-app https://github.com/heroku/node-js-getting-started.git 97e6c72491c7531507bfc5413903e0e00e31e1b0
 ```
 
+The remote repository and the git reference cannot start with a `-`.
+
 By default, this command does not trigger an application build. To do so during a `git:sync`, specify the `--build` flag.
 
 ```shell

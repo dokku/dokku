@@ -227,3 +227,11 @@ func TestSetBuildpackListRejectsEmpty(t *testing.T) {
 	Expect(err).To(HaveOccurred())
 	Expect(err.Error()).To(ContainSubstring("buildpacks:clear"))
 }
+
+func TestCheckoutBareGitRepoInvalidBranch(t *testing.T) {
+	RegisterTestingT(t)
+
+	dir, err := checkoutBareGitRepo(t.TempDir(), "-invalid")
+	Expect(err).To(MatchError("Invalid branch specified: -invalid"))
+	Expect(dir).To(BeEmpty())
+}
