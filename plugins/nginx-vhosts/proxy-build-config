@@ -19,11 +19,16 @@ trigger-nginx-vhosts-proxy-build-config() {
     plugn trigger network-build-config "$APP"
     nginx_build_config "$APP"
     if [[ -f "${DOKKU_LIB_ROOT}/data/nginx-vhosts/app-$APP/nginx.conf.sigil.$DOKKU_PID" ]]; then
+      rm -rf "${DOKKU_LIB_ROOT}/data/nginx-vhosts/app-$APP/includes"
+      if [[ -d "${DOKKU_LIB_ROOT}/data/nginx-vhosts/app-$APP/includes.$DOKKU_PID" ]]; then
+        mv "${DOKKU_LIB_ROOT}/data/nginx-vhosts/app-$APP/includes.$DOKKU_PID" "${DOKKU_LIB_ROOT}/data/nginx-vhosts/app-$APP/includes"
+      fi
       mv "${DOKKU_LIB_ROOT}/data/nginx-vhosts/app-$APP/nginx.conf.sigil.$DOKKU_PID" "${DOKKU_LIB_ROOT}/data/nginx-vhosts/app-$APP/nginx.conf.sigil"
     fi
     if [[ -f "${DOKKU_LIB_ROOT}/data/nginx-vhosts/app-$APP/nginx.conf.sigil.$DOKKU_PID.missing" ]]; then
       rm -f "${DOKKU_LIB_ROOT}/data/nginx-vhosts/app-$APP/nginx.conf.sigil.$DOKKU_PID.missing"
       rm -f "${DOKKU_LIB_ROOT}/data/nginx-vhosts/app-$APP/nginx.conf.sigil"
+      rm -rf "${DOKKU_LIB_ROOT}/data/nginx-vhosts/app-$APP/includes"
     fi
   else
     nginx_build_config "$APP"

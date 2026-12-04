@@ -47,6 +47,12 @@ func main() {
 		source := flag.Arg(3)
 		destination := flag.Arg(4)
 		err = common.CopyFromImage(appName, image, source, destination)
+	case "copy-tree-from-image":
+		appName := flag.Arg(1)
+		image := flag.Arg(2)
+		source := flag.Arg(3)
+		destination := flag.Arg(4)
+		err = common.CopyTreeFromImage(appName, image, source, destination)
 	case "image-archive-retag":
 		appName := flag.Arg(1)
 		image := flag.Arg(2)

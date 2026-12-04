@@ -364,6 +364,8 @@ The default value may be set by passing an empty value for the option.
 dokku nginx:set --global nginx-conf-sigil-path
 ```
 
+See the `nginx.conf.sigil` reference for the [functions](/docs/appendices/file-formats/nginx-conf-sigil.md#available-functions) a template can use, and for how to [include other files](/docs/appendices/file-formats/nginx-conf-sigil.md#including-files).
+
 > The [default template](https://github.com/dokku/dokku/blob/master/plugins/nginx-vhosts/templates/nginx.conf.sigil) may change with new releases of Dokku. Please refer to the appropriate template file version for your Dokku version, and make sure to look out for changes when you upgrade.
 
 #### Disabling custom nginx config

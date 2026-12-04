@@ -671,6 +671,34 @@ copy_dir_from_image() {
   fi
 }
 
+copy_tree_from_image() {
+  declare desc="copy a path and everything in it from named image to a destination that does not exist"
+  declare IMAGE="$1" SRC_PATH="$2" DST_PATH="$3"
+
+  if ! "$PLUGIN_CORE_AVAILABLE_PATH/common/common" copy-tree-from-image "$APP" "$IMAGE" "$SRC_PATH" "$DST_PATH"; then
+    return 1
+  fi
+}
+
+fn-render-app-template() {
+  declare desc="renders an app template with sigil, using files from the specified directory"
+  declare ROOT_DIR="$1" TEMPLATE="$2"
+  shift 2
+  local EMPTY_DIR="" EXIT_CODE=0
+  local ALLOWED_FUNCTIONS="append,base64dec,base64enc,capitalize,default,dir,dirs,drop,exists,file,files,include,indent,jmespath,join,joinkv,json,lower,match,pointer,render,replace,seq,split,splitkv,stdin,substr,text,tojson,toyaml,trim,uniq,upper,var,yaml"
+
+  if [[ -z "$ROOT_DIR" ]]; then
+    EMPTY_DIR="$(mktemp -d "/tmp/dokku-${DOKKU_PID}-${FUNCNAME[0]}.XXXXXX")" || return 1
+    ROOT_DIR="$EMPTY_DIR"
+  fi
+
+  sigil --allow-functions "$ALLOWED_FUNCTIONS" --root "$ROOT_DIR" -f "$TEMPLATE" "$@" </dev/null || EXIT_CODE="$?"
+  if [[ -n "$EMPTY_DIR" ]]; then
+    rmdir "$EMPTY_DIR"
+  fi
+  return "$EXIT_CODE"
+}
+
 get_app_container_ids() {
   declare desc="returns list of docker container ids for given app and optional container_type"
   local APP="$1"

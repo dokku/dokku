@@ -140,10 +140,17 @@ get_custom_nginx_template() {
     return
   fi
 
+  local INCLUDES_DIR=""
   if [[ -f "${DOKKU_LIB_ROOT}/data/nginx-vhosts/app-$APP/nginx.conf.sigil.$DOKKU_PID" ]]; then
     cp "${DOKKU_LIB_ROOT}/data/nginx-vhosts/app-$APP/nginx.conf.sigil.$DOKKU_PID" "$DESTINATION_FILE"
+    INCLUDES_DIR="${DOKKU_LIB_ROOT}/data/nginx-vhosts/app-$APP/includes.$DOKKU_PID"
   elif [[ -f "${DOKKU_LIB_ROOT}/data/nginx-vhosts/app-$APP/nginx.conf.sigil" ]]; then
     cp "${DOKKU_LIB_ROOT}/data/nginx-vhosts/app-$APP/nginx.conf.sigil" "$DESTINATION_FILE"
+    INCLUDES_DIR="${DOKKU_LIB_ROOT}/data/nginx-vhosts/app-$APP/includes"
+  fi
+
+  if [[ -n "$INCLUDES_DIR" ]] && [[ -d "$INCLUDES_DIR" ]]; then
+    cp -RP "$INCLUDES_DIR" "$DESTINATION_FILE.d"
   fi
 }
 
@@ -270,6 +277,7 @@ fn-nginx-vhosts-render-template() {
   declare APP="$1" NGINX_TEMPLATE="$2" OUTPUT_PATH="$3"
   declare DOKKU_APP_LISTEN_PORT="$4" DOKKU_APP_LISTEN_IP="$5"
   declare PRE_VALIDATE="${6:-false}"
+  declare NGINX_TEMPLATE_SOURCE="$7" NGINX_INCLUDES_DIR="$8"
   local VHOST_PATH="$DOKKU_ROOT/$APP/VHOST"
   local APP_SSL_PATH="$DOKKU_ROOT/$APP/tls"
   local DOKKU_APP_LISTENERS PASSED_LISTEN_IP_PORT
@@ -422,9 +430,10 @@ fn-nginx-vhosts-render-template() {
 
   if [[ "$IS_DEPLOYED_WITH_LISTENERS" == "true" ]]; then
     eval "$(config_export app "$APP")"
+    APP="$1" NGINX_TEMPLATE="$2" OUTPUT_PATH="$3" NGINX_TEMPLATE_SOURCE="$7" NGINX_INCLUDES_DIR="$8"
   fi
 
-  local SIGIL_PARAMS=(-f "$NGINX_TEMPLATE" APP="$APP" DOKKU_ROOT="$DOKKU_ROOT"
+  local SIGIL_PARAMS=(APP="$APP" DOKKU_ROOT="$DOKKU_ROOT"
     NOSSL_SERVER_NAME="$NOSSL_SERVER_NAME"
     # Deprecated: Remove this after a few versions
     DOKKU_APP_LISTENERS="$DOKKU_APP_LISTENERS"
@@ -503,7 +512,12 @@ fn-nginx-vhosts-render-template() {
     SIGIL_PARAMS+=(DOKKU_APP_WEB_LISTENER_HOST="")
   fi
 
-  sigil "${SIGIL_PARAMS[@]}" | cat -s >"$OUTPUT_PATH"
+  if [[ "$NGINX_TEMPLATE_SOURCE" == "plugin-supplied" ]]; then
+    sigil -f "$NGINX_TEMPLATE" "${SIGIL_PARAMS[@]}" | cat -s >"$OUTPUT_PATH"
+    return $?
+  fi
+
+  fn-render-app-template "$NGINX_INCLUDES_DIR" "$NGINX_TEMPLATE" "${SIGIL_PARAMS[@]}" | cat -s >"$OUTPUT_PATH"
   return $?
 }
 
@@ -512,6 +526,7 @@ fn-nginx-vhosts-pre-validate-custom-template() {
   declare APP="$1"
   local PID_TEMPLATE="${DOKKU_LIB_ROOT}/data/nginx-vhosts/app-$APP/nginx.conf.sigil.$DOKKU_PID"
   local PID_MISSING="${PID_TEMPLATE}.missing"
+  local INCLUDES_DIR="${DOKKU_LIB_ROOT}/data/nginx-vhosts/app-$APP/includes.$DOKKU_PID"
   local DISABLE_CUSTOM_CONFIG NGINX_LOCATION
 
   if [[ "$(plugn trigger proxy-type "$APP")" != "nginx" ]]; then
@@ -544,7 +559,11 @@ fn-nginx-vhosts-pre-validate-custom-template() {
 
   dokku_log_info1 "Pre-validating custom nginx.conf.sigil"
 
-  if ! fn-nginx-vhosts-render-template "$APP" "$PID_TEMPLATE" "$TMP_RENDERED" "" "" "true" >/dev/null; then
+  if [[ ! -d "$INCLUDES_DIR" ]]; then
+    INCLUDES_DIR=""
+  fi
+
+  if ! fn-nginx-vhosts-render-template "$APP" "$PID_TEMPLATE" "$TMP_RENDERED" "" "" "true" "app-supplied" "$INCLUDES_DIR" >/dev/null; then
     dokku_log_warn "Failed to render custom nginx.conf.sigil. Contents below..."
     cat "$PID_TEMPLATE"
     dokku_log_fail "Custom nginx.conf.sigil failed to render via sigil"
@@ -581,7 +600,7 @@ nginx_build_config() {
   local NGINX_TEMPLATE_NAME="nginx.conf.sigil"
   local NGINX_TEMPLATE="$PLUGIN_AVAILABLE_PATH/nginx-vhosts/templates/$NGINX_TEMPLATE_NAME"
   local SCHEME=http
-  local NGINX_TEMPLATE_SOURCE="built-in"
+  local NGINX_TEMPLATE_SOURCE="built-in" NGINX_INCLUDES_DIR=""
   local DOKKU_APP_LISTENERS
 
   CUSTOM_NGINX_TEMPLATE="$(plugn trigger nginx-app-template-source "$APP" "app-config")"
@@ -667,6 +686,9 @@ nginx_build_config() {
           dokku_log_info1 'Overriding default nginx.conf with detected nginx.conf.sigil'
           NGINX_TEMPLATE="$CUSTOM_NGINX_TEMPLATE"
           NGINX_TEMPLATE_SOURCE="app-supplied"
+          if [[ -d "$CUSTOM_NGINX_TEMPLATE.d" ]]; then
+            NGINX_INCLUDES_DIR="$CUSTOM_NGINX_TEMPLATE.d"
+          fi
         fi
 
         if grep DOKKU_APP_LISTENERS "$NGINX_TEMPLATE"; then
@@ -689,7 +711,7 @@ nginx_build_config() {
       xargs -i echo "-----> Configuring {}...(using $NGINX_TEMPLATE_SOURCE template)" <<<"$(echo "${SSL_VHOSTS}" "${NONSSL_VHOSTS}" | tr ' ' '\n' | sort -u)"
       fn-nginx-vhosts-warn-http2-listener-scope "$APP" "$SSL_INUSE"
       fn-nginx-vhosts-warn-http3-unsupported "$APP" "$SSL_INUSE"
-      fn-nginx-vhosts-render-template "$APP" "$NGINX_TEMPLATE" "$NGINX_CONF" "$DOKKU_APP_LISTEN_PORT" "$DOKKU_APP_LISTEN_IP"
+      fn-nginx-vhosts-render-template "$APP" "$NGINX_TEMPLATE" "$NGINX_CONF" "$DOKKU_APP_LISTEN_PORT" "$DOKKU_APP_LISTEN_IP" "false" "$NGINX_TEMPLATE_SOURCE" "$NGINX_INCLUDES_DIR"
 
       dokku_log_info1 "Creating $SCHEME nginx.conf"
       mkdir -p "$DOKKU_ROOT/$APP/nginx.conf.d"

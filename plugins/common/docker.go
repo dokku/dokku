@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -241,6 +242,48 @@ func CopyDirFromImage(appName string, image string, source string, destination s
 	}
 
 	return nil
+}
+
+// CopyTreeFromImage copies a path from a named image to a destination that does not exist.
+// Subdirectories are included, and symlinks are copied without being followed.
+func CopyTreeFromImage(appName string, image string, source string, destination string) error {
+	if !VerifyImage(image) {
+		return fmt.Errorf("Invalid docker image for copying content")
+	}
+
+	if !IsAbsPath(source) {
+		workDir := GetWorkingDir(appName, image)
+		if workDir != "" {
+			source = fmt.Sprintf("%s/%s", workDir, source)
+		}
+	}
+
+	tmpDir, err := os.MkdirTemp(filepath.Dir(destination), fmt.Sprintf("%s.", filepath.Base(destination)))
+	if err != nil {
+		return fmt.Errorf("Error creating temporary directory: %w", err)
+	}
+	defer os.RemoveAll(tmpDir)
+
+	globalRunArgs := MustGetEnv("DOKKU_GLOBAL_RUN_ARGS")
+	createLabelArgs := []string{"--label", fmt.Sprintf("com.dokku.app-name=%s", appName), globalRunArgs}
+	containerID, err := DockerContainerCreate(image, createLabelArgs)
+	if err != nil {
+		return fmt.Errorf("Unable to create temporary container: %w", err)
+	}
+	defer ContainerRemove(containerID)
+
+	result, err := CallExecCommand(ExecCommandInput{
+		Command: DockerBin(),
+		Args:    []string{"container", "cp", "--quiet", fmt.Sprintf("%s:%s", containerID, source), tmpDir},
+	})
+	if err != nil {
+		return fmt.Errorf("Unable to copy %s from image: %w", source, err)
+	}
+	if result.ExitCode != 0 {
+		return fmt.Errorf("Unable to copy %s from image: %v", source, result.StderrContents())
+	}
+
+	return os.Rename(filepath.Join(tmpDir, filepath.Base(source)), destination)
 }
 
 // CopyFromImage copies a file from named image to destination
