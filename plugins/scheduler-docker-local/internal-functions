@@ -276,6 +276,13 @@ fn-scheduler-docker-local-image-is-app-latest() {
   [[ -n "$LATEST_IMAGE_ID" ]] && [[ "$LATEST_IMAGE_ID" == "$IMAGE_ID" ]]
 }
 
+fn-scheduler-docker-local-quote-command() {
+  declare desc="prints a command as a single line with every argument quoted for use in a shell"
+
+  printf '%q ' "$@"
+  printf '\n'
+}
+
 fn-scheduler-docker-local-register-retired() {
   declare TYPE="$1" APP="$2" DOCKER_ID="$3" WAIT="$4"
   local DEAD_FILE="${DOKKU_LIB_ROOT}/data/scheduler-docker-local/dead-containers"

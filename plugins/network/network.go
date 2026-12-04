@@ -51,6 +51,10 @@ func BuildConfig(appName string) error {
 		return err
 	}
 
+	if results.StdoutContents() == "" {
+		return nil
+	}
+
 	scale, err := common.ParseScaleOutput(results.StdoutBytes())
 	if err != nil {
 		return err

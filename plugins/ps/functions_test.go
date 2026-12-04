@@ -71,6 +71,18 @@ func TestAppendClearedFormations(t *testing.T) {
 	}
 }
 
+func TestDeployableFormations(t *testing.T) {
+	formations, err := parseProcessTuples([]string{"web=1", "worker.one=1", "worker.two=0", "worker=0"})
+	if err != nil {
+		t.Fatalf("unexpected error parsing process tuples: %v", err)
+	}
+
+	assertFormations(t, deployableFormations(formations), []Formation{
+		{ProcessType: "web", Quantity: 1},
+		{ProcessType: "worker", Quantity: 0},
+	})
+}
+
 func TestDefaultProcessTuplesWithoutProcfile(t *testing.T) {
 	tmpDir, err := os.MkdirTemp("", "ps-test")
 	if err != nil {
@@ -194,6 +206,15 @@ func TestValidateFormations(t *testing.T) {
 			name:          "missing process type",
 			processTuples: []string{"=1"},
 			expectedError: "Missing process type for count 1",
+		},
+		{
+			name:          "dashes, underscores, and uppercase letters are valid",
+			processTuples: []string{"urgent-worker=1", "Urgent_Worker=1"},
+		},
+		{
+			name:          "unsupported characters",
+			processTuples: []string{"web=1", "worker.one=1"},
+			expectedError: "Invalid process type \"worker.one\": must be at most 63 characters and contain only letters, numbers, dashes, and underscores",
 		},
 	}
 

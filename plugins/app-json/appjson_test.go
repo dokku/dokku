@@ -83,3 +83,26 @@ func TestValidateHealthchecksNamesTheOffendingCheck(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateFormation(t *testing.T) {
+	quantity := 1
+	tests := []struct {
+		name      string
+		formation map[string]Formation
+		wantError bool
+	}{
+		{name: "empty", formation: nil},
+		{name: "valid process type", formation: map[string]Formation{"urgent-worker": {Quantity: &quantity}}},
+		{name: "invalid process type without a quantity", formation: map[string]Formation{"worker.one": {}}},
+		{name: "invalid process type with a quantity", formation: map[string]Formation{"worker.one": {Quantity: &quantity}}, wantError: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateFormation(AppJSON{Formation: tt.formation})
+			if (err != nil) != tt.wantError {
+				t.Errorf("validateFormation() error = %v, want error: %v", err, tt.wantError)
+			}
+		})
+	}
+}

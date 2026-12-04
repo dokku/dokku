@@ -97,7 +97,7 @@ main() {
   }
 
   # run checks first, then post-deploy hooks, which switches proxy traffic
-  trap "kill_new $APP $cid $PROC_TYPE $CONTAINER_INDEX" INT TERM EXIT
+  trap "$(fn-scheduler-docker-local-quote-command kill_new "$APP" "$cid" "$PROC_TYPE" "$CONTAINER_INDEX")" INT TERM EXIT
   ipaddr="$(fn-scheduler-docker-local-settled-ipaddr "$APP" "$PROC_TYPE" "$cid")"
   if [[ -z "$ipaddr" ]] && fn-scheduler-docker-local-ipaddr-required "$APP" "$PROC_TYPE" && fn-scheduler-docker-local-container-is-stable "$cid"; then
     fn-scheduler-docker-local-fail-missing-ipaddr "$APP" "$PROC_TYPE" "$CONTAINER_INDEX" "$cid"
