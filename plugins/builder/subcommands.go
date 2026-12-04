@@ -35,6 +35,15 @@ func CommandSet(appName string, property string, value string) error {
 		return nil
 	}
 
+	if property == "build-dir" {
+		if err := common.ValidateSourcePath(common.ValidateSourcePathInput{
+			Property: property,
+			Value:    value,
+		}); err != nil {
+			return err
+		}
+	}
+
 	common.CommandPropertySet("builder", appName, property, value, DefaultProperties, GlobalProperties)
 	return nil
 }

@@ -23,6 +23,7 @@ git_build_app_repo() {
   ! plugn trigger app-exists "$APP" &>/dev/null && plugn trigger app-maybe-create "$APP"
 
   fn-git-setup-build-dir "$APP" "$GIT_BUILD_APP_REPO_TMP_WORK_DIR" "$REV"
+  fn-source-validate-symlinks "$GIT_BUILD_APP_REPO_TMP_WORK_DIR"
   pushd "$GIT_BUILD_APP_REPO_TMP_WORK_DIR" >/dev/null
 
   git_trigger_build "$APP" "$GIT_BUILD_APP_REPO_TMP_WORK_DIR" "$REV"
@@ -37,7 +38,9 @@ git_trigger_build() {
   if ! plugn trigger core-post-extract "$APP" "$TMP_WORK_DIR" "$REV"; then
     return 1
   fi
-  plugn trigger post-extract "$APP" "$TMP_WORK_DIR" "$REV"
+  if ! plugn trigger post-extract "$APP" "$TMP_WORK_DIR" "$REV"; then
+    return 1
+  fi
 
   BUILDER="$(plugn trigger builder-detect "$APP" "$TMP_WORK_DIR" | head -n1 || true)"
   if [[ -z "$BUILDER" ]]; then

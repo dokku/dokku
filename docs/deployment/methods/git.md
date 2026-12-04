@@ -126,6 +126,10 @@ dokku git:set node-js-app keep-git-dir ""
 
 Please keep in mind that setting `keep-git-dir` to `true` may result in unstaged changes shown within the built container due to the build process generating application changes within the built app directory.
 
+### Using symlinks
+
+Symlinks committed to a repository or any of its submodules must point to a path within the repository. Deploys of a repository with any other symlink are rejected, including rebuilds of an existing app. If the app requires a symlink to a path that only exists within the container, create the symlink while building the image instead.
+
 ### Initializing an app repository from a remote repository
 
 > [!IMPORTANT]

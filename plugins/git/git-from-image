@@ -22,6 +22,7 @@ trigger-git-git-from-image() {
 
     dokku_log_verbose "Syncing build directory context"
     rsync -a "$BUILD_DIR/" "$TMP_WORK_DIR"
+    fn-source-validate-symlinks "$TMP_WORK_DIR"
   fi
 
   touch "$TMP_WORK_DIR/Dockerfile"

@@ -289,12 +289,8 @@ func CorePostExtract(input CorePostExtractInput) error {
 			toExtract.Destination = toExtract.Path
 		}
 
-		sourcePath := filepath.Join(input.SourceWorkDir, toExtract.Path)
-		repoDefaultSourcePath := filepath.Join(input.SourceWorkDir, toExtract.Name)
 		imageSourcePath := toExtract.Path
 		if input.BuildDir != "" {
-			sourcePath = filepath.Join(input.SourceWorkDir, input.BuildDir, toExtract.Path)
-			repoDefaultSourcePath = filepath.Join(input.SourceWorkDir, input.BuildDir, toExtract.Name)
 			imageSourcePath = filepath.Join(input.BuildDir, toExtract.Path)
 		}
 
@@ -320,10 +316,26 @@ func CorePostExtract(input CorePostExtractInput) error {
 		}
 
 		if sourceImage == "" {
+			sourcePath, err := ResolveSourcePath(input.SourceWorkDir, strings.TrimLeft(filepath.Join(input.BuildDir, toExtract.Path), "/"))
+			if err != nil {
+				return fmt.Errorf("Unable to extract %v from %v: %w", toExtract.Name, toExtract.Path, err)
+			}
+
+			repoDefaultDir, err := ResolveSourcePath(input.SourceWorkDir, strings.TrimLeft(filepath.Join(input.BuildDir, filepath.Dir(toExtract.Name)), "/"))
+			if err != nil {
+				return fmt.Errorf("Unable to extract %v from %v: %w", toExtract.Name, toExtract.Path, err)
+			}
+
+			repoDefaultSourcePath := filepath.Join(repoDefaultDir, filepath.Base(toExtract.Name))
+			isDefaultSourcePath := false
+			if resolved, err := resolveSymlinks(repoDefaultSourcePath); err == nil {
+				isDefaultSourcePath = resolved == sourcePath
+			}
+
 			// ignore if the file does not exist
 			if toExtract.IsDirectory {
 				if !DirectoryExists(sourcePath) {
-					if sourcePath != repoDefaultSourcePath && DirectoryExists(repoDefaultSourcePath) {
+					if !isDefaultSourcePath && DirectoryExists(repoDefaultSourcePath) {
 						if err := os.RemoveAll(repoDefaultSourcePath); err != nil {
 							return fmt.Errorf("Unable to remove existing %v: %s", toExtract.Name, err.Error())
 						}
@@ -339,15 +351,27 @@ func CorePostExtract(input CorePostExtractInput) error {
 					return fmt.Errorf("Unable to extract %v from %v: %s", toExtract.Name, toExtract.Path, err.Error())
 				}
 
-				if sourcePath != repoDefaultSourcePath {
+				if err := RemoveExternalSymlinks(processSpecificDestination); err != nil {
+					return fmt.Errorf("Unable to extract %v from %v: %w", toExtract.Name, toExtract.Path, err)
+				}
+
+				if !isDefaultSourcePath {
+					if err := removeSymlink(repoDefaultSourcePath); err != nil {
+						return fmt.Errorf("Unable to move %v into place: %w", toExtract.Name, err)
+					}
+
 					if err := Copy(sourcePath, repoDefaultSourcePath); err != nil {
 						return fmt.Errorf("Unable to move %v into place: %s", toExtract.Name, err.Error())
+					}
+
+					if err := RemoveExternalSymlinks(input.SourceWorkDir); err != nil {
+						return fmt.Errorf("Unable to move %v into place: %w", toExtract.Name, err)
 					}
 				}
 			} else {
 				if !FileExists(sourcePath) {
 					// delete the existing file if the user tried to override it with a non-existent file
-					if sourcePath != repoDefaultSourcePath && FileExists(repoDefaultSourcePath) {
+					if !isDefaultSourcePath && FileExists(repoDefaultSourcePath) {
 						if err := os.Remove(repoDefaultSourcePath); err != nil {
 							return err
 						}
@@ -362,7 +386,11 @@ func CorePostExtract(input CorePostExtractInput) error {
 					return fmt.Errorf("Unable to extract %v from %v: %v", toExtract.Name, toExtract.Path, err.Error())
 				}
 
-				if sourcePath != repoDefaultSourcePath {
+				if !isDefaultSourcePath {
+					if err := removeSymlink(repoDefaultSourcePath); err != nil {
+						return fmt.Errorf("Unable to move %v into place: %w", toExtract.Name, err)
+					}
+
 					// ensure the file in the repo is the same as the one the user specified
 					if err := copy.Copy(sourcePath, repoDefaultSourcePath); err != nil {
 						return fmt.Errorf("Unable to move %v into place: %v", toExtract.Name, err.Error())

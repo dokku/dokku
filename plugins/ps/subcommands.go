@@ -240,6 +240,15 @@ func CommandSet(appName string, property string, value string) error {
 		return errors.New("Invalid restart-policy specified")
 	}
 
+	if property == "procfile-path" {
+		if err := common.ValidateSourcePath(common.ValidateSourcePathInput{
+			Property: property,
+			Value:    value,
+		}); err != nil {
+			return err
+		}
+	}
+
 	common.CommandPropertySet("ps", appName, property, value, DefaultProperties, GlobalProperties)
 	return nil
 }

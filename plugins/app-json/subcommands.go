@@ -30,6 +30,12 @@ func CommandReport(appName string, format string, infoFlag string) error {
 
 // CommandSet set or clear a builder property for an app
 func CommandSet(appName string, property string, value string) error {
+	if property == "appjson-path" {
+		if err := validateAppJSONPath(appName, value); err != nil {
+			return err
+		}
+	}
+
 	common.CommandPropertySet("app-json", appName, property, value, DefaultProperties, GlobalProperties)
 	return nil
 }

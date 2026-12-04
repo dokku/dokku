@@ -53,7 +53,11 @@ func getBuildpacks(appName string) ([]string, error) {
 }
 
 func rewriteBuildpacksFile(sourceWorkDir string) error {
-	buildpacksPath := filepath.Join(sourceWorkDir, ".buildpacks")
+	buildpacksPath, err := common.ResolveSourcePath(sourceWorkDir, ".buildpacks")
+	if err != nil {
+		return err
+	}
+
 	if !common.FileExists(buildpacksPath) {
 		return nil
 	}
@@ -80,11 +84,31 @@ func rewriteBuildpacksFile(sourceWorkDir string) error {
 		buildpacks[i] = buildpack
 	}
 
-	return common.WriteSliceToFile(common.WriteSliceToFileInput{
-		Filename: buildpacksPath,
-		Lines:    buildpacks,
-		Mode:     os.FileMode(0600),
-	})
+	return writeBuildpacksFile(sourceWorkDir, buildpacks)
+}
+
+// writeBuildpacksFile replaces the .buildpacks file in a source directory with a new file
+func writeBuildpacksFile(sourceWorkDir string, buildpacks []string) error {
+	buildpacksPath := filepath.Join(sourceWorkDir, ".buildpacks")
+	if err := os.Remove(buildpacksPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("Error replacing .buildpacks file: %w", err)
+	}
+
+	file, err := os.OpenFile(buildpacksPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return fmt.Errorf("Error writing .buildpacks file: %w", err)
+	}
+
+	if _, err := file.WriteString(strings.Join(buildpacks, "\n") + "\n"); err != nil {
+		file.Close()
+		return fmt.Errorf("Error writing .buildpacks file: %w", err)
+	}
+
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("Error writing .buildpacks file: %w", err)
+	}
+
+	return nil
 }
 
 func validBuildpackURL(buildpack string) (string, error) {
@@ -92,7 +116,7 @@ func validBuildpackURL(buildpack string) (string, error) {
 		return buildpack, errors.New("Must specify a buildpack url or reference")
 	}
 
-	reHerokuValue := regexp.MustCompile(`(?m)^([\w-]+\/[\w-]+)$`)
+	reHerokuValue := regexp.MustCompile(`\A([\w-]+\/[\w-]+)\z`)
 	if found := reHerokuValue.Find([]byte(buildpack)); found != nil {
 		parts := strings.SplitN(buildpack, "/", 2)
 		if parts[0] == "heroku-community" {
@@ -101,7 +125,7 @@ func validBuildpackURL(buildpack string) (string, error) {
 		return fmt.Sprintf("https://github.com/%s/heroku-buildpack-%s.git", parts[0], parts[1]), nil
 	}
 
-	reString := regexp.MustCompile(`(?m)^(http|https|git)(:\/\/|@)([^\/:]+)[\/:]([^\/:]+)\/(.+)(.git(#derp)?)?$`)
+	reString := regexp.MustCompile(`\A(http|https|git)(:\/\/|@)[\w.~?#@+,=%-]+[\/:][\w.~?#@+,=%-]+\/[\w.~?#@+,=%:\/-]+\z`)
 	if found := reString.Find([]byte(buildpack)); found != nil {
 		return buildpack, nil
 	}

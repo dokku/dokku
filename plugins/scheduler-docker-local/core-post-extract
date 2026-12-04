@@ -24,12 +24,14 @@ fn-scheduler-docker-local-copy-from-directory() {
     return
   fi
 
-  if [[ ! -f "$CHECKS_PATH" ]]; then
+  local SOURCE_FILE
+  SOURCE_FILE="$(fn-source-resolve-path "$SOURCECODE_WORK_DIR" "$CHECKS_PATH")"
+  if [[ ! -f "$SOURCE_FILE" ]]; then
     touch "${DOKKU_LIB_ROOT}/data/scheduler-docker-local/$APP/CHECKS.$DOKKU_PID.missing"
     return
   fi
 
-  cp -f "$CHECKS_PATH" "${DOKKU_LIB_ROOT}/data/scheduler-docker-local/$APP/CHECKS.$DOKKU_PID"
+  cp -f "$SOURCE_FILE" "${DOKKU_LIB_ROOT}/data/scheduler-docker-local/$APP/CHECKS.$DOKKU_PID"
   popd &>/dev/null || pushd "/tmp" >/dev/null
 }
 

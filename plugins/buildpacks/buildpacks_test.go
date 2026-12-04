@@ -78,6 +78,62 @@ func TestValidBuildpackURL(t *testing.T) {
 	Expect(err.Error()).To(ContainSubstring("Invalid buildpack specified"))
 }
 
+func TestValidBuildpackURLCharacters(t *testing.T) {
+	RegisterTestingT(t)
+
+	for _, value := range []string{
+		"git@github.com:heroku/heroku-buildpack-nodejs.git",
+		"https://github.com/heroku/heroku-buildpack-nodejs.git#v1.2.3",
+		"https://user:token@github.com/heroku/heroku-buildpack-nodejs.git",
+		"https://example.com/buildpacks/nodejs.tgz?version=1",
+	} {
+		url, err := validBuildpackURL(value)
+		Expect(err).NotTo(HaveOccurred(), value)
+		Expect(url).To(Equal(value))
+	}
+
+	for _, value := range []string{
+		"https://github.com/heroku/nodejs other",
+		"https://github.com/heroku/nodejs;other",
+		"https://github.com/heroku/nodejs&other",
+		"https://github.com/heroku/nodejs|other",
+		"https://github.com/heroku/$nodejs",
+		"https://github.com/heroku/`nodejs`",
+		"https://github.com/heroku/'nodejs'",
+		"https://github.com/heroku/nodejs\nother",
+		"heroku/nodejs\nother",
+		"other\nheroku/nodejs",
+	} {
+		_, err := validBuildpackURL(value)
+		Expect(err).To(HaveOccurred(), value)
+	}
+}
+
+func TestWriteBuildpacksFileReplacesSymlink(t *testing.T) {
+	RegisterTestingT(t)
+	sourceDir := t.TempDir()
+	target := filepath.Join(t.TempDir(), "target")
+	Expect(os.WriteFile(target, []byte("unchanged"), 0644)).To(Succeed())
+
+	path := filepath.Join(sourceDir, ".buildpacks")
+	Expect(os.Symlink(target, path)).To(Succeed())
+	Expect(rewriteBuildpacksFile(sourceDir)).NotTo(Succeed())
+	Expect(writeBuildpacksFile(sourceDir, []string{"https://github.com/heroku/heroku-buildpack-nodejs.git"})).To(Succeed())
+
+	info, err := os.Lstat(path)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(info.Mode().IsRegular()).To(BeTrue())
+	Expect(info.Mode().Perm()).To(Equal(os.FileMode(0600)))
+
+	content, err := os.ReadFile(path)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(string(content)).To(Equal("https://github.com/heroku/heroku-buildpack-nodejs.git\n"))
+
+	content, err = os.ReadFile(target)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(string(content)).To(Equal("unchanged"))
+}
+
 func TestGetBuildpacksEmpty(t *testing.T) {
 	RegisterTestingT(t)
 	tmpDir := setupTestEnvironment(t)

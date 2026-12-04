@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/dokku/dokku/plugins/common"
@@ -73,7 +72,11 @@ func TriggerCorePostExtract(appName string, sourceWorkDir string) error {
 		return nil
 	}
 
-	newSourceWorkDir := filepath.Join(sourceWorkDir, buildDir)
+	newSourceWorkDir, err := common.ResolveSourcePath(sourceWorkDir, buildDir)
+	if err != nil {
+		return fmt.Errorf("Invalid build-dir specified: %w", err)
+	}
+
 	if !common.DirectoryExists(newSourceWorkDir) {
 		return fmt.Errorf("Specified build-dir not found in sourcecode working directory: %v", buildDir)
 	}
@@ -99,7 +102,7 @@ func TriggerCorePostExtract(appName string, sourceWorkDir string) error {
 		return fmt.Errorf("Unable to move build-dir to sourcecode working directory: %v", err.Error())
 	}
 
-	return nil
+	return common.RemoveExternalSymlinks(sourceWorkDir)
 }
 
 // TriggerInstall runs the install step for the builder plugin

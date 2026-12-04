@@ -89,6 +89,18 @@ func main() {
 		} else {
 			fmt.Print("false")
 		}
+	case "external-symlinks":
+		var links []string
+		links, err = common.ExternalSymlinks(flag.Arg(1))
+		for _, link := range links {
+			fmt.Printf("%q\n", link)
+		}
+	case "resolve-source-path":
+		var path string
+		path, err = common.ResolveSourcePath(flag.Arg(1), flag.Arg(2))
+		if err == nil {
+			fmt.Println(path)
+		}
 	case "scheduler-detect":
 		appName := flag.Arg(1)
 		if *global {
@@ -118,6 +130,11 @@ func main() {
 		for _, field := range fields {
 			fmt.Printf("%s\x00", field)
 		}
+	case "validate-source-path":
+		err = common.ValidateSourcePath(common.ValidateSourcePathInput{
+			Property: flag.Arg(1),
+			Value:    flag.Arg(2),
+		})
 	case "verify-app-name":
 		appName := flag.Arg(1)
 		err = common.VerifyAppName(appName)

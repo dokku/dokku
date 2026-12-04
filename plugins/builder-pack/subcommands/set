@@ -18,6 +18,10 @@ cmd-builder-pack-set() {
     dokku_log_fail "Invalid key specified, valid keys include: projecttoml-path, stack"
   fi
 
+  if [[ "$KEY" == "projecttoml-path" ]]; then
+    fn-source-validate-path "$KEY" "$VALUE"
+  fi
+
   if [[ -n "$VALUE" ]]; then
     dokku_log_info2_quiet "Setting ${KEY} to ${VALUE}"
     fn-plugin-property-write "builder-pack" "$APP" "$KEY" "$VALUE"

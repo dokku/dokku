@@ -28,7 +28,11 @@ trigger-builder-lambda-builder-build() {
   DOCKER_CONFIG="$(fn-registry-docker-config-dir "$APP")"
   [[ -n "$DOCKER_CONFIG" ]] && export DOCKER_CONFIG
   lambda-builder build --generate-image --write-procfile --image-env=DOCKER_LAMBDA_STAY_OPEN=1 --label=org.label-schema.schema-version=1.0 --label=org.label-schema.vendor=dokku --label=com.dokku.image-stage=build --label=com.dokku.builder-type=lambda "--label=com.dokku.app-name=$APP" $DOKKU_GLOBAL_BUILD_ARGS --port 5000 --tag "$IMAGE" --working-directory "$SOURCECODE_WORK_DIR"
-  if [[ ! -f "$SOURCECODE_WORK_DIR/lambda.zip" ]]; then
+
+  local LAMBDA_ZIP PROCFILE
+  LAMBDA_ZIP="$(fn-source-resolve-path "$SOURCECODE_WORK_DIR" "lambda.zip")"
+  PROCFILE="$(fn-source-resolve-path "$SOURCECODE_WORK_DIR" "Procfile")"
+  if [[ ! -f "$LAMBDA_ZIP" ]]; then
     dokku_log_warn "Compressed lambda.zip not detected, failed to build lambda function"
     return 1
   fi
@@ -38,9 +42,9 @@ trigger-builder-lambda-builder-build() {
   pushd "${DOKKU_LIB_ROOT}/data/builder-lambda/$APP" >/dev/null
   rm -f -- *.zip
   popd &>/dev/null || pushd "/tmp" >/dev/null
-  cp "$SOURCECODE_WORK_DIR/lambda.zip" "${DOKKU_LIB_ROOT}/data/builder-lambda/$APP/$GIT_REV.zip"
-  if [[ -f "$SOURCECODE_WORK_DIR/Procfile" ]]; then
-    cp "$SOURCECODE_WORK_DIR/Procfile" "${DOKKU_LIB_ROOT}/data/builder-lambda/$APP/$GIT_REV.Procfile"
+  cp "$LAMBDA_ZIP" "${DOKKU_LIB_ROOT}/data/builder-lambda/$APP/$GIT_REV.zip"
+  if [[ -f "$PROCFILE" ]]; then
+    cp "$PROCFILE" "${DOKKU_LIB_ROOT}/data/builder-lambda/$APP/$GIT_REV.Procfile"
   fi
 
   # ensure we have a port mapping

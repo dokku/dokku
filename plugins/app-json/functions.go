@@ -665,3 +665,30 @@ func processAppJSONEnv(appName string) error {
 	// Mark as processed
 	return common.PropertyWrite("app-json", appName, envProcessedProperty, "executed")
 }
+
+// getBuildDir returns the build-dir set for an app
+func getBuildDir(appName string) string {
+	results, _ := common.CallPlugnTrigger(common.PlugnTriggerInput{
+		Trigger: "builder-get-property",
+		Args:    []string{appName, "build-dir"},
+	})
+	return results.StdoutContents()
+}
+
+// validateAppJSONPath checks that an appjson-path is within the app source. The path is
+// relative to the build-dir of the app, if there is one.
+func validateAppJSONPath(appName string, value string) error {
+	buildDir := ""
+	if appName != "--global" {
+		if err := common.VerifyAppName(appName); err != nil {
+			return err
+		}
+		buildDir = strings.Trim(getBuildDir(appName), "/")
+	}
+
+	return common.ValidateSourcePath(common.ValidateSourcePathInput{
+		BaseDir:  buildDir,
+		Property: "appjson-path",
+		Value:    value,
+	})
+}

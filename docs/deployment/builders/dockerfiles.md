@@ -48,7 +48,7 @@ Sometimes it may be desirable to set a different path for a given app, e.g. when
 dokku builder-dockerfile:set node-js-app dockerfile-path .dokku/Dockerfile
 ```
 
-The value is the path to the desired file *relative* to the base search directory, and will never be treated as absolute paths in any context. If that file does not exist within the repository, the build will fail.
+The value is the path to the desired file *relative* to the base search directory, and will never be treated as absolute paths in any context. Absolute values and values that point outside of the repository are rejected. If that file does not exist within the repository, the build will fail.
 
 The default value may be set by passing an empty value for the option:
 
