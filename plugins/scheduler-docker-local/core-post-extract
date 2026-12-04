@@ -40,13 +40,14 @@ trigger-scheduler-docker-local-core-post-extract() {
   declare trigger="post-extract"
   declare APP="$1" SOURCECODE_WORK_DIR="$2"
   local CHECKS_PATH="CHECKS" CHECKS_FILENAME="${DOKKU_LIB_ROOT}/data/scheduler-docker-local/$APP/CHECKS.$DOKKU_PID"
-  local app_source_image
+  local app_source_image TEMPLATE_ROOT="$SOURCECODE_WORK_DIR"
 
   mkdir -p "${DOKKU_LIB_ROOT}/data/scheduler-docker-local/$APP"
   find "${DOKKU_LIB_ROOT}/data/scheduler-docker-local/$APP/" -maxdepth 1 -type f -name 'CHECKS.*' -delete
 
   app_source_image="$(plugn trigger git-get-property "$APP" "source-image")"
   if [[ -n "$app_source_image" ]]; then
+    TEMPLATE_ROOT=""
     fn-scheduler-docker-local-copy-from-image "$APP" "$app_source_image" "$CHECKS_PATH"
   else
     fn-scheduler-docker-local-copy-from-directory "$APP" "$SOURCECODE_WORK_DIR" "$CHECKS_PATH"
@@ -58,13 +59,13 @@ trigger-scheduler-docker-local-core-post-extract() {
 
     template_checks() {
       declare desc="templates out the checks file"
-      declare APP="$1" CHECKS_FILENAME="$2"
-      eval "$(config_export app "$APP" --format exports --merged)"
-      sigil -f "$CHECKS_FILENAME" | cat -s >"$TMP_CHECKS_FILE"
+      eval "$(config_export app "$1" --format exports --merged)"
+      declare CHECKS_FILENAME="$2" TEMPLATE_ROOT="$3" TMP_CHECKS_FILE="$4"
+      fn-render-app-template "$TEMPLATE_ROOT" "$CHECKS_FILENAME" | cat -s >"$TMP_CHECKS_FILE"
       mv "$TMP_CHECKS_FILE" "$CHECKS_FILENAME"
     }
 
-    template_checks "$APP" "$CHECKS_FILENAME"
+    template_checks "$APP" "$CHECKS_FILENAME" "$TEMPLATE_ROOT" "$TMP_CHECKS_FILE"
   fi
 }
 

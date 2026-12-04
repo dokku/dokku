@@ -1598,6 +1598,7 @@ set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 - Arguments: `$APP $TEMPLATE_TYPE`
     - The `TEMPLATE_TYPE` argument can be one of: `[app-config, hsts-config, validate-config]`
     - The `validate-config` template can make use of the following variables: `$.NGINX_CONF $.NGINX_USER`
+    - Templates returned by this trigger can use every `sigil` function
 - Example:
 
 ```shell

@@ -53,6 +53,22 @@ A custom wrapper that omits the `user` line still has one injected before `nginx
 
 The same override also governs the standalone `dokku nginx:validate-config` command, which renders the `validate-config` template as well.
 
+## Available functions
+
+In addition to the [functions built into Go templates](https://pkg.go.dev/text/template#hdr-Functions), a custom `nginx.conf.sigil` can use the following `sigil` functions: `append`, `base64dec`, `base64enc`, `capitalize`, `default`, `dir`, `dirs`, `drop`, `exists`, `file`, `files`, `include`, `indent`, `jmespath`, `join`, `joinkv`, `json`, `lower`, `match`, `pointer`, `render`, `replace`, `seq`, `split`, `splitkv`, `stdin`, `substr`, `text`, `tojson`, `toyaml`, `trim`, `uniq`, `upper`, `var`, `yaml`.
+
+Using any other function fails the deploy.
+
+## Including files
+
+Functions that read or list files, such as `include`, `file` and `json`, use the files in a folder next to the template. The folder has the same name as the template with `.d` at the end, so the folder for `nginx.conf.sigil` is `nginx.conf.sigil.d`. For example, the following line in `nginx.conf.sigil` includes the file `nginx.conf.sigil.d/upstream.conf`:
+
+```
+{{ include "upstream.conf" }}
+```
+
+Paths are relative to the folder. Absolute paths, paths outside of the folder and symlinks are not supported, and the folder itself may not be a symlink.
+
 ## HTTP/2
 
 nginx 1.25.1 deprecated the `http2` parameter on the `listen` directive in favor of a standalone `http2 on;` directive. Custom `nginx.conf.sigil` templates that hardcode `listen ... ssl http2;` will produce `nginx: [warn] the "listen ... http2" directive is deprecated` warnings when run against nginx 1.25.1 or newer.
