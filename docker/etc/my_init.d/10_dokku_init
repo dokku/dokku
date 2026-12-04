@@ -30,10 +30,37 @@ support-userns() {
   chown -R 0:0 /run/sshd
 }
 
+grant-docker-socket-access() {
+  declare desc="adds the dokku user to the group that owns the mounted docker socket"
+  local socket_path="/var/run/docker.sock"
+  local socket_gid socket_group
+
+  if [[ ! -S "$socket_path" ]]; then
+    log-warn "No docker socket found at $socket_path"
+    return
+  fi
+
+  socket_gid="$(stat -c %g "$socket_path")"
+  if [[ "$socket_gid" == "0" ]]; then
+    log-warn "The docker socket at $socket_path is owned by group 0, so the dokku user cannot access it directly"
+    log-warn "Healthchecks require the dokku user to access the docker socket. Make the socket group-owned by a non-root group on the host"
+    return
+  fi
+
+  socket_group="$(getent group "$socket_gid" | cut -d: -f1 || true)"
+  if [[ -z "$socket_group" ]]; then
+    socket_group="docker-host-$socket_gid"
+    groupadd --gid "$socket_gid" "$socket_group"
+  fi
+
+  usermod --append --groups "$socket_group" dokku
+}
+
 main() {
   local NGINX_ROOT
 
   support-userns
+  grant-docker-socket-access
 
   rm -f /var/run/dokku/ready
   mkdir -p /var/run/dokku

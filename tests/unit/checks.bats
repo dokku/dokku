@@ -397,3 +397,43 @@ teardown() {
   echo "status: $status"
   assert_output "0"
 }
+
+@test "(checks) onFailure command runs as the dokku user" {
+  rm -f /tmp/dokku-checks-on-failure-user
+
+  run deploy_app python "dokku@$DOKKU_DOMAIN:$TEST_APP" on_failure_command_callback
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "stat -c '%U' /tmp/dokku-checks-on-failure-user"
+  echo "output: $output"
+  echo "status: $status"
+  rm -f /tmp/dokku-checks-on-failure-user
+  assert_success
+  assert_output "dokku"
+}
+
+on_failure_command_callback() {
+  local APP="$1"
+  local APP_REPO_DIR="$2"
+  [[ -z "$APP" ]] && local APP="$TEST_APP"
+
+  cat >"$APP_REPO_DIR/app.json" <<EOF
+{
+  "healthchecks": {
+    "web": [
+      {
+        "name": "failing check",
+        "type": "startup",
+        "command": ["sh", "-c", "exit 1"],
+        "attempts": 1,
+        "onFailure": {
+          "command": ["sh", "-c", "id -un > /tmp/dokku-checks-on-failure-user"]
+        }
+      }
+    ]
+  }
+}
+EOF
+}
