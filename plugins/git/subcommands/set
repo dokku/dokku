@@ -22,6 +22,12 @@ cmd-git-set() {
     dokku_log_fail "The build-dir-allowed-paths property can only be set globally"
   fi
 
+  if [[ "$KEY" == "archive-max-files" ]] || [[ "$KEY" == "archive-max-size" ]]; then
+    if [[ -n "$VALUE" ]] && ! is_number "$VALUE"; then
+      dokku_log_fail "Invalid value for $KEY: must be an integer"
+    fi
+  fi
+
   if [[ -n "$VALUE" ]]; then
     dokku_log_info2_quiet "Setting ${KEY} to ${VALUE}"
     fn-plugin-property-write "git" "$APP" "$KEY" "$VALUE"

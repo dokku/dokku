@@ -75,10 +75,10 @@ func reportGlobalWaitToRetire(appName string) string {
 
 func reportComputedWaitToRetire(appName string) string {
 	value := reportWaitToRetire(appName)
-	if value == "" {
+	if !common.IsNumber(value) {
 		value = reportGlobalWaitToRetire(appName)
 	}
-	if value == "" {
+	if !common.IsNumber(value) {
 		value = "60"
 	}
 

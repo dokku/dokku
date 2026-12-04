@@ -11,14 +11,27 @@ fi
 DOKKU_ARCHIVE_MAX_SIZE_DEFAULT="1073741824"
 DOKKU_ARCHIVE_MAX_FILES_DEFAULT="10000"
 
+fn-archive-computed-limit() {
+  declare desc="returns a configured archive limit, or the default if the value is not an integer"
+  declare KEY="$1" DEFAULT="$2"
+  local value
+
+  value="$(fn-plugin-property-get "git" "--global" "$KEY" "$DEFAULT")"
+  if ! is_number "$value"; then
+    value="$DEFAULT"
+  fi
+
+  echo "$((10#$value))"
+}
+
 fn-archive-computed-max-size() {
   declare desc="returns the configured max archive size in bytes"
-  fn-plugin-property-get "git" "--global" "archive-max-size" "$DOKKU_ARCHIVE_MAX_SIZE_DEFAULT"
+  fn-archive-computed-limit "archive-max-size" "$DOKKU_ARCHIVE_MAX_SIZE_DEFAULT"
 }
 
 fn-archive-computed-max-files() {
   declare desc="returns the configured max archive entry count"
-  fn-plugin-property-get "git" "--global" "archive-max-files" "$DOKKU_ARCHIVE_MAX_FILES_DEFAULT"
+  fn-archive-computed-limit "archive-max-files" "$DOKKU_ARCHIVE_MAX_FILES_DEFAULT"
 }
 
 fn-archive-log-security-event() {
@@ -211,6 +224,10 @@ fn-archive-extract-zip() {
 
   local FILE_COUNT
   FILE_COUNT="$(unzip -l "$ARCHIVE_PATH" 2>/dev/null | tail -n 1 | awk '{print $2}')"
+  if [[ -n "$FILE_COUNT" ]] && ! is_number "$FILE_COUNT"; then
+    dokku_log_fail "Unable to determine the number of entries in the archive"
+  fi
+
   if [[ -n "$FILE_COUNT" ]] && [[ "$FILE_COUNT" -gt "$MAX_FILES" ]]; then
     fn-archive-log-security-event "rejected_archive_too_many_files" "zip" "$ARCHIVE_PATH" "count=${FILE_COUNT} max=${MAX_FILES}"
     dokku_log_fail "Archive contains ${FILE_COUNT} entries which exceeds the maximum of ${MAX_FILES}"

@@ -277,3 +277,76 @@ PY
   run /bin/bash -c "dokku git:set --global archive-max-size"
   assert_success
 }
+
+@test "(git:set) archive limits must be integers" {
+  run /bin/bash -c "dokku git:set --global archive-max-size 1g"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid value for archive-max-size: must be an integer"
+
+  run /bin/bash -c "dokku git:set --global archive-max-files 10k"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid value for archive-max-files: must be an integer"
+
+  run /bin/bash -c "dokku git:report --global --git-global-archive-max-size"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output ""
+
+  run /bin/bash -c "dokku git:report --global --git-global-archive-max-files"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output ""
+}
+
+@test "(archive-security) archive limits ignore stored values that are not integers" {
+  run /bin/bash -c "dokku git:set --global archive-max-size 2048 && echo -n 1g | sudo -u dokku tee $DOKKU_LIB_ROOT/config/git/--global/archive-max-size"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku git:report --global --git-computed-archive-max-size"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "1073741824"
+
+  run /bin/bash -c "dokku certs:add $TEST_APP < $BATS_TEST_DIRNAME/server_ssl.tar"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+}
+
+@test "(archive-security) install unsets archive limits that are not integers" {
+  run /bin/bash -c "dokku git:set --global archive-max-size 2048 && echo -n 1g | sudo -u dokku tee $DOKKU_LIB_ROOT/config/git/--global/archive-max-size"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku git:set --global archive-max-files 20000"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku plugin:install --core"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku git:report --global --git-global-archive-max-size"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output ""
+
+  run /bin/bash -c "dokku git:report --global --git-global-archive-max-files"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "20000"
+}

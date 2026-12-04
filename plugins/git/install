@@ -17,6 +17,9 @@ trigger-git-install() {
   migrate_build_dirs "$@"
   migrate_git_vars_0_12_0 "$@"
   migrate_netrc_permissions "$@"
+
+  fn-plugin-property-delete-non-integer "git" "archive-max-files"
+  fn-plugin-property-delete-non-integer "git" "archive-max-size"
 }
 
 migrate_build_dirs() {

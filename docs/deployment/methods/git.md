@@ -340,8 +340,8 @@ The `--format` flag cannot be combined with an info flag.
 
 | Property | Scope | Default | Report flags | Description |
 | --- | --- | --- | --- | --- |
-| `archive-max-files` | app + global | none | `--git-global-archive-max-files`, `--git-computed-archive-max-files` | Maximum number of files allowed in an uploaded archive deploy |
-| `archive-max-size` | app + global | none | `--git-global-archive-max-size`, `--git-computed-archive-max-size` | Maximum total size of an uploaded archive deploy |
+| `archive-max-files` | app + global | none | `--git-global-archive-max-files`, `--git-computed-archive-max-files` | Maximum number of files allowed in an uploaded archive deploy, as a whole number |
+| `archive-max-size` | app + global | none | `--git-global-archive-max-size`, `--git-computed-archive-max-size` | Maximum total size of an uploaded archive deploy, as a whole number of bytes |
 | `build-dir-allowed-paths` | global | none | `--git-global-build-dir-allowed-paths` | Comma-separated absolute paths that `git:from-image` and `git:load-image` accept as a `--build-dir`, in addition to each app's own build directory |
 | `deploy-branch` | app + global | `master` | `--git-deploy-branch`, `--git-global-deploy-branch`, `--git-computed-deploy-branch` | Branch name pushed by the git remote that triggers a deploy |
 | `keep-git-dir` | app + global | `false` | `--git-keep-git-dir`, `--git-global-keep-git-dir`, `--git-computed-keep-git-dir` | When `true`, retains the `.git` directory inside the build context |

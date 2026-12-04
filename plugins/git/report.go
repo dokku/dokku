@@ -77,7 +77,11 @@ func reportGlobalArchiveMaxFiles(appName string) string {
 }
 
 func reportComputedArchiveMaxFiles(appName string) string {
-	return common.PropertyGetDefault("git", "--global", "archive-max-files", "10000")
+	if value := reportGlobalArchiveMaxFiles(appName); common.IsNumber(value) {
+		return value
+	}
+
+	return "10000"
 }
 
 func reportGlobalArchiveMaxSize(appName string) string {
@@ -85,7 +89,11 @@ func reportGlobalArchiveMaxSize(appName string) string {
 }
 
 func reportComputedArchiveMaxSize(appName string) string {
-	return common.PropertyGetDefault("git", "--global", "archive-max-size", "1073741824")
+	if value := reportGlobalArchiveMaxSize(appName); common.IsNumber(value) {
+		return value
+	}
+
+	return "1073741824"
 }
 
 func reportDeployBranch(appName string) string {

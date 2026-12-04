@@ -987,6 +987,21 @@ func SuppressOutput(f errfunc) error {
 	return err
 }
 
+// IsNumber returns true if a string consists only of digits
+func IsNumber(s string) bool {
+	if s == "" {
+		return false
+	}
+
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+
+	return true
+}
+
 // ToBool returns a bool value for a given string
 func ToBool(s string) bool {
 	return s == "true"

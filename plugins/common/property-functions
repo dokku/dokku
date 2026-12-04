@@ -27,6 +27,22 @@ fn-plugin-property-delete() {
   "$PLUGIN_CORE_AVAILABLE_PATH/common/prop" "del" "$PLUGIN" "$APP" "$KEY"
 }
 
+fn-plugin-property-delete-non-integer() {
+  declare desc="deletes the global and per-app values of a property that are not integers"
+  declare PLUGIN="$1" KEY="$2"
+  local app value
+
+  for app in --global $(dokku_apps "false" 2>/dev/null); do
+    value="$(fn-plugin-property-get-default "$PLUGIN" "$app" "$KEY" "")"
+    if [[ -z "$value" ]] || is_number "$value"; then
+      continue
+    fi
+
+    dokku_log_info1 "Unsetting $PLUGIN property $KEY for $app as the value is not an integer"
+    fn-plugin-property-delete "$PLUGIN" "$app" "$KEY"
+  done
+}
+
 fn-plugin-property-exists() {
   declare desc="returns whether the property store has a value for an app"
   declare PLUGIN="$1" APP="$2" KEY="$3"
