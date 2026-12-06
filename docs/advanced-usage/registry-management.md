@@ -140,7 +140,7 @@ To specify a remote server registry for pushes, set the `server` property via th
 dokku registry:set node-js-app server docker.io
 ```
 
-This property can be set for a single app or globally via the `--global` flag. When set globally, the app-specific value will always overide the global value. The default global value for this property is empty string.
+This property can be set for a single app or globally via the `--global` flag. When set globally, the app-specific value will always override the global value. The default global value for this property is empty string.
 
 ```shell
 dokku registry:set --global server docker.io
@@ -225,7 +225,7 @@ To push the image on release, set the `push-on-release` property to `true` via t
 dokku registry:set node-js-app push-on-release true
 ```
 
-This property can be set for a single app or globally via the `--global` flag. When set globally, the app-specific value will always overide the global value. The default global value for this property is `false`.
+This property can be set for a single app or globally via the `--global` flag. When set globally, the app-specific value will always override the global value. The default global value for this property is `false`.
 
 ```shell
 dokku registry:set --global push-on-release true
@@ -261,7 +261,7 @@ The `push-extra-tags` can be set to a single tag too.
 dokku registry:set node-js-app push-extra-tags foo
 ```
 
-This property can be set for a single app or globally via the `--global` flag. When set globally, the app-specific value will always overide the global value. The default global value for this property is `false`.
+This property can be set for a single app or globally via the `--global` flag. When set globally, the app-specific value will always override the global value. The default global value for this property is `false`.
 
 ```shell
 dokku registry:set --global push-extra-tags foo,bar
