@@ -187,9 +187,11 @@ func CopyDirFromImage(appName string, image string, source string, destination s
 	// docker cp exits with status 1 when run as non-root user when it tries to chown the file
 	// after successfully copying the file. Thus, we suppress stderr.
 	// ref: https://github.com/dotcloud/docker/issues/3986
+	// A source ending in "/." makes docker cp copy the contents of the folder
+	// into tmpDir instead of the folder itself.
 	result, err := CallExecCommand(ExecCommandInput{
 		Command: DockerBin(),
-		Args:    []string{"container", "cp", "--quiet", fmt.Sprintf("%s:%s", containerID, source), tmpDir},
+		Args:    []string{"container", "cp", "--quiet", fmt.Sprintf("%s:%s/.", containerID, strings.TrimSuffix(source, "/")), tmpDir},
 	})
 	if err != nil {
 		return fmt.Errorf("Unable to copy file %s from image: %w", source, err)
@@ -202,9 +204,19 @@ func CopyDirFromImage(appName string, image string, source string, destination s
 		return fmt.Errorf("Unable to copy file %s from image: %v", source, result.StderrContents())
 	}
 
-	files, err := os.ReadDir(tmpDir)
+	return copyDirFiles(tmpDir, destination)
+}
+
+// copyDirFiles copies the files at the top level of sourceDir into destination,
+// creating destination if needed
+func copyDirFiles(sourceDir string, destination string) error {
+	files, err := os.ReadDir(sourceDir)
 	if err != nil {
 		return fmt.Errorf("Unable to read temporary directory: %v", err)
+	}
+
+	if err := os.MkdirAll(destination, 0755); err != nil {
+		return fmt.Errorf("Unable to create destination directory: %v", err)
 	}
 
 	for _, file := range files {
@@ -212,8 +224,8 @@ func CopyDirFromImage(appName string, image string, source string, destination s
 			continue
 		}
 
-		sourceFile := fmt.Sprintf("%s/%s", tmpDir, file.Name())
-		destinationFile := fmt.Sprintf("%s/%s", destination, file.Name())
+		sourceFile := filepath.Join(sourceDir, file.Name())
+		destinationFile := filepath.Join(destination, file.Name())
 		// workaround when owner is root. seems to only happen when running inside docker
 		CallExecCommand(ExecCommandInput{
 			Command: "dos2unix",
@@ -221,27 +233,33 @@ func CopyDirFromImage(appName string, image string, source string, destination s
 		}) // nolint: errcheck
 
 		// add trailing newline for certain places where file parsing depends on it
-		result, err = CallExecCommand(ExecCommandInput{
+		result, err := CallExecCommand(ExecCommandInput{
 			Command: "tail",
-			Args:    []string{"-c1", destination},
+			Args:    []string{"-c1", destinationFile},
 		})
 		if err != nil || result.ExitCode != 0 {
 			return fmt.Errorf("Unable to append trailing newline to copied file: %v", result.Stderr)
 		}
 
 		if result.Stdout != "" {
-			f, err := os.OpenFile(destination, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-			if err != nil {
-				return err
-			}
-			defer f.Close()
-			if _, err := f.WriteString("\n"); err != nil {
+			if err := appendNewline(destinationFile); err != nil {
 				return fmt.Errorf("Unable to append trailing newline to copied file: %v", err)
 			}
 		}
 	}
 
 	return nil
+}
+
+func appendNewline(filename string) error {
+	f, err := os.OpenFile(filename, os.O_APPEND|os.O_WRONLY, 0644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	_, err = f.WriteString("\n")
+	return err
 }
 
 // CopyTreeFromImage copies a path from a named image to a destination that does not exist.
