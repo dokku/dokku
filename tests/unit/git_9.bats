@@ -163,6 +163,7 @@ seed_app_repository() {
   git init -q -b master "$SEED"
   git -C "$SEED" -c user.name=Seed -c user.email=seed@example.com commit -q --allow-empty -m "seed"
   chown -R dokku:dokku "$SEED"
+  chmod 755 "$SOURCE_ROOT"
 
   run /bin/bash -c "dokku git:initialize $TEST_APP"
   echo "output: $output"
