@@ -1301,7 +1301,7 @@ set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 
 ### `git-from-directory`
 
-- Description: Updates an app's git repository from a source directory and then triggers a build
+- Description: Updates an app's git repository from a source directory and then triggers a build. Any `.git` directories or files within the source directory are removed from the copy that is committed.
 - Invoked by: `git:from-image` and `git:from-archive`
 - Arguments: `$APP $SOURCECODE_WORK_DIR $USER_NAME $USER_EMAIL`
 - Example:

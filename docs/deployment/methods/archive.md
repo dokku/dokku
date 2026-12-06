@@ -39,6 +39,8 @@ curl -sSL https://github.com/dokku/smoke-test-app/releases/download/2.0.0/smoke-
 
 Archive contents are validated before extraction to prevent path traversal and symlink escape attacks. Archives containing absolute paths, parent directory traversal entries (`..`), or symlinks pointing outside the extraction directory are rejected.
 
+Any `.git` directories or files in the archive, including those in nested directories, are removed before the archive contents are committed to the app repository. The app repository only contains the files from the archive, and keeps its own history.
+
 The following limits can be configured via global git properties, and must be whole numbers:
 
 - `archive-max-size` - maximum archive size in bytes (default: `1073741824`, 1 GiB)

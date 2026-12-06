@@ -26,6 +26,7 @@ fn-git-from-directory-with-lock-held() {
     # setup new repo
     local DEPLOY_BRANCH="$(fn-git-computed-deploy-branch "$APP")"
     cp -RT "$SOURCECODE_WORK_DIR" "$TMP_WORK_DIR"
+    fn-git-remove-git-dirs "$TMP_WORK_DIR"
     suppress_output fn-git-cmd "$TMP_WORK_DIR" init
     suppress_output fn-git-cmd "$TMP_WORK_DIR" checkout -b "$DEPLOY_BRANCH"
     suppress_output fn-git-cmd "$TMP_WORK_DIR" config init.defaultBranch "$DEPLOY_BRANCH"
@@ -41,6 +42,7 @@ fn-git-from-directory-with-lock-held() {
     # update existing repo
     GIT_TERMINAL_PROMPT=0 suppress_output git clone "$APP_ROOT" "$TMP_WORK_DIR_2"
     cp -RT "$SOURCECODE_WORK_DIR" "$TMP_WORK_DIR"
+    fn-git-remove-git-dirs "$TMP_WORK_DIR"
     mv "$TMP_WORK_DIR_2/.git" "$TMP_WORK_DIR/.git"
     suppress_output fn-git-cmd "$TMP_WORK_DIR" config user.name "$USER_NAME"
     suppress_output fn-git-cmd "$TMP_WORK_DIR" config user.email "$USER_EMAIL"

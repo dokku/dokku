@@ -661,10 +661,15 @@ fn-git-setup-build-dir-submodules() {
   suppress_output fn-git-cmd "$GIT_WORKDIR" submodule update --init --recursive
 
   if [[ "$DOKKU_KEEP_GIT_DIR" != "true" ]]; then
-    pushd "$GIT_WORKDIR" >/dev/null
-    find "$GIT_WORKDIR" -name .git -prune -exec rm -rf {} \; >/dev/null
-    popd &>/dev/null || pushd "/tmp" >/dev/null
+    fn-git-remove-git-dirs "$GIT_WORKDIR"
   fi
+}
+
+fn-git-remove-git-dirs() {
+  declare desc="removes every .git directory and file within a directory"
+  declare DIRECTORY="$1"
+
+  find "$DIRECTORY" -mindepth 1 -name .git -prune -exec rm -rf {} +
 }
 
 fn-git-source-image() {
