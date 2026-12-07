@@ -12,6 +12,15 @@ func getLogRoot() string {
 	return logRoot
 }
 
+// getConfRoot returns the directory holding the main nginx config
+func getConfRoot() string {
+	confRoot := "/etc/nginx"
+	if isOpenRestyInstalled() {
+		confRoot = "/usr/local/openresty/nginx/conf"
+	}
+	return confRoot
+}
+
 func isOpenRestyInstalled() bool {
 	fi, err := os.Stat("/usr/bin/openresty")
 	if err != nil {
