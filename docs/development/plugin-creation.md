@@ -209,6 +209,18 @@ copy_from_image "$IMAGE" "file-being-copied" "$TMP_FILE" 2>/dev/null
 
 Files are copied from the `/app` directory - for images built via buildpacks - or `WORKDIR` - for images built via Dockerfile.
 
+### Copy folders from the built image using `copy_tree_from_image`
+
+A folder and everything in it can be copied from an image via the `copy_tree_from_image` helper function. The destination must not exist. Symlinks are copied without being followed, so callers should check whether the copied path is a symlink before reading from it.
+
+```shell
+source "$PLUGIN_CORE_AVAILABLE_PATH/common/functions"
+
+copy_tree_from_image "$IMAGE" "folder-being-copied" "$DOKKU_LIB_ROOT/data/my-plugin/$APP/folder.$DOKKU_PID" 2>/dev/null
+```
+
+The `copy_dir_from_image` helper function is deprecated, and calls `copy_tree_from_image`.
+
 ### Avoid calling the `dokku` binary directly
 
 > [!IMPORTANT]

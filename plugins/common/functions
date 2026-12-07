@@ -663,12 +663,15 @@ copy_from_image() {
 }
 
 copy_dir_from_image() {
-  declare desc="copy a directory from named image to destination"
+  declare desc="[deprecated] copy a directory from named image to destination. Use 'copy_tree_from_image' instead."
   declare IMAGE="$1" SRC_DIR="$2" DST_DIR="$3"
 
-  if ! "$PLUGIN_CORE_AVAILABLE_PATH/common/common" copy-dir-from-image "$APP" "$IMAGE" "$SRC_DIR" "$DST_DIR"; then
-    return 1
+  dokku_log_warn "Deprecated: please use 'copy_tree_from_image' instead of 'copy_dir_from_image'"
+  if [[ -d "$DST_DIR" ]] && [[ ! -L "$DST_DIR" ]] && [[ -z "$(ls -A "$DST_DIR")" ]]; then
+    rmdir "$DST_DIR"
   fi
+
+  copy_tree_from_image "$IMAGE" "$SRC_DIR" "$DST_DIR"
 }
 
 copy_tree_from_image() {

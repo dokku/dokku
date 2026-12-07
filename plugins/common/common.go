@@ -399,11 +399,22 @@ func CorePostExtract(input CorePostExtractInput) error {
 			}
 		} else {
 			if toExtract.IsDirectory {
-				if err := CopyDirFromImage(input.AppName, sourceImage, imageSourcePath, processSpecificDestination); err != nil {
+				if err := CopyTreeFromImage(input.AppName, sourceImage, imageSourcePath, processSpecificDestination); err != nil {
 					if err := TouchFile(missingDestination); err != nil {
 						return err
 					}
 					continue
+				}
+
+				if IsSymlink(processSpecificDestination) {
+					if err := os.Remove(processSpecificDestination); err != nil {
+						return fmt.Errorf("Unable to remove %v: %w", processSpecificDestination, err)
+					}
+					return fmt.Errorf("Invalid path specified, must not be a symlink: %v", toExtract.Path)
+				}
+
+				if err := RemoveExternalSymlinks(processSpecificDestination); err != nil {
+					return fmt.Errorf("Unable to extract %v from %v: %w", toExtract.Name, toExtract.Path, err)
 				}
 			} else {
 				if err := CopyFromImage(input.AppName, sourceImage, imageSourcePath, processSpecificDestination); err != nil {

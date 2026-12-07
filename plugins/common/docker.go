@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -152,98 +153,6 @@ func ContainerWaitTilReady(containerID string, timeout time.Duration) error {
 	return nil
 }
 
-// CopyDirFromImage copies a directory from named image to destination
-func CopyDirFromImage(appName string, image string, source string, destination string) error {
-	if !VerifyImage(image) {
-		return fmt.Errorf("Invalid docker image for copying content")
-	}
-
-	if !IsAbsPath(source) {
-		workDir := GetWorkingDir(appName, image)
-		if workDir != "" {
-			source = fmt.Sprintf("%s/%s", workDir, source)
-		}
-	}
-
-	tmpDir, err := os.MkdirTemp("", fmt.Sprintf("dokku-%s-%s", MustGetEnv("DOKKU_PID"), "CopyFromImage"))
-	if err != nil {
-		return fmt.Errorf("Error creating temporary directory: %v", err)
-	}
-
-	defer func() {
-		if err := os.RemoveAll(tmpDir); err != nil {
-			LogWarn(fmt.Sprintf("Error removing temporary directory %s: %v\n", tmpDir, err))
-		}
-	}()
-
-	globalRunArgs := MustGetEnv("DOKKU_GLOBAL_RUN_ARGS")
-	createLabelArgs := []string{"--label", fmt.Sprintf("com.dokku.app-name=%s", appName), globalRunArgs}
-	containerID, err := DockerContainerCreate(image, createLabelArgs)
-	if err != nil {
-		return fmt.Errorf("Unable to create temporary container: %v", err)
-	}
-	defer ContainerRemove(containerID)
-
-	// docker cp exits with status 1 when run as non-root user when it tries to chown the file
-	// after successfully copying the file. Thus, we suppress stderr.
-	// ref: https://github.com/dotcloud/docker/issues/3986
-	result, err := CallExecCommand(ExecCommandInput{
-		Command: DockerBin(),
-		Args:    []string{"container", "cp", "--quiet", fmt.Sprintf("%s:%s", containerID, source), tmpDir},
-	})
-	if err != nil {
-		return fmt.Errorf("Unable to copy file %s from image: %w", source, err)
-	}
-	if result.ExitCode != 0 {
-		return fmt.Errorf("Unable to copy file %s from image: %v", source, result.StderrContents())
-	}
-
-	if !DirectoryExists(tmpDir) {
-		return fmt.Errorf("Unable to copy file %s from image: %v", source, result.StderrContents())
-	}
-
-	files, err := os.ReadDir(tmpDir)
-	if err != nil {
-		return fmt.Errorf("Unable to read temporary directory: %v", err)
-	}
-
-	for _, file := range files {
-		if file.IsDir() {
-			continue
-		}
-
-		sourceFile := fmt.Sprintf("%s/%s", tmpDir, file.Name())
-		destinationFile := fmt.Sprintf("%s/%s", destination, file.Name())
-		// workaround when owner is root. seems to only happen when running inside docker
-		CallExecCommand(ExecCommandInput{
-			Command: "dos2unix",
-			Args:    []string{"-l", "-n", sourceFile, destinationFile},
-		}) // nolint: errcheck
-
-		// add trailing newline for certain places where file parsing depends on it
-		result, err = CallExecCommand(ExecCommandInput{
-			Command: "tail",
-			Args:    []string{"-c1", destination},
-		})
-		if err != nil || result.ExitCode != 0 {
-			return fmt.Errorf("Unable to append trailing newline to copied file: %v", result.Stderr)
-		}
-
-		if result.Stdout != "" {
-			f, err := os.OpenFile(destination, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-			if err != nil {
-				return err
-			}
-			defer f.Close()
-			if _, err := f.WriteString("\n"); err != nil {
-				return fmt.Errorf("Unable to append trailing newline to copied file: %v", err)
-			}
-		}
-	}
-
-	return nil
-}
-
 // CopyTreeFromImage copies a path from a named image to a destination that does not exist.
 // Subdirectories are included, and symlinks are copied without being followed.
 func CopyTreeFromImage(appName string, image string, source string, destination string) error {
@@ -283,7 +192,51 @@ func CopyTreeFromImage(appName string, image string, source string, destination 
 		return fmt.Errorf("Unable to copy %s from image: %v", source, result.StderrContents())
 	}
 
-	return os.Rename(filepath.Join(tmpDir, filepath.Base(source)), destination)
+	if err := os.Rename(filepath.Join(tmpDir, filepath.Base(source)), destination); err != nil {
+		return err
+	}
+
+	if IsSymlink(destination) {
+		return nil
+	}
+
+	if err := makeTreeOwnerWritable(destination); err != nil {
+		os.RemoveAll(destination)
+		return fmt.Errorf("Unable to set permissions on %s: %w", destination, err)
+	}
+
+	return nil
+}
+
+// makeTreeOwnerWritable gives the owner read and write access to every file and folder in a tree,
+// and access to every folder, so that a tree copied with read-only modes can be removed later.
+// Symlinks are not followed.
+func makeTreeOwnerWritable(root string) error {
+	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		if entry.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+
+		mode := info.Mode().Perm() | 0600
+		if entry.IsDir() {
+			mode |= 0100
+		}
+
+		if mode == info.Mode().Perm() {
+			return nil
+		}
+
+		return os.Chmod(path, mode)
+	})
 }
 
 // CopyFromImage copies a file from named image to destination
