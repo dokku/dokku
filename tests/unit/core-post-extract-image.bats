@@ -134,7 +134,7 @@ teardown() {
   build_source_image "folder"
   chown dokku:dokku "$DESTINATION"
 
-  run /bin/bash -c "sudo -u dokku env APP=$TEST_APP DOKKU_PID=$$ DOKKU_GLOBAL_RUN_ARGS=--label=dokku PLUGIN_CORE_AVAILABLE_PATH=$PLUGIN_CORE_AVAILABLE_PATH bash -c 'source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && copy_dir_from_image $IMAGE_NAME folder $DESTINATION'"
+  run /bin/bash -c "sudo -u dokku env $(dokku_env) APP=$TEST_APP DOKKU_PID=$$ DOKKU_GLOBAL_RUN_ARGS=--label=dokku bash -c 'source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && copy_dir_from_image $IMAGE_NAME folder $DESTINATION'"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -162,8 +162,13 @@ build_source_image() {
   echo "status: $status"
   assert_success
 
-  run /bin/bash -c "$PLUGIN_CORE_AVAILABLE_PATH/common/prop set git $TEST_APP source-image $IMAGE_NAME"
+  run /bin/bash -c "sudo -u dokku env $(dokku_env) $PLUGIN_CORE_AVAILABLE_PATH/common/prop set git $TEST_APP source-image $IMAGE_NAME"
   echo "output: $output"
   echo "status: $status"
   assert_success
+}
+
+dokku_env() {
+  declare desc="prints the dokku paths needed to run dokku binaries and functions outside of the dokku command"
+  echo "DOKKU_ROOT=$DOKKU_ROOT DOKKU_LIB_ROOT=$DOKKU_LIB_ROOT PLUGIN_PATH=$PLUGIN_PATH PLUGIN_AVAILABLE_PATH=$PLUGIN_AVAILABLE_PATH PLUGIN_ENABLED_PATH=$PLUGIN_ENABLED_PATH PLUGIN_CORE_AVAILABLE_PATH=$PLUGIN_CORE_AVAILABLE_PATH"
 }
