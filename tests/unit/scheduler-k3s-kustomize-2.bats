@@ -65,6 +65,30 @@ teardown() {
   assert_output "$TEST_APP"
 }
 
+@test "(scheduler-k3s) [kustomize] deploy fails when the kustomization lists a remote resource" {
+  if [[ -z "$DOCKERHUB_USERNAME" ]] || [[ -z "$DOCKERHUB_TOKEN" ]]; then
+    skip "skipping due to missing docker.io credentials DOCKERHUB_USERNAME:DOCKERHUB_TOKEN"
+  fi
+
+  INGRESS_CLASS=nginx install_k3s
+
+  run /bin/bash -c "dokku apps:create $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run deploy_app python dokku@$DOKKU_DOMAIN:$TEST_APP inject_remote_resource_kustomization_yaml
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "https://github.com/kubernetes-sigs/kustomize//examples/helloWorld?ref=v5.0.0 is not a local path"
+
+  run /bin/bash -c "kubectl get configmap the-map"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+}
+
 inject_role_binding_kustomization_yaml() {
   local APP="$1"
   local APP_REPO_DIR="$2"
@@ -111,5 +135,19 @@ kind: Kustomization
 resources:
 - rendered.yaml
 - config-map.yaml
+EOF
+}
+
+inject_remote_resource_kustomization_yaml() {
+  local APP="$1"
+  local APP_REPO_DIR="$2"
+  [[ -z "$APP" ]] && local APP="$TEST_APP"
+  mkdir -p "$APP_REPO_DIR/config/kustomize"
+  cat <<EOF >"$APP_REPO_DIR/config/kustomize/kustomization.yaml"
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- rendered.yaml
+- https://github.com/kubernetes-sigs/kustomize//examples/helloWorld?ref=v5.0.0
 EOF
 }

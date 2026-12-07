@@ -23,8 +23,6 @@ import (
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/storage/driver"
 	"sigs.k8s.io/kustomize/api/konfig"
-	"sigs.k8s.io/kustomize/api/krusty"
-	"sigs.k8s.io/kustomize/api/types"
 )
 
 var DevNullPrinter = func(format string, v ...interface{}) {}
@@ -524,7 +522,7 @@ func (p *KustomizeRenderer) Run(renderedManifests *bytes.Buffer) (*bytes.Buffer,
 	}
 
 	common.LogVerboseQuiet(fmt.Sprintf("Applying kustomization to %s", p.ReleaseName))
-	fs, err := filesys.MakeFsOnDiskSecureBuild(p.KustomizeRootPath)
+	fs, err := filesys.MakeFsOnDiskSecure(p.KustomizeRootPath)
 	if err != nil {
 		return nil, fmt.Errorf("Error creating filesystem: %w", err)
 	}
@@ -540,22 +538,15 @@ func (p *KustomizeRenderer) Run(renderedManifests *bytes.Buffer) (*bytes.Buffer,
 		return nil, fmt.Errorf("%s not found", konfig.DefaultKustomizationFileName())
 	}
 
+	if err := validateKustomizeSources(p.KustomizeRootPath); err != nil {
+		return nil, err
+	}
+
 	if err := fs.WriteFile(filepath.Join(p.KustomizeRootPath, "rendered.yaml"), renderedManifests.Bytes()); err != nil {
 		return nil, fmt.Errorf("Error writing rendered.yaml: %w", err)
 	}
 
-	buildOptions := &krusty.Options{
-		LoadRestrictions: types.LoadRestrictionsNone,
-		PluginConfig:     types.DisabledPluginConfig(),
-	}
-
-	k := krusty.MakeKustomizer(buildOptions)
-	m, err := k.Run(fs, p.KustomizeRootPath)
-	if err != nil {
-		return nil, err
-	}
-
-	resources, err := m.AsYaml()
+	resources, err := buildKustomization(p.KustomizeRootPath)
 	if err != nil {
 		return nil, err
 	}
