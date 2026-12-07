@@ -53,7 +53,7 @@ dokku git:from-image node-js-app my-registry/node-js-getting-started:latest "Cam
 
 If the image is a private image that requires a docker login to access, the `registry:login` command should be used to log into the registry. See the [registry documentation](/docs/advanced-usage/registry-management.md#logging-into-a-registry) for more details on this process.
 
-Finally, certain images may require a custom build context in order for `ONBUILD ADD` and `ONBUILD COPY` statements to succeed. A custom build context can be specified via the `--build-dir` flag. All files in the specified `build-dir` will be copied into the repository for use within the `docker build` process. The build context _must_ be specified on each deploy, and is not otherwise persisted between builds. See [specifying a build directory](#specifying-a-build-directory) for the directories that may be used.
+Finally, certain images may require a custom build context in order for `ONBUILD ADD` and `ONBUILD COPY` statements to succeed. A custom build context can be specified via the `--build-dir` flag. All files in the specified `build-dir` will be copied into the repository for use within the `docker build` process. The build context _must_ be specified on each deploy, and is not otherwise persisted between builds. Any `.git` directories or files in the build directory, including those in nested directories, are not copied into the repository. See [specifying a build directory](#specifying-a-build-directory) for the directories that may be used.
 
 ```shell
 dokku git:from-image --build-dir /var/lib/dokku/data/git/node-js-app/build-dir node-js-app my-registry/node-js-getting-started:latest "Camila" "camila@example.com"
@@ -101,7 +101,7 @@ The `git:load-image` command can optionally take a git `user.name` and `user.ema
 docker image save my-registry/node-js-getting-started:latest | ssh dokku@dokku.me git:load-image node-js-app my-registry/node-js-getting-started:latest "Camila" "camila@example.com"
 ```
 
-Finally, certain images may require a custom build context in order for `ONBUILD ADD` and `ONBUILD COPY` statements to succeed. A custom build context can be specified via the `--build-dir` flag. All files in the specified `build-dir` will be copied into the repository for use within the `docker build` process. The build context _must_ be specified on each deploy, and is not otherwise persisted between builds. See [specifying a build directory](#specifying-a-build-directory) for the directories that may be used.
+Finally, certain images may require a custom build context in order for `ONBUILD ADD` and `ONBUILD COPY` statements to succeed. A custom build context can be specified via the `--build-dir` flag. All files in the specified `build-dir` will be copied into the repository for use within the `docker build` process. The build context _must_ be specified on each deploy, and is not otherwise persisted between builds. Any `.git` directories or files in the build directory, including those in nested directories, are not copied into the repository. See [specifying a build directory](#specifying-a-build-directory) for the directories that may be used.
 
 ```shell
 docker image save my-registry/node-js-getting-started:latest | ssh dokku@dokku.me git:load-image --build-dir /var/lib/dokku/data/git/node-js-app/build-dir node-js-app my-registry/node-js-getting-started:latest "Camila" "camila@example.com"
