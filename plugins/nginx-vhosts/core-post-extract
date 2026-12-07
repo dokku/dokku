@@ -39,14 +39,17 @@ fn-nginx-vhosts-copy-includes() {
   declare desc="copies the files a custom nginx template may include from the app source or source image"
   declare APP="$1" SOURCECODE_WORK_DIR="$2" IMAGE_NAME="$3" INCLUDES_PATH="$4"
   local INCLUDES_DIR="${DOKKU_LIB_ROOT}/data/nginx-vhosts/app-$APP/includes.$DOKKU_PID"
-  local SOURCE_DIR
+  local SOURCE_DIR exit_code=0
 
   if [[ ! -f "${DOKKU_LIB_ROOT}/data/nginx-vhosts/app-$APP/nginx.conf.sigil.$DOKKU_PID" ]]; then
     return
   fi
 
   if [[ -n "$IMAGE_NAME" ]]; then
-    copy_tree_from_image "$IMAGE_NAME" "$INCLUDES_PATH" "$INCLUDES_DIR" 2>/dev/null || true
+    copy_tree_from_image "$IMAGE_NAME" "$INCLUDES_PATH" "$INCLUDES_DIR" 2>/dev/null || exit_code="$?"
+    if [[ "$exit_code" == 21 ]]; then
+      dokku_log_fail "Invalid path specified, must not be a symlink: $INCLUDES_PATH"
+    fi
   else
     SOURCE_DIR="$(fn-source-resolve-path "$SOURCECODE_WORK_DIR" "$(dirname "$INCLUDES_PATH")")" || return 1
     SOURCE_DIR="$SOURCE_DIR/$(basename "$INCLUDES_PATH")"

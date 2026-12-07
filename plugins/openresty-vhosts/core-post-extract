@@ -43,10 +43,10 @@ fn-openresty-vhosts-sanitize-extracted-includes() {
 fn-openresty-vhosts-copy-includes-from-image() {
   declare desc="copy an include folder from an image; abort if it is a symlink"
   declare IMAGE_NAME="$1" SRC_PATH="$2" DEST_DIR="$3"
+  local exit_code=0
 
-  copy_tree_from_image "$IMAGE_NAME" "$SRC_PATH" "$DEST_DIR" 2>/dev/null || true
-  if [[ -L "$DEST_DIR" ]]; then
-    rm -f "$DEST_DIR"
+  copy_tree_from_image "$IMAGE_NAME" "$SRC_PATH" "$DEST_DIR" 2>/dev/null || exit_code="$?"
+  if [[ "$exit_code" == 21 ]]; then
     dokku_log_fail "Invalid path specified, must not be a symlink: $SRC_PATH"
   fi
 

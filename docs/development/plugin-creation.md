@@ -211,7 +211,7 @@ Files are copied from the `/app` directory - for images built via buildpacks - o
 
 ### Copy folders from the built image using `copy_tree_from_image`
 
-A folder and everything in it can be copied from an image via the `copy_tree_from_image` helper function. The destination must not exist. Copied files and folders are writable by their owner, even when they are read-only in the image. Symlinks are copied without being followed, so callers should check whether the copied path is a symlink before reading from it.
+A folder and everything in it can be copied from an image via the `copy_tree_from_image` helper function. The destination must not exist. Copied files and folders are writable by their owner, even when they are read-only in the image. Symlinks within the folder are copied without being followed. If the folder itself is a symlink in the image, nothing is copied and the function returns `21`.
 
 ```shell
 source "$PLUGIN_CORE_AVAILABLE_PATH/common/functions"

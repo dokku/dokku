@@ -25,7 +25,7 @@ teardown() {
   echo "# nested-include" >"$BUILD_DIR/openresty/http-includes/nested/nested.conf"
   ln -s http.conf "$BUILD_DIR/openresty/http-includes/link.conf"
   echo "# location-include" >"$BUILD_DIR/openresty/http-location-includes/location.conf"
-  build_source_image "openresty"
+  build_source_image
 
   run_plugn_trigger core-post-extract "$TEST_APP" "$SOURCE_DIR"
   echo "output: $output"
@@ -62,7 +62,7 @@ teardown() {
   mkdir -p "$BUILD_DIR/openresty/other"
   echo "# other" >"$BUILD_DIR/openresty/other/other.conf"
   ln -s other "$BUILD_DIR/openresty/http-includes"
-  build_source_image "openresty"
+  build_source_image
 
   run_plugn_trigger core-post-extract "$TEST_APP" "$SOURCE_DIR"
   echo "output: $output"
@@ -84,7 +84,7 @@ teardown() {
   echo "# base" >"$BUILD_DIR/config/kustomize/base/kustomization.yaml"
   ln -s base/kustomization.yaml "$BUILD_DIR/config/kustomize/inside.yaml"
   ln -s /etc/passwd "$BUILD_DIR/config/kustomize/outside.yaml"
-  build_source_image "config"
+  build_source_image
 
   run_plugn_trigger core-post-extract "$TEST_APP" "$SOURCE_DIR"
   echo "output: $output"
@@ -110,7 +110,7 @@ teardown() {
   mkdir -p "$BUILD_DIR/config/other"
   echo "# other" >"$BUILD_DIR/config/other/kustomization.yaml"
   ln -s other "$BUILD_DIR/config/kustomize"
-  build_source_image "config"
+  build_source_image
 
   run_plugn_trigger core-post-extract "$TEST_APP" "$SOURCE_DIR"
   echo "output: $output"
@@ -125,13 +125,33 @@ teardown() {
   assert_output "0"
 }
 
+@test "(nginx-vhosts) [core-post-extract] the nginx.conf.sigil.d folder from the source image must not be a symlink" {
+  mkdir -p "$BUILD_DIR/other"
+  echo "# template" >"$BUILD_DIR/nginx.conf.sigil"
+  echo "# other" >"$BUILD_DIR/other/other.conf"
+  ln -s other "$BUILD_DIR/nginx.conf.sigil.d"
+  build_source_image
+
+  run_plugn_trigger core-post-extract "$TEST_APP" "$SOURCE_DIR"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid path specified, must not be a symlink: nginx.conf.sigil.d"
+
+  run /bin/bash -c "find $DOKKU_LIB_ROOT/data/nginx-vhosts/app-$TEST_APP -maxdepth 1 -type l | wc -l"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "0"
+}
+
 @test "(common) copy_dir_from_image copies a folder and warns that it is deprecated" {
   local DESTINATION="$SOURCE_DIR/destination"
   mkdir -p "$BUILD_DIR/folder/nested" "$DESTINATION"
   echo "# file" >"$BUILD_DIR/folder/file.conf"
   echo "# nested" >"$BUILD_DIR/folder/nested/nested.conf"
   chmod 0555 "$BUILD_DIR/folder/nested"
-  build_source_image "folder"
+  build_source_image
   chown dokku:dokku "$DESTINATION"
 
   run /bin/bash -c "sudo -u dokku env $(dokku_env) APP=$TEST_APP DOKKU_PID=$$ DOKKU_GLOBAL_RUN_ARGS=--label=dokku bash -c 'source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && copy_dir_from_image $IMAGE_NAME folder $DESTINATION'"
@@ -153,10 +173,9 @@ teardown() {
 }
 
 build_source_image() {
-  declare desc="builds an image from the build directory that copies a folder into its WORKDIR, and sets it as the source image of the app"
-  declare FOLDER="$1"
+  declare desc="builds an image with the build directory as its WORKDIR, and sets it as the source image of the app"
 
-  printf 'FROM scratch\nWORKDIR /app\nCOPY %s /app/%s\nCMD ["/bin/true"]\n' "$FOLDER" "$FOLDER" >"$BUILD_DIR/Dockerfile"
+  printf 'FROM scratch\nWORKDIR /app\nCOPY . /app/\nCMD ["/bin/true"]\n' >"$BUILD_DIR/Dockerfile"
   run /bin/bash -c "docker image build -t $IMAGE_NAME $BUILD_DIR"
   echo "output: $output"
   echo "status: $status"

@@ -400,17 +400,15 @@ func CorePostExtract(input CorePostExtractInput) error {
 		} else {
 			if toExtract.IsDirectory {
 				if err := CopyTreeFromImage(input.AppName, sourceImage, imageSourcePath, processSpecificDestination); err != nil {
+					var symlinkErr *SymlinkSourceError
+					if errors.As(err, &symlinkErr) {
+						return err
+					}
+
 					if err := TouchFile(missingDestination); err != nil {
 						return err
 					}
 					continue
-				}
-
-				if IsSymlink(processSpecificDestination) {
-					if err := os.Remove(processSpecificDestination); err != nil {
-						return fmt.Errorf("Unable to remove %v: %w", processSpecificDestination, err)
-					}
-					return fmt.Errorf("Invalid path specified, must not be a symlink: %v", toExtract.Path)
 				}
 
 				if err := RemoveExternalSymlinks(processSpecificDestination); err != nil {

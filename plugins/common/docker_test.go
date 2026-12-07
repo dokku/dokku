@@ -78,15 +78,25 @@ func TestExtractTreeArchiveCopiesReadOnlyFolders(t *testing.T) {
 	Expect(os.RemoveAll(destination)).To(Succeed())
 }
 
-func TestExtractTreeArchiveKeepsTopLevelSymlinks(t *testing.T) {
+func TestExtractTreeArchiveRejectsTopLevelSymlinks(t *testing.T) {
 	RegisterTestingT(t)
 	destination := filepath.Join(t.TempDir(), "destination")
 
 	archive := buildArchive(t, []archiveEntry{
 		{name: "folder", typeflag: tar.TypeSymlink, mode: 0777, linkname: "/etc"},
 	})
-	Expect(extractTreeArchive(archive, destination)).To(Succeed())
-	Expect(IsSymlink(destination)).To(BeTrue())
+	Expect(extractTreeArchive(archive, destination)).To(MatchError(errTopLevelSymlink))
+
+	_, err := os.Lstat(destination)
+	Expect(os.IsNotExist(err)).To(BeTrue())
+}
+
+func TestSymlinkSourceErrorExitCode(t *testing.T) {
+	RegisterTestingT(t)
+	var err error = &SymlinkSourceError{Path: "config/kustomize"}
+
+	Expect(err).To(MatchError("Invalid path specified, must not be a symlink: config/kustomize"))
+	Expect(err.(ErrWithExitCode).ExitCode()).To(Equal(21))
 }
 
 func TestExtractTreeArchiveCopiesTopLevelFiles(t *testing.T) {

@@ -675,12 +675,10 @@ copy_dir_from_image() {
 }
 
 copy_tree_from_image() {
-  declare desc="copy a path and everything in it from named image to a destination that does not exist"
+  declare desc="copy a path and everything in it from named image to a destination that does not exist, returning 21 if the path is a symlink in the image"
   declare IMAGE="$1" SRC_PATH="$2" DST_PATH="$3"
 
-  if ! "$PLUGIN_CORE_AVAILABLE_PATH/common/common" copy-tree-from-image "$APP" "$IMAGE" "$SRC_PATH" "$DST_PATH"; then
-    return 1
-  fi
+  "$PLUGIN_CORE_AVAILABLE_PATH/common/common" copy-tree-from-image "$APP" "$IMAGE" "$SRC_PATH" "$DST_PATH"
 }
 
 fn-render-app-template() {

@@ -3,6 +3,7 @@ package common
 import (
 	"archive/tar"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -152,14 +153,33 @@ func ContainerWaitTilReady(containerID string, timeout time.Duration) error {
 	return nil
 }
 
+// SymlinkSourceError is returned when a path copied from an image is a symlink
+type SymlinkSourceError struct {
+	// Path is the path that was copied from the image
+	Path string
+}
+
+// ExitCode returns an exit code to use in case this error bubbles
+// up into an os.Exit() call
+func (err *SymlinkSourceError) ExitCode() int {
+	return 21
+}
+
+// Error returns a standard symlink source error
+func (err *SymlinkSourceError) Error() string {
+	return fmt.Sprintf("Invalid path specified, must not be a symlink: %s", err.Path)
+}
+
 // CopyTreeFromImage copies a path from a named image to a destination that does not exist.
-// Subdirectories are included, and symlinks are copied without being followed. Copied files and
-// folders are writable by their owner, even when they are read-only in the image.
+// Subdirectories are included, and symlinks within the path are copied without being followed.
+// Copied files and folders are writable by their owner, even when they are read-only in the image.
+// A *SymlinkSourceError is returned if the path itself is a symlink in the image.
 func CopyTreeFromImage(appName string, image string, source string, destination string) error {
 	if !VerifyImage(image) {
 		return fmt.Errorf("Invalid docker image for copying content")
 	}
 
+	requestedSource := source
 	if !IsAbsPath(source) {
 		workDir := GetWorkingDir(appName, image)
 		if workDir != "" {
@@ -205,6 +225,9 @@ func CopyTreeFromImage(appName string, image string, source string, destination 
 
 	tree := filepath.Join(tmpDir, "tree")
 	if err := extractTreeArchive(archive, tree); err != nil {
+		if errors.Is(err, errTopLevelSymlink) {
+			return &SymlinkSourceError{Path: requestedSource}
+		}
 		return fmt.Errorf("Unable to copy %s from image: %w", source, err)
 	}
 
@@ -212,7 +235,8 @@ func CopyTreeFromImage(appName string, image string, source string, destination 
 }
 
 // extractTreeArchive unpacks a tar archive written by `docker container cp` into a destination that
-// does not exist. The archive holds a single top-level path, which becomes the destination. Folders
+// does not exist. The archive holds a single top-level path, which becomes the destination, and
+// errTopLevelSymlink is returned without writing anything if that path is a symlink. Folders
 // and files are made writable by their owner, symlinks are created without being followed, and every
 // entry below the top-level path is written through an os.Root so that it cannot be placed outside
 // of the destination. Entries other than folders, files and links are skipped.
@@ -233,7 +257,7 @@ func extractTreeArchive(archive io.Reader, destination string) error {
 
 	switch header.Typeflag {
 	case tar.TypeSymlink:
-		return os.Symlink(header.Linkname, destination)
+		return errTopLevelSymlink
 	case tar.TypeReg:
 		return writeArchiveFile(nil, destination, header, tarReader)
 	case tar.TypeDir:
@@ -300,6 +324,9 @@ func extractTreeArchive(archive io.Reader, destination string) error {
 		}
 	}
 }
+
+// errTopLevelSymlink is returned when the top-level path of an archive is a symlink
+var errTopLevelSymlink = errors.New("top-level path in archive is a symlink")
 
 // archiveEntryPath returns the path of an archive entry relative to its top-level path
 func archiveEntryPath(prefix string, name string) (string, error) {
