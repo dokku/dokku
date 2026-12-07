@@ -40,8 +40,8 @@ github.com/docker/go-units v0.5.0 h1:69rxXcBk27SvSaaxTtLh/8llcHD8vYHT7WSdRZ/jvr4
 github.com/docker/go-units v0.5.0/go.mod h1:fgPhTUdO+D/Jk86RDLlptpiXQzgHJF7gydDDbaIK4Dk=
 github.com/dokku/docker-port-forward v0.7.0 h1:P+vrztgAq+XRo93It83COaBPZ6rV3uTwO7UFbqYO/vQ=
 github.com/dokku/docker-port-forward v0.7.0/go.mod h1:c80UNGZOYX7stZUgzaMpjC7PKo16sJGo5wNcbkOUfzs=
-github.com/dokku/dokku-datastore v0.13.0 h1:FnBlp85uDRIzkKhBwU1nW5cVofYuypXQA2QiMoxnBW8=
-github.com/dokku/dokku-datastore v0.13.0/go.mod h1:VmHRcuM/HiUZz5nb54XbDFXN6YwR4tnvMBE62VMktzs=
+github.com/dokku/dokku-datastore v0.14.0 h1:UkwiDMoZJNxtOWjo6QY6LGVWaw50iKKdjg0lHJir2HU=
+github.com/dokku/dokku-datastore v0.14.0/go.mod h1:eEfWs5ipTF2qmnRsXBeDkl+1twNLYZasKKAP/i+UfEw=
 github.com/dokku/dokku/plugins/docker-options v0.0.0-20261102053158-1910c3fb682a h1:pwA8IIBDrGtjyhXwoVPEV8+p8rDEv7JLK/SFc6zxW1g=
 github.com/dokku/dokku/plugins/docker-options v0.0.0-20261102053158-1910c3fb682a/go.mod h1:sQpHfMRDTaHQ8m0JMaN6DAuHuSwwvw69AT6DPBgiCl4=
 github.com/fatih/color v1.7.0/go.mod h1:Zm6kSWBoL9eyXnKyktHP6abPY2pDugNf5KwzbycvMj4=
@@ -77,8 +77,8 @@ github.com/huandu/xstrings v1.3.2/go.mod h1:y5/lhBue+AyNmUVz9RLU9xbLR0o4KIIExikq
 github.com/huandu/xstrings v1.5.0 h1:2ag3IFq9ZDANvthTwTiqSSZLjDc+BedvHPAp5tJy2TI=
 github.com/huandu/xstrings v1.5.0/go.mod h1:y5/lhBue+AyNmUVz9RLU9xbLR0o4KIIExikq4ovT0aE=
 github.com/imdario/mergo v0.3.11/go.mod h1:jmQim1M+e3UYxmgPu/WyfjB3N3VflVyUjjjwH0dnCYA=
-github.com/josegonzalez/cli-skeleton v0.25.0 h1:pxBBuAIO7ALvfXrhnvmaTvo1cWv34RKONccEpw+2UN4=
-github.com/josegonzalez/cli-skeleton v0.25.0/go.mod h1:eFc5CRWq4w3NwRRt4pJw85IEV/Bp4H+aIFQ50e6sYFY=
+github.com/josegonzalez/cli-skeleton v0.27.0 h1:2OCunI4Eqp6Zk5VTPoM7nDneNZqNtfeUFNnVKw/L6p0=
+github.com/josegonzalez/cli-skeleton v0.27.0/go.mod h1:2tjttDt+lhbfdejf+Fah7KWq8PPzQWOOYJj3PARsVrw=
 github.com/kr/fs v0.1.0 h1:Jskdu9ieNAYnjxsi0LbQp1ulIKZV1LAFgK1tWhpZgl8=
 github.com/kr/fs v0.1.0/go.mod h1:FFnZGqtBN9Gxj7eW1uZ42v5BccTP0vu6NEaFoC2HwRg=
 github.com/kr/pretty v0.3.1 h1:flRD4NNwYAUpkphVc1HcthR4KEIFJ65n8Mw5qdRn3LE=
@@ -86,8 +86,8 @@ github.com/kr/pretty v0.3.1/go.mod h1:hoEshYVHaxMs3cyo3Yncou5ZscifuDolrwPKZanG3x
 github.com/kr/text v0.2.0 h1:5Nx0Ya0ZqY2ygV366QzturHI13Jq95ApcVaJBhpS+AY=
 github.com/kr/text v0.2.0/go.mod h1:eLer722TekiGuMkidMxC/pM04lWEeraHUUmBw8l2grE=
 github.com/mattn/go-colorable v0.0.9/go.mod h1:9vuHe8Xs5qXnSaW/c/ABM9alt+Vo+STaOChaDxuIBZU=
-github.com/mattn/go-colorable v0.1.14 h1:9A9LHSqF/7dyVVX6g0U9cwm9pG3kP9gSzcuIPHPsaIE=
-github.com/mattn/go-colorable v0.1.14/go.mod h1:6LmQG8QLFO4G5z1gPvYEzlUgJ2wF+stgPZH1UqBm1s8=
+github.com/mattn/go-colorable v0.1.16 h1:+2YjeAe7xP1OQbZW1jERPWWCDLlNqFNCvjiqGiAt84A=
+github.com/mattn/go-colorable v0.1.16/go.mod h1:6LmQG8QLFO4G5z1gPvYEzlUgJ2wF+stgPZH1UqBm1s8=
 github.com/mattn/go-isatty v0.0.3/go.mod h1:M+lRXTBqGeGNdLjl/ufCoiOlB5xdOkqRJdNxMWT7Zi4=
 github.com/mattn/go-isatty v0.0.24 h1:tGZZoVgT/KiqK1c8ocVLeDS8BSWMRd47J3Lbz7vsReI=
 github.com/mattn/go-isatty v0.0.24/go.mod h1:nMCL3Zebbrt45jsMDgnfIwz6ydEQApk5oEI3HqDio6A=

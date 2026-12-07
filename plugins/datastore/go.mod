@@ -2,7 +2,7 @@ module github.com/dokku/dokku/plugins/datastore
 
 go 1.27.4
 
-require github.com/dokku/dokku-datastore v0.13.0
+require github.com/dokku/dokku-datastore v0.14.0
 
 require (
 	dario.cat/mergo v1.0.2 // indirect
@@ -32,9 +32,9 @@ require (
 	github.com/hashicorp/errwrap v1.1.0 // indirect
 	github.com/hashicorp/go-multierror v1.1.1 // indirect
 	github.com/huandu/xstrings v1.5.0 // indirect
-	github.com/josegonzalez/cli-skeleton v0.25.0 // indirect
+	github.com/josegonzalez/cli-skeleton v0.27.0 // indirect
 	github.com/kr/fs v0.1.0 // indirect
-	github.com/mattn/go-colorable v0.1.14 // indirect
+	github.com/mattn/go-colorable v0.1.16 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/mattn/go-shellwords v1.0.12 // indirect
 	github.com/melbahja/goph v1.5.2 // indirect
