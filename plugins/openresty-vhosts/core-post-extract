@@ -40,22 +40,29 @@ fn-openresty-vhosts-sanitize-extracted-includes() {
   done
 }
 
+fn-openresty-vhosts-copy-includes-from-image() {
+  declare desc="copy an include folder from an image; abort if it is a symlink"
+  declare IMAGE_NAME="$1" SRC_PATH="$2" DEST_DIR="$3"
+  local exit_code=0
+
+  copy_tree_from_image "$IMAGE_NAME" "$SRC_PATH" "$DEST_DIR" 2>/dev/null || exit_code="$?"
+  if [[ "$exit_code" == 21 ]]; then
+    dokku_log_fail "Invalid path specified, must not be a symlink: $SRC_PATH"
+  fi
+
+  fn-openresty-vhosts-sanitize-extracted-includes "$DEST_DIR"
+  if [[ ! -d "$DEST_DIR" ]]; then
+    touch "$DEST_DIR.missing"
+  fi
+}
+
 fn-openresty-vhosts-copy-from-image() {
   declare APP="$1" IMAGE_NAME="$2"
   local CONF_PATH="openresty/http-includes"
   local LOCATION_CONF_PATH="openresty/http-location-includes"
 
-  copy_dir_from_image "$IMAGE_NAME" "$CONF_PATH" "${DOKKU_LIB_ROOT}/data/openresty-vhosts/app-$APP/openresty-http-includes.$DOKKU_PID" 2>/dev/null || true
-  fn-openresty-vhosts-sanitize-extracted-includes "${DOKKU_LIB_ROOT}/data/openresty-vhosts/app-$APP/openresty-http-includes.$DOKKU_PID"
-  if [[ ! -d "${DOKKU_LIB_ROOT}/data/openresty-vhosts/app-$APP/openresty-http-includes.$DOKKU_PID" ]]; then
-    touch "${DOKKU_LIB_ROOT}/data/openresty-vhosts/app-$APP/openresty-http-includes.$DOKKU_PID.missing"
-  fi
-
-  copy_dir_from_image "$IMAGE_NAME" "$LOCATION_CONF_PATH" "${DOKKU_LIB_ROOT}/data/openresty-vhosts/app-$APP/openresty-location-includes.$DOKKU_PID" 2>/dev/null || true
-  fn-openresty-vhosts-sanitize-extracted-includes "${DOKKU_LIB_ROOT}/data/openresty-vhosts/app-$APP/openresty-location-includes.$DOKKU_PID"
-  if [[ ! -d "${DOKKU_LIB_ROOT}/data/openresty-vhosts/app-$APP/openresty-location-includes.$DOKKU_PID" ]]; then
-    touch "${DOKKU_LIB_ROOT}/data/openresty-vhosts/app-$APP/openresty-location-includes.$DOKKU_PID.missing"
-  fi
+  fn-openresty-vhosts-copy-includes-from-image "$IMAGE_NAME" "$CONF_PATH" "${DOKKU_LIB_ROOT}/data/openresty-vhosts/app-$APP/openresty-http-includes.$DOKKU_PID"
+  fn-openresty-vhosts-copy-includes-from-image "$IMAGE_NAME" "$LOCATION_CONF_PATH" "${DOKKU_LIB_ROOT}/data/openresty-vhosts/app-$APP/openresty-location-includes.$DOKKU_PID"
 }
 
 fn-openresty-vhosts-copy-from-directory() {

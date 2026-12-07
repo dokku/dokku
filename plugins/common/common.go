@@ -399,11 +399,20 @@ func CorePostExtract(input CorePostExtractInput) error {
 			}
 		} else {
 			if toExtract.IsDirectory {
-				if err := CopyDirFromImage(input.AppName, sourceImage, imageSourcePath, processSpecificDestination); err != nil {
+				if err := CopyTreeFromImage(input.AppName, sourceImage, imageSourcePath, processSpecificDestination); err != nil {
+					var symlinkErr *SymlinkSourceError
+					if errors.As(err, &symlinkErr) {
+						return err
+					}
+
 					if err := TouchFile(missingDestination); err != nil {
 						return err
 					}
 					continue
+				}
+
+				if err := RemoveExternalSymlinks(processSpecificDestination); err != nil {
+					return fmt.Errorf("Unable to extract %v from %v: %w", toExtract.Name, toExtract.Path, err)
 				}
 			} else {
 				if err := CopyFromImage(input.AppName, sourceImage, imageSourcePath, processSpecificDestination); err != nil {

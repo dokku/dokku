@@ -1128,6 +1128,8 @@ When using Kustomize with Dokku, all Kustomize-files _must_ be placed in the `co
 
 The folder can be changed with the `kustomize-root-path` property. The value must be a relative path within the app's source, and cannot be an absolute path or contain `..`.
 
+For apps deployed from an image via `git:from-image` or `git:load-image`, the folder and its subfolders are read from the image's `WORKDIR`. The folder must not be a symlink in the image, or the deploy will fail. Symlinks within the folder that point outside of it are removed.
+
 #### Kustomize output rules
 
 Dokku checks the Kustomize output before it is applied. Resources Dokku rendered may be patched, with the following limits:

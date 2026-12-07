@@ -3,6 +3,7 @@ package common
 import (
 	"archive/tar"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -152,105 +153,33 @@ func ContainerWaitTilReady(containerID string, timeout time.Duration) error {
 	return nil
 }
 
-// CopyDirFromImage copies a directory from named image to destination
-func CopyDirFromImage(appName string, image string, source string, destination string) error {
-	if !VerifyImage(image) {
-		return fmt.Errorf("Invalid docker image for copying content")
-	}
+// SymlinkSourceError is returned when a path copied from an image is a symlink
+type SymlinkSourceError struct {
+	// Path is the path that was copied from the image
+	Path string
+}
 
-	if !IsAbsPath(source) {
-		workDir := GetWorkingDir(appName, image)
-		if workDir != "" {
-			source = fmt.Sprintf("%s/%s", workDir, source)
-		}
-	}
+// ExitCode returns an exit code to use in case this error bubbles
+// up into an os.Exit() call
+func (err *SymlinkSourceError) ExitCode() int {
+	return 21
+}
 
-	tmpDir, err := os.MkdirTemp("", fmt.Sprintf("dokku-%s-%s", MustGetEnv("DOKKU_PID"), "CopyFromImage"))
-	if err != nil {
-		return fmt.Errorf("Error creating temporary directory: %v", err)
-	}
-
-	defer func() {
-		if err := os.RemoveAll(tmpDir); err != nil {
-			LogWarn(fmt.Sprintf("Error removing temporary directory %s: %v\n", tmpDir, err))
-		}
-	}()
-
-	globalRunArgs := MustGetEnv("DOKKU_GLOBAL_RUN_ARGS")
-	createLabelArgs := []string{"--label", fmt.Sprintf("com.dokku.app-name=%s", appName), globalRunArgs}
-	containerID, err := DockerContainerCreate(image, createLabelArgs)
-	if err != nil {
-		return fmt.Errorf("Unable to create temporary container: %v", err)
-	}
-	defer ContainerRemove(containerID)
-
-	// docker cp exits with status 1 when run as non-root user when it tries to chown the file
-	// after successfully copying the file. Thus, we suppress stderr.
-	// ref: https://github.com/dotcloud/docker/issues/3986
-	result, err := CallExecCommand(ExecCommandInput{
-		Command: DockerBin(),
-		Args:    []string{"container", "cp", "--quiet", fmt.Sprintf("%s:%s", containerID, source), tmpDir},
-	})
-	if err != nil {
-		return fmt.Errorf("Unable to copy file %s from image: %w", source, err)
-	}
-	if result.ExitCode != 0 {
-		return fmt.Errorf("Unable to copy file %s from image: %v", source, result.StderrContents())
-	}
-
-	if !DirectoryExists(tmpDir) {
-		return fmt.Errorf("Unable to copy file %s from image: %v", source, result.StderrContents())
-	}
-
-	files, err := os.ReadDir(tmpDir)
-	if err != nil {
-		return fmt.Errorf("Unable to read temporary directory: %v", err)
-	}
-
-	for _, file := range files {
-		if file.IsDir() {
-			continue
-		}
-
-		sourceFile := fmt.Sprintf("%s/%s", tmpDir, file.Name())
-		destinationFile := fmt.Sprintf("%s/%s", destination, file.Name())
-		// workaround when owner is root. seems to only happen when running inside docker
-		CallExecCommand(ExecCommandInput{
-			Command: "dos2unix",
-			Args:    []string{"-l", "-n", sourceFile, destinationFile},
-		}) // nolint: errcheck
-
-		// add trailing newline for certain places where file parsing depends on it
-		result, err = CallExecCommand(ExecCommandInput{
-			Command: "tail",
-			Args:    []string{"-c1", destination},
-		})
-		if err != nil || result.ExitCode != 0 {
-			return fmt.Errorf("Unable to append trailing newline to copied file: %v", result.Stderr)
-		}
-
-		if result.Stdout != "" {
-			f, err := os.OpenFile(destination, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-			if err != nil {
-				return err
-			}
-			defer f.Close()
-			if _, err := f.WriteString("\n"); err != nil {
-				return fmt.Errorf("Unable to append trailing newline to copied file: %v", err)
-			}
-		}
-	}
-
-	return nil
+// Error returns a standard symlink source error
+func (err *SymlinkSourceError) Error() string {
+	return fmt.Sprintf("Invalid path specified, must not be a symlink: %s", err.Path)
 }
 
 // CopyTreeFromImage copies a path from a named image to a destination that does not exist.
-// Subdirectories are included, and symlinks are copied without being followed.
+// Subdirectories are included, and symlinks within the path are copied without being followed.
+// Copied files and folders are writable by their owner, even when they are read-only in the image.
+// A *SymlinkSourceError is returned if the path itself is a symlink in the image.
 func CopyTreeFromImage(appName string, image string, source string, destination string) error {
 	if !VerifyImage(image) {
 		return fmt.Errorf("Invalid docker image for copying content")
 	}
 
+	requestedSource := source
 	if !IsAbsPath(source) {
 		workDir := GetWorkingDir(appName, image)
 		if workDir != "" {
@@ -272,9 +201,16 @@ func CopyTreeFromImage(appName string, image string, source string, destination 
 	}
 	defer ContainerRemove(containerID)
 
+	archive, err := os.Create(filepath.Join(tmpDir, "archive.tar"))
+	if err != nil {
+		return fmt.Errorf("Unable to create temporary archive: %w", err)
+	}
+	defer archive.Close()
+
 	result, err := CallExecCommand(ExecCommandInput{
-		Command: DockerBin(),
-		Args:    []string{"container", "cp", "--quiet", fmt.Sprintf("%s:%s", containerID, source), tmpDir},
+		Command:      DockerBin(),
+		Args:         []string{"container", "cp", "--quiet", fmt.Sprintf("%s:%s", containerID, source), "-"},
+		StdoutWriter: archive,
 	})
 	if err != nil {
 		return fmt.Errorf("Unable to copy %s from image: %w", source, err)
@@ -283,7 +219,161 @@ func CopyTreeFromImage(appName string, image string, source string, destination 
 		return fmt.Errorf("Unable to copy %s from image: %v", source, result.StderrContents())
 	}
 
-	return os.Rename(filepath.Join(tmpDir, filepath.Base(source)), destination)
+	if _, err := archive.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("Unable to read temporary archive: %w", err)
+	}
+
+	tree := filepath.Join(tmpDir, "tree")
+	if err := extractTreeArchive(archive, tree); err != nil {
+		if errors.Is(err, errTopLevelSymlink) {
+			return &SymlinkSourceError{Path: requestedSource}
+		}
+		return fmt.Errorf("Unable to copy %s from image: %w", source, err)
+	}
+
+	return os.Rename(tree, destination)
+}
+
+// extractTreeArchive unpacks a tar archive written by `docker container cp` into a destination that
+// does not exist. The archive holds a single top-level path, which becomes the destination, and
+// errTopLevelSymlink is returned without writing anything if that path is a symlink. Folders
+// and files are made writable by their owner, symlinks are created without being followed, and every
+// entry below the top-level path is written through an os.Root so that it cannot be placed outside
+// of the destination. Entries other than folders, files and links are skipped.
+func extractTreeArchive(archive io.Reader, destination string) error {
+	tarReader := tar.NewReader(archive)
+	header, err := tarReader.Next()
+	if err == io.EOF {
+		return fmt.Errorf("archive is empty")
+	}
+	if err != nil {
+		return err
+	}
+
+	prefix := strings.TrimSuffix(header.Name, "/")
+	if prefix == "" || strings.Contains(prefix, "/") || prefix == "." || prefix == ".." {
+		return fmt.Errorf("unexpected top-level path in archive: %q", header.Name)
+	}
+
+	switch header.Typeflag {
+	case tar.TypeSymlink:
+		return errTopLevelSymlink
+	case tar.TypeReg:
+		return writeArchiveFile(nil, destination, header, tarReader)
+	case tar.TypeDir:
+		if err := os.Mkdir(destination, archiveDirMode(header)); err != nil {
+			return err
+		}
+		if err := os.Chmod(destination, archiveDirMode(header)); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("unsupported top-level path type in archive: %q", header.Name)
+	}
+
+	root, err := os.OpenRoot(destination)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+
+	for {
+		header, err := tarReader.Next()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+
+		name, err := archiveEntryPath(prefix, header.Name)
+		if err != nil {
+			return err
+		}
+
+		if header.Typeflag != tar.TypeDir {
+			if err := root.MkdirAll(filepath.Dir(name), 0755); err != nil {
+				return err
+			}
+		}
+
+		switch header.Typeflag {
+		case tar.TypeDir:
+			if err := root.MkdirAll(name, archiveDirMode(header)); err != nil {
+				return err
+			}
+			if err := root.Chmod(name, archiveDirMode(header)); err != nil {
+				return err
+			}
+		case tar.TypeReg:
+			if err := writeArchiveFile(root, name, header, tarReader); err != nil {
+				return err
+			}
+		case tar.TypeSymlink:
+			if err := root.Symlink(header.Linkname, name); err != nil {
+				return err
+			}
+		case tar.TypeLink:
+			target, err := archiveEntryPath(prefix, header.Linkname)
+			if err != nil {
+				return err
+			}
+			if err := root.Link(target, name); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// errTopLevelSymlink is returned when the top-level path of an archive is a symlink
+var errTopLevelSymlink = errors.New("top-level path in archive is a symlink")
+
+// archiveEntryPath returns the path of an archive entry relative to its top-level path
+func archiveEntryPath(prefix string, name string) (string, error) {
+	relative, ok := strings.CutPrefix(strings.TrimSuffix(name, "/"), prefix+"/")
+	if !ok || !filepath.IsLocal(relative) {
+		return "", fmt.Errorf("unexpected path in archive: %q", name)
+	}
+
+	return filepath.Clean(relative), nil
+}
+
+// archiveDirMode returns the mode for a folder from an archive, with access for its owner
+func archiveDirMode(header *tar.Header) os.FileMode {
+	return header.FileInfo().Mode().Perm() | 0700
+}
+
+// writeArchiveFile writes a file from an archive with its mode and write access for its owner,
+// through root when it is not nil
+func writeArchiveFile(root *os.Root, name string, header *tar.Header, contents io.Reader) error {
+	mode := header.FileInfo().Mode().Perm() | 0600
+	flags := os.O_CREATE | os.O_EXCL | os.O_WRONLY
+
+	var file *os.File
+	var err error
+	if root == nil {
+		file, err = os.OpenFile(name, flags, mode)
+	} else {
+		file, err = root.OpenFile(name, flags, mode)
+	}
+	if err != nil {
+		return err
+	}
+
+	if _, err := io.Copy(file, contents); err != nil {
+		file.Close()
+		return err
+	}
+
+	if err := file.Close(); err != nil {
+		return err
+	}
+
+	if root == nil {
+		return os.Chmod(name, mode)
+	}
+
+	return root.Chmod(name, mode)
 }
 
 // CopyFromImage copies a file from named image to destination

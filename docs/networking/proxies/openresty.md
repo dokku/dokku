@@ -163,6 +163,8 @@ The following folders within an app repository may have `*.conf` files that will
 
 Custom snippets filenames may only include alphanumeric, underscore, and dot characters. For security reasons, filenames that contain other characters will be ignored.
 
+For apps deployed from an image via `git:from-image` or `git:load-image`, the folders are read from the image's `WORKDIR`. Either folder must not be a symlink in the image, or the deploy will fail.
+
 ### Domain redirects
 
 > [!IMPORTANT]
