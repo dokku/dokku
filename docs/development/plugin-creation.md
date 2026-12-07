@@ -211,7 +211,7 @@ Files are copied from the `/app` directory - for images built via buildpacks - o
 
 ### Copy folders from the built image using `copy_tree_from_image`
 
-A folder and everything in it can be copied from an image via the `copy_tree_from_image` helper function. The destination must not exist. Copied files and folders are writable by their owner, even when they are read-only in the image. Symlinks within the folder are copied without being followed. If the folder itself is a symlink in the image, nothing is copied and the function returns `21`.
+A folder and everything in it can be copied from an image via the `copy_tree_from_image` helper function. The destination must not exist. Copied files and folders are writable by their owner, even when they are read-only in the image. Symlinks within the folder are copied without being followed. If the folder itself is a symlink in the image, nothing is copied and the function returns `21`. See [exit codes](#exit-codes).
 
 ```shell
 source "$PLUGIN_CORE_AVAILABLE_PATH/common/functions"
@@ -220,6 +220,18 @@ copy_tree_from_image "$IMAGE" "folder-being-copied" "$DOKKU_LIB_ROOT/data/my-plu
 ```
 
 The `copy_dir_from_image` helper function is deprecated, and calls `copy_tree_from_image`.
+
+### Exit codes
+
+Most Dokku commands and helper functions exit with `1` when they fail. The following exit codes have a specific meaning, so that a caller can handle the failure:
+
+| Exit code | Returned by | Description |
+| --------- | ----------- | ----------- |
+| `20` | `verify_app_name` and commands that take an app name | The app does not exist. |
+| `21` | `copy_tree_from_image` | The path is a symlink in the image, and nothing was copied. |
+| `137` | `ps:retire` | The retire lock could not be taken, for example because another `ps:retire` is running. |
+
+Some commands report a result via their exit code, such as [`git:auth-status`](/docs/deployment/methods/git.md) and [`registry:auth-status`](/docs/advanced-usage/registry-management.md). Their exit codes are documented with each command. When adding a new exit code, choose one that is not listed here, and add it to this table.
 
 ### Avoid calling the `dokku` binary directly
 
