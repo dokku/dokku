@@ -19,7 +19,7 @@ scheduler-k3s:cluster:add [--profile PROFILE] [--role ROLE] [--insecure-allow-un
 scheduler-k3s:cluster:list [--format json|stdout] # Lists all nodes in a Dokku-managed cluster
 scheduler-k3s:cluster:remove [node-id] # Removes client node to a Dokku-managed cluster
 scheduler-k3s:ensure-charts [--force] [--charts CHART_NAMES] # Ensures the k3s charts are installed
-scheduler-k3s:initialize [--server-ip SERVER_IP] [--ingress-class INGRESS_CLASS] [--taint-scheduling] [--kubelet-args KUBELET_ARGS] # Initializes a cluster
+scheduler-k3s:initialize [--server-ip SERVER_IP] [--ingress-class INGRESS_CLASS] [--taint-scheduling] [--kubelet-args KUBELET_ARGS] [--k3s-version K3S_VERSION] # Initializes a cluster
 scheduler-k3s:labels:clear <app|--global> [--process-type PROCESS_TYPE] [--resource-type RESOURCE_TYPE] # Clear all labels for an app or a single process-type/resource-type scope
 scheduler-k3s:labels:set <app|--global> <property> (<value>) [--process-type PROCESS_TYPE] <--resource-type RESOURCE_TYPE> # Set or clear a label for a given app/process-type/resource-type combination
 scheduler-k3s:labels:set --replace <app|--global> <key=value> [<key=value> ...] [--process-type PROCESS_TYPE] <--resource-type RESOURCE_TYPE> # Replace the entire label map for a given app/process-type/resource-type combination
@@ -68,6 +68,14 @@ Clusters can be initialized via the `scheduler-k3s:initialize` command. This wil
 ```shell
 dokku scheduler-k3s:initialize
 ```
+
+Dokku pins the k3s release that is installed, so every new cluster starts from a version that the bundled helm charts have been checked against. The pinned version is tracked in [`plugins/scheduler-k3s/dependencies.json`](https://github.com/dokku/dokku/blob/master/plugins/scheduler-k3s/dependencies.json) and is bumped as new k3s releases come out. A different k3s release can be installed by passing its release tag to the `--k3s-version` flag:
+
+```shell
+dokku scheduler-k3s:initialize --k3s-version v1.35.11+k3s1
+```
+
+Nodes added later via `scheduler-k3s:cluster:add` join at the lowest Kubernetes version already running in the cluster, so a cluster stays on a single k3s release until it is upgraded.
 
 Initializing a cluster downloads and installs a number of components, many of which are served from GitHub releases. To ride out transient download errors, the apt package installs, the k3s installer download and run, the system manifests, the helm chart downloads, and the helper command downloads are each retried up to 5 times with exponential backoff before the command fails.
 

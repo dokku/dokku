@@ -174,8 +174,15 @@ func main() {
 		serverIP := args.String("server-ip", "", "server-ip: IP address of the dokku server node")
 		ingressClass := args.String("ingress-class", "nginx", "ingress-class: ingress-class to use for all outbound traffic")
 		kubeletArgs := args.StringSlice("kubelet-args", []string{}, "kubelet-args: repeatable key=value kubelet arguments (e.g., --kubelet-args key=value)")
+		k3sVersion := args.String("k3s-version", "", "k3s-version: k3s release to install, defaults to the version pinned by dokku")
 		args.Parse(os.Args[2:])
-		err = scheduler_k3s.CommandInitialize(*ingressClass, *serverIP, *taintScheduling, *kubeletArgs)
+		err = scheduler_k3s.CommandInitialize(scheduler_k3s.InitializeInput{
+			IngressClass:    *ingressClass,
+			K3sVersion:      *k3sVersion,
+			KubeletArgs:     *kubeletArgs,
+			ServerIP:        *serverIP,
+			TaintScheduling: *taintScheduling,
+		})
 	case "labels:clear":
 		args := flag.NewFlagSet("scheduler-k3s:labels:clear", flag.ExitOnError)
 		global := args.Bool("global", false, "--global: clear global labels")

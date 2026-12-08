@@ -386,7 +386,30 @@ func CommandLabelsReport(appName string, format string, processType string, reso
 }
 
 // CommandInitialize initializes a k3s cluster on the local server
-func CommandInitialize(ingressClass string, serverIP string, taintScheduling bool, kubeletArgs []string) error {
+// InitializeInput contains the options for scheduler-k3s:initialize
+type InitializeInput struct {
+	// IngressClass is the ingress class used for all outbound traffic
+	IngressClass string
+
+	// K3sVersion is the k3s release to install, defaulting to DefaultK3sVersion
+	K3sVersion string
+
+	// KubeletArgs is a list of key=value kubelet arguments
+	KubeletArgs []string
+
+	// ServerIP is the IP address of the dokku server node
+	ServerIP string
+
+	// TaintScheduling is whether to taint the node against app workloads
+	TaintScheduling bool
+}
+
+// CommandInitialize initializes a k3s cluster on the dokku server
+func CommandInitialize(input InitializeInput) error {
+	ingressClass := input.IngressClass
+	serverIP := input.ServerIP
+	taintScheduling := input.TaintScheduling
+	kubeletArgs := input.KubeletArgs
 	if ingressClass != "nginx" && ingressClass != "traefik" {
 		return fmt.Errorf("Invalid ingress-class: %s", ingressClass)
 	}
@@ -501,10 +524,16 @@ func CommandInitialize(ingressClass string, serverIP string, taintScheduling boo
 		Token:           token,
 	})
 
-	common.LogInfo2Quiet("Running k3s installer")
+	k3sVersion := input.K3sVersion
+	if k3sVersion == "" {
+		k3sVersion = DefaultK3sVersion
+	}
+
+	common.LogInfo2Quiet(fmt.Sprintf("Running k3s installer for %s", k3sVersion))
 	err = retryExecCommand(ctx, "run k3s installer", common.ExecCommandInput{
 		Command:     f.Name(),
 		Args:        args,
+		Env:         k3sInstallerEnv(k3sVersion),
 		StreamStdio: true,
 	})
 	if err != nil {

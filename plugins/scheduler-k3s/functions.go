@@ -1670,6 +1670,14 @@ func initializeInstallerArgs(input InitializeInstallerArgsInput) []string {
 	return args
 }
 
+// k3sInstallerEnv builds the environment handed to the k3s installer so that
+// it installs the requested k3s release instead of the latest stable channel
+func k3sInstallerEnv(version string) map[string]string {
+	return map[string]string{
+		"INSTALL_K3S_VERSION": version,
+	}
+}
+
 func getKustomizeDirectory(appName string) string {
 	directory := filepath.Join(common.MustGetEnv("DOKKU_LIB_ROOT"), "data", "scheduler-k3s", appName)
 	return filepath.Join(directory, "kustomization")
