@@ -13,6 +13,7 @@ setup() {
 }
 
 teardown() {
+  dokku git:set --global archive-max-files "" >/dev/null 2>&1 || true
   rm -rf "${SOURCE_ROOT:?}"
   destroy_app
   global_teardown
@@ -31,6 +32,40 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
+}
+
+@test "(git) [keep-git-dir] symlinks within the repository are allowed" {
+  run /bin/bash -c "dokku git:set $TEST_APP keep-git-dir true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku git:set --global archive-max-files 1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run deploy_app dockerfile-noexpose dokku@$DOKKU_DOMAIN:$TEST_APP add_internal_symlink
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_not_contains "[archive-security]"
+}
+
+@test "(git) [keep-git-dir] symlinks outside the repository are rejected" {
+  run /bin/bash -c "dokku git:set $TEST_APP keep-git-dir true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run deploy_app dockerfile-noexpose dokku@$DOKKU_DOMAIN:$TEST_APP add_external_symlink
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Symlink points outside of the source directory: \"storage\""
+  assert_output_contains "Symlinks must point to a path within the source directory"
+
+  create_app
 }
 
 @test "(git) an invalid buildpack fails the deploy" {

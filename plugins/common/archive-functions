@@ -102,8 +102,8 @@ fn-archive-check-bomb-protection() {
 }
 
 fn-archive-validate-tar-entries() {
-  declare desc="pre-scans a tar archive for dangerous path entries"
-  declare ARCHIVE_PATH="$1" ARCHIVE_TYPE="$2"
+  declare desc="pre-scans a tar archive for dangerous path entries, skipping symlink target checks for git-sourced archives"
+  declare ARCHIVE_PATH="$1" ARCHIVE_TYPE="$2" ARCHIVE_SOURCE="${3:-upload}"
   local TAR_FLAG NAMES VERBOSE
   TAR_FLAG="$(fn-archive-tar-flag "$ARCHIVE_TYPE")" || dokku_log_fail "Unsupported archive type for validation: ${ARCHIVE_TYPE}"
 
@@ -125,6 +125,17 @@ fn-archive-validate-tar-entries() {
     dokku_log_fail "Archive contains entries with parent directory traversal"
   fi
 
+  if [[ "$ARCHIVE_SOURCE" != "git" ]]; then
+    fn-archive-validate-tar-symlink-targets "$ARCHIVE_PATH" "$ARCHIVE_TYPE" "$VERBOSE"
+  fi
+
+  fn-archive-validate-tar-symlink-parents "$ARCHIVE_PATH" "$ARCHIVE_TYPE" "$NAMES" "$VERBOSE"
+}
+
+fn-archive-validate-tar-symlink-targets() {
+  declare desc="fails if a tar archive has symlinks with absolute or traversal targets"
+  declare ARCHIVE_PATH="$1" ARCHIVE_TYPE="$2" VERBOSE="$3"
+
   while IFS= read -r entry; do
     [[ -z "$entry" ]] && continue
     [[ "${entry:0:1}" != "l" ]] && continue
@@ -140,6 +151,67 @@ fn-archive-validate-tar-entries() {
         ;;
     esac
   done <<<"$VERBOSE"
+}
+
+fn-archive-validate-tar-symlink-parents() {
+  declare desc="fails if a tar archive has entries beneath a symlink or a symlink name used by another entry"
+  declare ARCHIVE_PATH="$1" ARCHIVE_TYPE="$2" NAMES="$3" VERBOSE="$4"
+  local ENTRY
+
+  if ! ENTRY="$(fn-archive-tar-symlink-parent-violation "$NAMES" "$VERBOSE")"; then
+    dokku_log_fail "Unable to check archive entries for symlink parents"
+  fi
+
+  [[ -z "$ENTRY" ]] && return 0
+
+  fn-archive-log-security-event "rejected_entry_beneath_symlink" "$ARCHIVE_TYPE" "$ARCHIVE_PATH" "entry=${ENTRY}"
+  dokku_log_fail "Archive contains entries beneath a symlink"
+}
+
+fn-archive-tar-symlink-parent-violation() {
+  declare desc="outputs the first archive entry that is beneath a symlink entry or shares a name with one"
+  declare NAMES="$1" VERBOSE="$2"
+
+  awk '
+    function trim(name) {
+      gsub(/\/+/, "/", name)
+      gsub(/\/(\.\/)+/, "/", name)
+      sub(/^(\.\/)+/, "", name)
+      sub(/\/\.?$/, "", name)
+      return name
+    }
+    FNR == NR {
+      types[FNR] = substr($0, 1, 1)
+      next
+    }
+    {
+      name = trim($0)
+      if (name == "") {
+        next
+      }
+      names[++count] = name
+      seen[name]++
+      if (types[FNR] == "l") {
+        links[name] = 1
+      }
+    }
+    END {
+      for (i = 1; i <= count; i++) {
+        name = names[i]
+        if ((name in links) && seen[name] > 1) {
+          print name
+          exit
+        }
+        prefix = name
+        while (sub(/\/[^\/]*$/, "", prefix)) {
+          if (prefix in links) {
+            print name
+            exit
+          }
+        }
+      }
+    }
+  ' <(printf '%s\n' "$VERBOSE") <(printf '%s\n' "$NAMES")
 }
 
 fn-archive-validate-extracted-symlinks() {
@@ -166,15 +238,19 @@ fn-archive-tar-supports-no-unsafe-links() {
 }
 
 fn-archive-extract-tar() {
-  declare desc="safely extracts a tar archive with symlink protection"
-  declare ARCHIVE_PATH="$1" DEST_DIR="$2" ARCHIVE_TYPE="$3" STRIP_COMPONENTS="${4:-0}"
+  declare desc="safely extracts a tar archive with symlink protection, leaving size limits, external symlink checks and extraction audit events out for git-sourced archives"
+  declare ARCHIVE_PATH="$1" DEST_DIR="$2" ARCHIVE_TYPE="$3" STRIP_COMPONENTS="${4:-0}" ARCHIVE_SOURCE="${5:-upload}"
   local TAR_FLAG
   TAR_FLAG="$(fn-archive-tar-flag "$ARCHIVE_TYPE")" || dokku_log_fail "Unsupported archive type for extraction: ${ARCHIVE_TYPE}"
 
-  fn-archive-check-bomb-protection "$ARCHIVE_PATH" "$ARCHIVE_TYPE"
-  fn-archive-validate-tar-entries "$ARCHIVE_PATH" "$ARCHIVE_TYPE"
+  if [[ "$ARCHIVE_SOURCE" != "git" ]]; then
+    fn-archive-check-bomb-protection "$ARCHIVE_PATH" "$ARCHIVE_TYPE"
+  fi
+  fn-archive-validate-tar-entries "$ARCHIVE_PATH" "$ARCHIVE_TYPE" "$ARCHIVE_SOURCE"
 
-  fn-archive-log-security-event "extraction_started" "$ARCHIVE_TYPE" "$ARCHIVE_PATH" "dest=${DEST_DIR}"
+  if [[ "$ARCHIVE_SOURCE" != "git" ]]; then
+    fn-archive-log-security-event "extraction_started" "$ARCHIVE_TYPE" "$ARCHIVE_PATH" "dest=${DEST_DIR}"
+  fi
 
   local TAR_ARGS=()
   if fn-archive-tar-supports-no-unsafe-links; then
@@ -194,8 +270,10 @@ fn-archive-extract-tar() {
     tar -x -C "$DEST_DIR" -f "$ARCHIVE_PATH"
   fi
 
-  fn-archive-validate-extracted-symlinks "$DEST_DIR"
-  fn-archive-log-security-event "extraction_completed" "$ARCHIVE_TYPE" "$ARCHIVE_PATH" "dest=${DEST_DIR}"
+  if [[ "$ARCHIVE_SOURCE" != "git" ]]; then
+    fn-archive-validate-extracted-symlinks "$DEST_DIR"
+    fn-archive-log-security-event "extraction_completed" "$ARCHIVE_TYPE" "$ARCHIVE_PATH" "dest=${DEST_DIR}"
+  fi
 }
 
 fn-archive-extract-tar-stdin() {

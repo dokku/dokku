@@ -19,33 +19,38 @@ func ReportSingleApp(appName string, format string, infoFlag string) error {
 	var flags map[string]common.ReportFunc
 	if appName == "--global" {
 		flags = map[string]common.ReportFunc{
-			"--git-computed-archive-max-files": reportComputedArchiveMaxFiles,
-			"--git-computed-archive-max-size":  reportComputedArchiveMaxSize,
-			"--git-computed-deploy-branch":     reportComputedDeployBranch,
-			"--git-computed-keep-git-dir":      reportComputedKeepGitDir,
-			"--git-global-archive-max-files":   reportGlobalArchiveMaxFiles,
-			"--git-global-archive-max-size":    reportGlobalArchiveMaxSize,
+			"--git-computed-archive-max-files":     reportComputedArchiveMaxFiles,
+			"--git-computed-archive-max-size":      reportComputedArchiveMaxSize,
+			"--git-computed-deploy-branch":         reportComputedDeployBranch,
+			"--git-computed-fsck-objects":          reportComputedFsckObjects,
+			"--git-computed-keep-git-dir":          reportComputedKeepGitDir,
+			"--git-global-archive-max-files":       reportGlobalArchiveMaxFiles,
+			"--git-global-archive-max-size":        reportGlobalArchiveMaxSize,
 			"--git-global-build-dir-allowed-paths": reportGlobalBuildDirAllowedPaths,
-			"--git-global-deploy-branch":       reportGlobalDeployBranch,
-			"--git-global-keep-git-dir":        reportGlobalKeepGitDir,
+			"--git-global-deploy-branch":           reportGlobalDeployBranch,
+			"--git-global-fsck-objects":            reportGlobalFsckObjects,
+			"--git-global-keep-git-dir":            reportGlobalKeepGitDir,
 		}
 	} else {
 		flags = map[string]common.ReportFunc{
-			"--git-computed-archive-max-files": reportComputedArchiveMaxFiles,
-			"--git-computed-archive-max-size":  reportComputedArchiveMaxSize,
-			"--git-computed-deploy-branch":     reportComputedDeployBranch,
-			"--git-computed-keep-git-dir":      reportComputedKeepGitDir,
-			"--git-deploy-branch":              reportDeployBranch,
-			"--git-global-archive-max-files":   reportGlobalArchiveMaxFiles,
-			"--git-global-archive-max-size":    reportGlobalArchiveMaxSize,
+			"--git-computed-archive-max-files":     reportComputedArchiveMaxFiles,
+			"--git-computed-archive-max-size":      reportComputedArchiveMaxSize,
+			"--git-computed-deploy-branch":         reportComputedDeployBranch,
+			"--git-computed-fsck-objects":          reportComputedFsckObjects,
+			"--git-computed-keep-git-dir":          reportComputedKeepGitDir,
+			"--git-deploy-branch":                  reportDeployBranch,
+			"--git-fsck-objects":                   reportFsckObjects,
+			"--git-global-archive-max-files":       reportGlobalArchiveMaxFiles,
+			"--git-global-archive-max-size":        reportGlobalArchiveMaxSize,
 			"--git-global-build-dir-allowed-paths": reportGlobalBuildDirAllowedPaths,
-			"--git-global-deploy-branch":       reportGlobalDeployBranch,
-			"--git-global-keep-git-dir":        reportGlobalKeepGitDir,
-			"--git-keep-git-dir":               reportKeepGitDir,
-			"--git-last-updated-at":            reportLastUpdatedAt,
-			"--git-rev-env-var":                reportRevEnvVar,
-			"--git-sha":                        reportSha,
-			"--git-source-image":               reportSourceImage,
+			"--git-global-deploy-branch":           reportGlobalDeployBranch,
+			"--git-global-fsck-objects":            reportGlobalFsckObjects,
+			"--git-global-keep-git-dir":            reportGlobalKeepGitDir,
+			"--git-keep-git-dir":                   reportKeepGitDir,
+			"--git-last-updated-at":                reportLastUpdatedAt,
+			"--git-rev-env-var":                    reportRevEnvVar,
+			"--git-sha":                            reportSha,
+			"--git-source-image":                   reportSourceImage,
 		}
 	}
 
@@ -113,6 +118,27 @@ func reportComputedDeployBranch(appName string) string {
 	}
 
 	return "master"
+}
+
+func reportFsckObjects(appName string) string {
+	return common.PropertyGet("git", appName, "fsck-objects")
+}
+
+func reportGlobalFsckObjects(appName string) string {
+	return common.PropertyGet("git", "--global", "fsck-objects")
+}
+
+func reportComputedFsckObjects(appName string) string {
+	if appName != "--global" {
+		if value := common.PropertyGet("git", appName, "fsck-objects"); value != "" {
+			return value
+		}
+	}
+	if value := common.PropertyGet("git", "--global", "fsck-objects"); value != "" {
+		return value
+	}
+
+	return "true"
 }
 
 func reportKeepGitDir(appName string) string {

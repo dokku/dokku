@@ -126,6 +126,32 @@ dokku git:set node-js-app keep-git-dir ""
 
 Please keep in mind that setting `keep-git-dir` to `true` may result in unstaged changes shown within the built container due to the build process generating application changes within the built app directory.
 
+When `keep-git-dir` is `true`, the build directory is extracted from a `git archive` of the pushed revision with the same entry validation used for [archive deploys](/docs/deployment/methods/archive.md), except that the `archive-max-files` and `archive-max-size` limits do not apply. Revisions that contain entries beneath a symlink, or a symlink that shares its name with another entry, are rejected.
+
+### Verifying pushed objects
+
+By default, Dokku sets `transfer.fsckObjects` on each app repository, so git checks every object received by `git push`, fetched by `git:sync`, or cloned by `git:sync` for a new app, and rejects malformed objects such as trees with duplicate entries. The setting is written to the app repository right before each transfer, and can be changed per app or globally with the `fsck-objects` property.
+
+```shell
+# on the Dokku host
+
+# skip object verification for an app
+dokku git:set node-js-app fsck-objects false
+
+# skip object verification for all apps
+dokku git:set --global fsck-objects false
+
+# revert to the default (verify objects)
+dokku git:set node-js-app fsck-objects ""
+```
+
+Older repositories sometimes contain objects with problems that git otherwise tolerates, such as zero-padded file modes. Rather than disabling verification entirely, a single check can be ignored for an app by setting `receive.fsck.<msg-id>` (for pushes) or `fetch.fsck.<msg-id>` (for `git:sync`) in the app repository's git config.
+
+```shell
+# on the Dokku host
+sudo -u dokku git config --file /home/dokku/node-js-app/config receive.fsck.zeroPaddedFilemode ignore
+```
+
 ### Using symlinks
 
 Symlinks committed to a repository or any of its submodules must point to a path within the repository. Deploys of a repository with any other symlink are rejected, including rebuilds of an existing app. If the app requires a symlink to a path that only exists within the container, create the symlink while building the image instead.
@@ -305,11 +331,14 @@ dokku git:report
        Git computed archive max files: 10000
        Git computed archive max size:  1073741824
        Git computed deploy branch:    master
+       Git computed fsck objects:     true
        Git computed keep git dir:     false
        Git deploy branch:
+       Git fsck objects:
        Git global archive max files:
        Git global archive max size:
        Git global deploy branch:
+       Git global fsck objects:
        Git global keep git dir:
        Git keep git dir:
        Git rev env var:               GIT_REV
@@ -318,7 +347,7 @@ dokku git:report
        Git last updated at:           1700000000
 ```
 
-The bare per-app keys (`deploy-branch`, `keep-git-dir`) and the `global-<prop>` keys hold the raw per-app or global value respectively, and are empty when nothing has been set. The `computed-<prop>` keys hold the effective value used at deploy time, falling back to the global value (where one has been set) and then to the built-in default.
+The bare per-app keys (`deploy-branch`, `fsck-objects`, `keep-git-dir`) and the `global-<prop>` keys hold the raw per-app or global value respectively, and are empty when nothing has been set. The `computed-<prop>` keys hold the effective value used at deploy time, falling back to the global value (where one has been set) and then to the built-in default.
 
 You can run the command for a specific app also.
 
@@ -346,10 +375,11 @@ The `--format` flag cannot be combined with an info flag.
 
 | Property | Scope | Default | Report flags | Description |
 | --- | --- | --- | --- | --- |
-| `archive-max-files` | app + global | none | `--git-global-archive-max-files`, `--git-computed-archive-max-files` | Maximum number of files allowed in an uploaded archive deploy, as a whole number |
-| `archive-max-size` | app + global | none | `--git-global-archive-max-size`, `--git-computed-archive-max-size` | Maximum total size of an uploaded archive deploy, as a whole number of bytes |
+| `archive-max-files` | app + global | none | `--git-global-archive-max-files`, `--git-computed-archive-max-files` | Maximum number of files allowed in an uploaded archive deploy, as a whole number; does not apply to the `keep-git-dir` build directory |
+| `archive-max-size` | app + global | none | `--git-global-archive-max-size`, `--git-computed-archive-max-size` | Maximum total size of an uploaded archive deploy, as a whole number of bytes; does not apply to the `keep-git-dir` build directory |
 | `build-dir-allowed-paths` | global | none | `--git-global-build-dir-allowed-paths` | Comma-separated absolute paths that `git:from-image` and `git:load-image` accept as a `--build-dir`, in addition to each app's own build directory |
 | `deploy-branch` | app + global | `master` | `--git-deploy-branch`, `--git-global-deploy-branch`, `--git-computed-deploy-branch` | Branch name pushed by the git remote that triggers a deploy |
+| `fsck-objects` | app + global | `true` | `--git-fsck-objects`, `--git-global-fsck-objects`, `--git-computed-fsck-objects` | When `true`, sets `transfer.fsckObjects` on the app repository so malformed objects are rejected on push, `git:sync` and clone |
 | `keep-git-dir` | app + global | `false` | `--git-keep-git-dir`, `--git-global-keep-git-dir`, `--git-computed-keep-git-dir` | When `true`, retains the `.git` directory inside the build context |
 | `rev-env-var` | app + global | `GIT_REV` | `--git-rev-env-var` | Environment variable name receiving the deployed commit SHA; empty disables injection |
 
