@@ -128,6 +128,45 @@ with tarfile.open(output, "w") as t:
 PY
 }
 
+create_entry_beneath_symlink_tar() {
+  local OUTPUT="$1"
+  python3 - "$OUTPUT" <<'PY'
+import io, sys, tarfile
+output = sys.argv[1]
+with tarfile.open(output, "w") as t:
+    sub = tarfile.TarInfo("sub")
+    sub.type = tarfile.DIRTYPE
+    t.addfile(sub)
+    link = tarfile.TarInfo("link")
+    link.type = tarfile.SYMTYPE
+    link.linkname = "sub"
+    t.addfile(link)
+    payload = b"beneath a symlink\n"
+    fi = tarfile.TarInfo("link/file.txt")
+    fi.size = len(payload)
+    t.addfile(fi, io.BytesIO(payload))
+PY
+}
+
+create_duplicate_symlink_dir_tar() {
+  local OUTPUT="$1"
+  python3 - "$OUTPUT" <<'PY'
+import io, sys, tarfile
+output = sys.argv[1]
+with tarfile.open(output, "w") as t:
+    sub = tarfile.TarInfo("sub")
+    sub.type = tarfile.DIRTYPE
+    t.addfile(sub)
+    link = tarfile.TarInfo("linkdir")
+    link.type = tarfile.SYMTYPE
+    link.linkname = "sub"
+    t.addfile(link)
+    directory = tarfile.TarInfo("linkdir/")
+    directory.type = tarfile.DIRTYPE
+    t.addfile(directory)
+PY
+}
+
 @test "(archive-security) git:from-archive rejects tar with absolute symlink target" {
   create_absolute_symlink_tar "$ARCHIVE_TMP_DIR/evil.tar" "tar"
   run /bin/bash -c "cat $ARCHIVE_TMP_DIR/evil.tar | dokku git:from-archive $TEST_APP --"
@@ -203,6 +242,24 @@ PY
   echo "output: $output"
   echo "status: $status"
   assert_success
+}
+
+@test "(archive-security) git:from-archive rejects tar with entries beneath a relative symlink" {
+  create_entry_beneath_symlink_tar "$ARCHIVE_TMP_DIR/evil.tar"
+  run /bin/bash -c "cat $ARCHIVE_TMP_DIR/evil.tar | dokku git:from-archive $TEST_APP --"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Archive contains entries beneath a symlink"
+}
+
+@test "(archive-security) git:from-archive rejects tar with duplicate symlink and directory entries" {
+  create_duplicate_symlink_dir_tar "$ARCHIVE_TMP_DIR/evil.tar"
+  run /bin/bash -c "cat $ARCHIVE_TMP_DIR/evil.tar | dokku git:from-archive $TEST_APP --"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Archive contains entries beneath a symlink"
 }
 
 @test "(archive-security) git:from-archive enforces archive-max-size property" {

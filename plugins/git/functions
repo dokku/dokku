@@ -219,6 +219,7 @@ cmd-git-glob() {
   fi
 
   if [[ $1 == "git-receive-pack" ]]; then
+    fn-git-apply-fsck-config "$APP"
     local args="$1 '$APP_PATH'"
   else
     local args=$*

@@ -417,6 +417,7 @@ fn-git-create-hook() {
   if [[ ! -d "$APP_PATH/refs" ]]; then
     suppress_output git init -q --bare "$APP_PATH"
   fi
+  fn-git-apply-fsck-config "$APP"
 
   cat >"$PRERECEIVE_HOOK" <<EOF
 #!/usr/bin/env bash
@@ -458,11 +459,12 @@ fn-git-clone() {
   local TMP_CLONE_DIR=$(mktemp -d "/tmp/dokku-${DOKKU_PID}-${FUNCNAME[0]}.XXXXXX")
   trap "rm -rf '$TMP_CLONE_DIR' >/dev/null" RETURN INT TERM EXIT
 
+  local FSCK_OBJECTS="$(fn-git-computed-fsck-objects "$APP")"
   if [[ "$is_ref" == "true" ]]; then
-    GIT_TERMINAL_PROMPT=0 suppress_output git clone -n -- "$GIT_REMOTE" "$TMP_CLONE_DIR"
+    GIT_TERMINAL_PROMPT=0 suppress_output git -c "transfer.fsckObjects=$FSCK_OBJECTS" clone -n -- "$GIT_REMOTE" "$TMP_CLONE_DIR"
     fn-git-cmd "$TMP_CLONE_DIR" checkout -qq "$GIT_REF"
   else
-    GIT_TERMINAL_PROMPT=0 suppress_output git clone -n --branch "$GIT_REF" -- "$GIT_REMOTE" "$TMP_CLONE_DIR"
+    GIT_TERMINAL_PROMPT=0 suppress_output git -c "transfer.fsckObjects=$FSCK_OBJECTS" clone -n --branch "$GIT_REF" -- "$GIT_REMOTE" "$TMP_CLONE_DIR"
     if fn-git-cmd "$TMP_CLONE_DIR" show-ref --verify "refs/heads/$GIT_REF" &>/dev/null; then
       if [[ "$SKIP_DEPLOY_BRANCH" != "true" ]]; then
         dokku_log_verbose "Detected branch, setting deploy-branch to $GIT_REF"
@@ -519,6 +521,7 @@ fn-git-fetch() {
     return
   fi
 
+  fn-git-apply-fsck-config "$APP"
   fn-git-cmd "$APP_ROOT" remote rm remote &>/dev/null || true
   fn-git-cmd "$APP_ROOT" remote add --mirror=fetch --no-tags -- remote "$GIT_REMOTE"
   if [[ -z "$GIT_REF" ]]; then
@@ -590,6 +593,35 @@ fn-git-computed-keep-git-dir() {
   fi
 }
 
+fn-git-computed-fsck-objects() {
+  declare desc="retrieve the fsck-objects value for a given application"
+  declare APP="$1"
+  local DOKKU_FSCK_OBJECTS DOKKU_GLOBAL_FSCK_OBJECTS
+
+  DOKKU_FSCK_OBJECTS="$(fn-plugin-property-get "git" "$APP" "fsck-objects" "")"
+  DOKKU_GLOBAL_FSCK_OBJECTS="$(fn-plugin-property-get "git" "--global" "fsck-objects" "")"
+  if [[ -n "$DOKKU_FSCK_OBJECTS" ]]; then
+    echo "$DOKKU_FSCK_OBJECTS"
+  elif [[ -n "$DOKKU_GLOBAL_FSCK_OBJECTS" ]]; then
+    echo "$DOKKU_GLOBAL_FSCK_OBJECTS"
+  else
+    echo "true"
+  fi
+}
+
+fn-git-apply-fsck-config() {
+  declare desc="writes the computed fsck-objects value to the transfer.fsckObjects setting of an app repository"
+  declare APP="$1"
+  local APP_CONFIG="$DOKKU_ROOT/$APP/config"
+
+  [[ -f "$APP_CONFIG" ]] || return 0
+
+  git config --file "$APP_CONFIG" transfer.fsckObjects "$(fn-git-computed-fsck-objects "$APP")"
+  if [[ "$(id -u)" == "0" ]]; then
+    chown "${DOKKU_SYSTEM_USER}:${DOKKU_SYSTEM_GROUP}" "$APP_CONFIG"
+  fi
+}
+
 fn-git-rev-env-var() {
   declare desc="retrieve the name of the env var holding the git revision, empty when disabled"
   local APP="$1"
@@ -623,9 +655,15 @@ fn-git-setup-build-dir-new() {
   # See this issue for more information: https://github.com/dokku/dokku/issues/2796
   unset GIT_QUARANTINE_PATH
 
+  local ARCHIVE_TMP
+  ARCHIVE_TMP="$(mktemp "/tmp/dokku-${DOKKU_PID}-git-archive.XXXXXX")"
+  trap "rm -f '$ARCHIVE_TMP' >/dev/null 2>&1 || true" RETURN
+
   # repo workaround from https://gitlab.com/gitlab-org/gitlab-foss/-/issues/52249
   # and https://docs.gitlab.com/ee/user/project/repository/repository_mirroring.html#preventing-conflicts-using-a-pre-receive-hook
-  fn-git-cmd "$APP_ROOT" archive "$REV" | tar x --warning=none -C "${GIT_WORKDIR}"
+  fn-git-cmd "$APP_ROOT" archive --format=tar -o "$ARCHIVE_TMP" "$REV"
+  fn-archive-extract-tar "$ARCHIVE_TMP" "$GIT_WORKDIR" "tar" 0 "git"
+  rm -f "$ARCHIVE_TMP" >/dev/null 2>&1 || true
   suppress_output fn-git-cmd "$GIT_WORKDIR" clone --bare "$DOKKU_ROOT/$APP" .git
   suppress_output fn-git-cmd "$GIT_WORKDIR" config --local gc.auto 0
   suppress_output fn-git-cmd "$GIT_WORKDIR" config --local --bool core.bare false
