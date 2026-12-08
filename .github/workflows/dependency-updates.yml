@@ -108,3 +108,135 @@ jobs:
 
             Release notes: https://github.com/${{ matrix.repo }}/releases/tag/v${{ steps.latest.outputs.latest }}
           labels: 'type: dependencies'
+
+  prepare-k3s:
+    name: prepare-k3s
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - name: Clone
+        uses: actions/checkout@v7
+
+      - name: Build k3s dependency matrix
+        id: matrix
+        run: |
+          matrix=$(.github/commands/k3s-dependency-bump matrix)
+          echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
+
+  update-k3s:
+    name: 'update-k3s / ${{ matrix.name }}'
+    runs-on: ubuntu-24.04
+    needs: prepare-k3s
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.prepare-k3s.outputs.matrix) }}
+    concurrency:
+      group: dependency-updates-k3s-${{ matrix.name }}
+      cancel-in-progress: false
+    steps:
+      - name: Clone
+        uses: actions/checkout@v7
+
+      - name: Resolve latest release
+        id: latest
+        env:
+          CHART_PATH: ${{ matrix.chart_path }}
+          CURRENT: ${{ matrix.version }}
+          GH_TOKEN: ${{ secrets.HOMEBREW_GITHUB_API_TOKEN }}
+          REPO: ${{ matrix.repo }}
+          REPO_URL: ${{ matrix.repo_url }}
+          TYPE: ${{ matrix.type }}
+        run: |
+          declared=""
+          case "$TYPE" in
+            helm)
+              IFS=$'\t' read -r latest declared < <(.github/commands/k3s-dependency-bump latest-helm "$REPO_URL" "$CHART_PATH")
+              ;;
+            k3s)
+              latest=$(.github/commands/k3s-dependency-bump latest-k3s)
+              ;;
+            github)
+              latest=$(.github/commands/k3s-dependency-bump latest-github "$REPO")
+              ;;
+          esac
+          {
+            echo "latest=${latest}"
+            echo "declared=${declared}"
+          } >> "$GITHUB_OUTPUT"
+          if .github/commands/k3s-dependency-bump is-newer "$latest" "$CURRENT"; then
+            echo "outdated=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "outdated=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Bump dependency entry
+        if: steps.latest.outputs.outdated == 'true'
+        env:
+          DECLARED: ${{ steps.latest.outputs.declared }}
+          NAME: ${{ matrix.name }}
+          NEW: ${{ steps.latest.outputs.latest }}
+          OLD: ${{ matrix.version }}
+          TYPE: ${{ matrix.type }}
+        run: |
+          case "$TYPE" in
+            helm)
+              .github/commands/k3s-dependency-bump apply-helm "$NAME" "$NEW" "$DECLARED"
+              ;;
+            k3s)
+              .github/commands/k3s-dependency-bump apply-k3s "$NEW"
+              ;;
+            github)
+              .github/commands/k3s-dependency-bump apply-github "$NAME" "$OLD" "$NEW"
+              ;;
+          esac
+
+      - name: Describe the bump
+        id: describe
+        if: steps.latest.outputs.outdated == 'true'
+        env:
+          CHART_PATH: ${{ matrix.chart_path }}
+          NAME: ${{ matrix.name }}
+          NEW: ${{ steps.latest.outputs.latest }}
+          OLD: ${{ matrix.version }}
+          REPO: ${{ matrix.repo }}
+          REPO_URL: ${{ matrix.repo_url }}
+          TYPE: ${{ matrix.type }}
+        run: |
+          case "$TYPE" in
+            helm)
+              subject="${NAME} chart"
+              notes="The chart is installed from ${REPO_URL} as \`${CHART_PATH}\`. Review the upstream release notes for breaking changes to the chart values or CRDs, raise \`kube_version\` in \`plugins/scheduler-k3s/dependencies.json\` to the oldest Kubernetes release the new version is tested on, and add an upgrade hook in \`plugins/scheduler-k3s/chart_hooks.go\` when the upgrade needs one. Check that \`templates/helm-config/${NAME}.yaml\` still renders on the new version and on each fallback version."
+              ;;
+            k3s)
+              subject="k3s"
+              notes="New clusters are installed with this k3s release. Release notes: https://github.com/k3s-io/k3s/releases/tag/${NEW/+/%2B}"
+              ;;
+            github)
+              subject="${NAME} manifests"
+              notes="Release notes: https://github.com/${REPO}/releases/tag/v${NEW}. Add a manifest hook in \`plugins/scheduler-k3s/manifest_hooks.go\` when the upgrade changes an immutable field."
+              ;;
+          esac
+          {
+            echo "subject=${subject}"
+            echo "notes=${notes}"
+          } >> "$GITHUB_OUTPUT"
+          echo "branch=$(echo "${NAME}-${NEW}" | tr '+' '-')" >> "$GITHUB_OUTPUT"
+
+      - name: Open pull request
+        if: steps.latest.outputs.outdated == 'true'
+        uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ secrets.HOMEBREW_GITHUB_API_TOKEN }}
+          branch: chore/bump-k3s-${{ steps.describe.outputs.branch }}
+          base: ${{ github.ref_name }}
+          delete-branch: true
+          committer: 'Dokku Bot <no-reply@dokku.com>'
+          author: 'Dokku Bot <no-reply@dokku.com>'
+          commit-message: 'chore: bump ${{ steps.describe.outputs.subject }} to ${{ steps.latest.outputs.latest }}'
+          title: 'chore: bump ${{ steps.describe.outputs.subject }} to ${{ steps.latest.outputs.latest }}'
+          body: |
+            Bumps the ${{ steps.describe.outputs.subject }} from `${{ matrix.version }}` to `${{ steps.latest.outputs.latest }}`.
+
+            ${{ steps.describe.outputs.notes }}
+          labels: 'type: dependencies'
