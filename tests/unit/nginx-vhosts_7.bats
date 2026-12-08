@@ -97,7 +97,7 @@ teardown() {
   echo "status: $status"
   assert_failure
   assert_output_contains "Pre-validating custom nginx.conf.sigil"
-  assert_output_contains "Custom nginx.conf.sigil failed nginx -t validation"
+  assert_output_contains "Custom nginx.conf.sigil failed"
 }
 
 @test "(nginx-vhosts) proxy:build-config (custom nginx template with deprecated listen http2)" {

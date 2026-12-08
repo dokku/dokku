@@ -1116,6 +1116,13 @@ fn-nginx-vhosts-render-validate-wrapper() {
   fn-nginx-vhosts-backfill-validate-user "$OUTPUT_PATH" "$NGINX_USER"
 }
 
+fn-nginx-vhosts-check-app-config() {
+  declare desc="checks that a rendered app nginx config only uses allowed paths"
+  declare APP="$1" NGINX_CONF="$2"
+
+  "$PLUGIN_CORE_AVAILABLE_PATH/nginx-vhosts/app-config-check" "$APP" "$NGINX_CONF"
+}
+
 nginx_vhosts_is_valid_nginx_config_func() {
   declare desc="checks if an app has a valid nginx config"
   declare APP="$1"

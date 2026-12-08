@@ -569,6 +569,12 @@ fn-nginx-vhosts-pre-validate-custom-template() {
     dokku_log_fail "Custom nginx.conf.sigil failed to render via sigil"
   fi
 
+  if ! fn-nginx-vhosts-check-app-config "$APP" "$TMP_RENDERED"; then
+    dokku_log_warn "Failed to validate custom nginx.conf.sigil. Rendered output below..."
+    cat "$TMP_RENDERED"
+    dokku_log_fail "Custom nginx.conf.sigil failed validation"
+  fi
+
   fn-nginx-vhosts-render-validate-wrapper "$APP" "$TMP_RENDERED" "$TMP_WRAPPER"
 
   if ! sudo "$NGINX_LOCATION" -t -c "$TMP_WRAPPER" 2>/dev/null; then
@@ -712,6 +718,11 @@ nginx_build_config() {
       fn-nginx-vhosts-warn-http2-listener-scope "$APP" "$SSL_INUSE"
       fn-nginx-vhosts-warn-http3-unsupported "$APP" "$SSL_INUSE"
       fn-nginx-vhosts-render-template "$APP" "$NGINX_TEMPLATE" "$NGINX_CONF" "$DOKKU_APP_LISTEN_PORT" "$DOKKU_APP_LISTEN_IP" "false" "$NGINX_TEMPLATE_SOURCE" "$NGINX_INCLUDES_DIR"
+      if [[ "$NGINX_TEMPLATE_SOURCE" == "app-supplied" ]] && ! fn-nginx-vhosts-check-app-config "$APP" "$NGINX_CONF"; then
+        dokku_log_warn "Failed to validate custom nginx.conf.sigil. Rendered output below..."
+        cat "$NGINX_CONF"
+        dokku_log_fail "Custom nginx.conf.sigil failed validation"
+      fi
 
       dokku_log_info1 "Creating $SCHEME nginx.conf"
       mkdir -p "$DOKKU_ROOT/$APP/nginx.conf.d"
