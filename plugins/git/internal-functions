@@ -616,7 +616,7 @@ fn-git-apply-fsck-config() {
 
   [[ -f "$APP_CONFIG" ]] || return 0
 
-  git config --file "$APP_CONFIG" transfer.fsckObjects "$(fn-git-computed-fsck-objects "$APP")"
+  fn-git-cmd "$DOKKU_ROOT/$APP" config --file "$APP_CONFIG" transfer.fsckObjects "$(fn-git-computed-fsck-objects "$APP")"
   if [[ "$(id -u)" == "0" ]]; then
     chown "${DOKKU_SYSTEM_USER}:${DOKKU_SYSTEM_GROUP}" "$APP_CONFIG"
   fi
