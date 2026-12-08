@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -713,14 +714,16 @@ func getAutoscaling(input GetAutoscalingInput) (ProcessAutoscaling, error) {
 			continue
 		}
 
-		triggers = append(triggers, autoscalingTrigger)
+		triggers = append(triggers, normalizeKedaTrigger(autoscalingTrigger))
 	}
 
+	minReplicas := ptr.Deref(config.MinQuantity, 0)
 	autoscaling := ProcessAutoscaling{
 		CooldownPeriodSeconds:  ptr.Deref(config.CooldownPeriodSeconds, 300),
 		Enabled:                len(triggers) > 0 || hasHttpTrigger,
-		MaxReplicas:            ptr.Deref(config.MaxQuantity, 0),
-		MinReplicas:            ptr.Deref(config.MinQuantity, 0),
+		HPAName:                kedaHPAName(input.AppName, input.ProcessType),
+		MaxReplicas:            clampMaxReplicas(minReplicas, ptr.Deref(config.MaxQuantity, 0)),
+		MinReplicas:            minReplicas,
 		PollingIntervalSeconds: ptr.Deref(config.PollingIntervalSeconds, 30),
 		HttpTrigger:            httpTrigger,
 		Triggers:               triggers,
@@ -728,6 +731,73 @@ func getAutoscaling(input GetAutoscalingInput) (ProcessAutoscaling, error) {
 	}
 
 	return autoscaling, nil
+}
+
+// kedaResourceMetricTriggers are the keda trigger types that take a metricType
+var kedaResourceMetricTriggers = map[string]bool{
+	"cpu":    true,
+	"memory": true,
+}
+
+// normalizeKedaTrigger moves the metric type of cpu and memory triggers from
+// metadata.type to metricType. keda 2.18 and later no longer read
+// metadata.type, and every supported keda version accepts metricType.
+func normalizeKedaTrigger(trigger ProcessAutoscalingTrigger) ProcessAutoscalingTrigger {
+	if !kedaResourceMetricTriggers[trigger.Type] {
+		return trigger
+	}
+
+	metricType, ok := trigger.Metadata["type"]
+	if !ok {
+		return trigger
+	}
+
+	metadata := map[string]string{}
+	for key, value := range trigger.Metadata {
+		if key != "type" {
+			metadata[key] = value
+		}
+	}
+	trigger.Metadata = metadata
+	if trigger.MetricType == "" {
+		trigger.MetricType = metricType
+	}
+	return trigger
+}
+
+// clampMaxReplicas raises the maximum replica count to at least the minimum,
+// and to at least one, as keda 2.20 and later reject a ScaledObject whose
+// maximum is below its minimum or zero
+func clampMaxReplicas(minReplicas int, maxReplicas int) int {
+	floor := max(1, minReplicas)
+	if maxReplicas < floor {
+		return floor
+	}
+	return maxReplicas
+}
+
+const (
+	// kedaHPAPrefix is the prefix keda adds to a ScaledObject's name to name its HorizontalPodAutoscaler
+	kedaHPAPrefix = "keda-hpa-"
+
+	// kubernetesNameMaxLength is the longest name a Kubernetes label value or DNS label may have
+	kubernetesNameMaxLength = 63
+)
+
+// kedaHPAName returns a name for the HorizontalPodAutoscaler keda creates for
+// a process, or an empty string when keda's default name fits within the
+// Kubernetes name length limit. Long names are truncated and suffixed with a
+// hash of the full name so that they stay unique.
+func kedaHPAName(appName string, processType string) string {
+	name := fmt.Sprintf("%s-%s", appName, processType)
+	if len(kedaHPAPrefix)+len(name) <= kubernetesNameMaxLength {
+		return ""
+	}
+
+	sum := sha256.Sum256([]byte(name))
+	suffix := hex.EncodeToString(sum[:])[:8]
+	truncated := strings.TrimRight(name[:kubernetesNameMaxLength-len(kedaHPAPrefix)-len(suffix)-1], "-")
+	return fmt.Sprintf("%s%s-%s", kedaHPAPrefix, truncated, suffix)
 }
 
 // getKedaValues retrieves keda values for a given app and process type

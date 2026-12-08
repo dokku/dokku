@@ -39,6 +39,11 @@ spec:
   {{- $hasFallbackTrigger = true }}
   {{- end }}
   {{- end }}
+  {{- if $config.autoscaling.hpa_name }}
+  advanced:
+    horizontalPodAutoscalerConfig:
+      name: {{ $config.autoscaling.hpa_name }}
+  {{- end }}
   {{- if $hasFallbackTrigger }}
   fallback:
     failureThreshold: 3

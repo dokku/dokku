@@ -1,3 +1,4 @@
+{{- if .Capabilities.APIVersions.Has "cert-manager.io/v1" -}}
 {{- if and .Values.global.issuer .Values.global.issuer.enabled }}
 ---
 apiVersion: cert-manager.io/v1
@@ -20,4 +21,5 @@ spec:
     - http01:
         ingress:
           class: {{ .Values.global.issuer.ingress_class }}
+{{- end }}
 {{- end }}

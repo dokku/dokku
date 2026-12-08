@@ -10,7 +10,7 @@
 {{- range $rdx, $route := $.Values.global.network.routes }}
 {{- if $route.strip_prefix }}
 ---
-apiVersion: traefik.io/v1alpha1
+apiVersion: {{ include "dokku.traefik.apiVersion" $ }}
 kind: Middleware
 metadata:
   annotations:

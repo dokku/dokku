@@ -65,6 +65,12 @@ type BuildOptions struct {
 	// per process type, used to hold untargeted processes steady when
 	// RestartProcessType is set.
 	PriorProcessDeploymentIDs map[string]string
+
+	// CheckSystemRequirements, when true, fails the build when the cluster
+	// is missing a component the app chart depends on, such as an ingress
+	// controller, cert-manager, keda or a storage class. The deploy path sets
+	// it so a deploy fails before helm changes anything.
+	CheckSystemRequirements bool
 }
 
 // BuildAppChart constructs a Helm chart on disk that reflects dokku's configured
@@ -299,6 +305,11 @@ func BuildAppChart(ctx context.Context, appName, imageTag string, opts BuildOpti
 		return cleanup(fmt.Errorf("Error getting security context: %w", err))
 	}
 
+	systemCharts, err := getSystemChartValues()
+	if err != nil {
+		return cleanup(fmt.Errorf("Error getting installed system charts: %w", err))
+	}
+
 	appRoutes, err := GetAppRoutes(appName)
 	if err != nil {
 		return cleanup(fmt.Errorf("Error getting app routes: %w", err))
@@ -327,6 +338,7 @@ func BuildAppChart(ctx context.Context, appName, imageTag string, opts BuildOpti
 				Routes:             appRoutes,
 			},
 			SecurityContext: securityContext,
+			SystemCharts:    systemCharts,
 		},
 		Processes: map[string]ProcessValues{},
 	}
@@ -657,6 +669,12 @@ func BuildAppChart(ctx context.Context, appName, imageTag string, opts BuildOpti
 
 		if os.Getenv("DOKKU_TRACE") == "1" {
 			common.CatFile(cronFile)
+		}
+	}
+
+	if opts.CheckSystemRequirements {
+		if err := checkSystemRequirements(ctx, clientset, values, deployMountPairs); err != nil {
+			return cleanup(err)
 		}
 	}
 

@@ -399,6 +399,8 @@ An exact domain always takes precedence over a wildcard, including across apps. 
 
 Only the leading label may be wildcarded. A domain such as `api.*.node-js-app.com` is treated as a literal hostname and will not match anything.
 
+Traefik changed the syntax of its wildcard host rules in Traefik v3. Dokku renders the rule for the Traefik version installed on the cluster, using a `{subdomain:[^.]+}` named group on Traefik v2 and a plain regular expression on Traefik v3. Routes added via `proxy:route:set` follow the same rule for wildcard domains.
+
 ### Domain redirects
 
 > [!IMPORTANT]
@@ -856,6 +858,10 @@ Each value in the `metadata` stanza can use the following interpolated strings:
 - `DOKKU_DEPLOYMENT_NAME`: The name of the deployment being scaled
 - `DOKKU_PROCESS_TYPE`: The name of the process being scaled
 - `DOKKU_APP_NAME`: The name of the app being scaled
+
+For the `cpu` and `memory` scalers, a `type` key in `metadata` is passed to Keda as the trigger's `metricType`, as Keda 2.18 and later no longer read the metric type from `metadata`.
+
+The maximum replica count passed to Keda is raised to the minimum replica count when it is lower, and to `1` when it is `0`, as newer Keda versions reject a `ScaledObject` with a maximum below its minimum. Keda names the `HorizontalPodAutoscaler` it creates `keda-hpa-<app>-<process-type>`. When that name would exceed the 63 character Kubernetes limit, Dokku sets a shorter name that ends in a hash of the full name.
 
 Dokku configures a Keda `fallback` (with a failure threshold of `3` and the configured replica count) on the generated `ScaledObject` so that scaling falls back to the configured replica count when a scaler's metric source becomes unavailable. Keda only allows `fallback` when at least one trigger is something other than `cpu` or `memory`, so Dokku omits the `fallback` block when every configured trigger is a `cpu` or `memory` scaler.
 
@@ -1349,6 +1355,25 @@ For a hostPath-backed PV (no StorageClass), pass `<path>` as the second position
 `storage:mount --process-type <proc>` scopes a volume to a single process type, so only that deployment's pods mount the PVC; a mount left in the default `_default_` scope is mounted by every deployment. Cron jobs are keyed by a generated cron ID rather than a Procfile process type, so they mount default-scoped volumes only. Only deploy-phase attachments are mounted on k3s - `--phase run` has no effect here.
 
 The legacy `storage:mount <app> <host>:<container>` colon form is rejected on k3s apps; create a named entry instead. See [Persistent Storage](/docs/advanced-usage/persistent-storage.md) for the full command reference.
+
+### Compatibility with installed system charts
+
+App deploys are rendered for the system charts installed on the cluster, so an app deploys correctly on a cluster whose charts were capped to an older version, were installed by hand, or have not yet been upgraded by `scheduler-k3s:ensure-charts`:
+
+- Wildcard domains use the Traefik rule syntax of the installed Traefik version.
+- Traefik resources use the `traefik.io/v1alpha1` API, or `traefik.containo.us/v1alpha1` on Traefik releases older than 2.10 that only serve the older API.
+- Routes added via `proxy:route:set` whose path contains characters that ingress-nginx 1.12 and later reject for `Prefix` paths are rendered with the `ImplementationSpecific` path type, which ingress-nginx also matches as a prefix.
+- Certificates set the private key rotation policy and the number of retained certificate requests explicitly, so they behave the same on every cert-manager version.
+
+Before a deploy installs anything, Dokku checks that the cluster serves every component the app needs, and fails with a message naming each missing component and how to install it:
+
+- Apps with domains on the `traefik` ingress class need the Traefik CRDs.
+- Apps with domains on the `nginx` ingress class need the `nginx` `IngressClass`.
+- Apps with letsencrypt certificates need cert-manager.
+- Apps with Keda autoscaling need Keda, and apps with an `http` autoscaling trigger also need the Keda HTTP add-on.
+- Apps with mounted storage need the storage class of each storage entry. The `longhorn` storage class requires the [optional Longhorn chart](#optional-charts).
+
+These checks look at what the cluster serves rather than at the charts Dokku installed, so components installed by other means also satisfy them.
 
 ### Chart upgrade callbacks
 

@@ -506,6 +506,7 @@ func TriggerSchedulerDeploy(scheduler string, appName string, imageTag string, p
 
 	priorValues := releaseValues(helmAgent, appName)
 	chartResult, err := BuildAppChart(ctx, appName, imageTag, BuildOptions{
+		CheckSystemRequirements:   true,
 		FallbackImageMetadata:     imageMetadataFromValues(priorValues),
 		RestartProcessType:        processType,
 		PriorProcessDeploymentIDs: processDeploymentIDsFromValues(priorValues),

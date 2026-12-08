@@ -72,7 +72,14 @@ spec:
                 name: {{ $.Values.global.app_name }}-{{ $route.process }}
                 port:
                   number: {{ $route.port }}
+            {{- /* ingress-nginx 1.12 and later reject Prefix paths with characters
+                   outside this set, and treat ImplementationSpecific paths as
+                   prefixes when regex matching is off. */}}
+            {{- if regexMatch "^/[[:alnum:]._\\-/]*$" $route.path }}
             pathType: Prefix
+            {{- else }}
+            pathType: ImplementationSpecific
+            {{- end }}
             path: {{ $route.path }}
           {{- end }}
           {{- end }}

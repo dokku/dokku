@@ -244,6 +244,9 @@ func validateStorageClass(ctx context.Context, name string) error {
 		}
 		available = append(available, cls.Name)
 	}
+	if name == "longhorn" {
+		return fmt.Errorf("storage class %q does not exist; available: %s. %s", name, strings.Join(available, ", "), storageClassFix(name))
+	}
 	return fmt.Errorf("storage class %q does not exist; available: %s", name, strings.Join(available, ", "))
 }
 

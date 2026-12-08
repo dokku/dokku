@@ -18,7 +18,7 @@
 {{- continue }}
 {{- end }}
 ---
-apiVersion: traefik.io/v1alpha1
+apiVersion: {{ include "dokku.traefik.apiVersion" $ }}
 kind: IngressRoute
 metadata:
   annotations:
@@ -40,7 +40,7 @@ spec:
     {{- range $ddx, $domain := $config.web.domains }}
     {{- range $rdx, $route := $.Values.global.network.routes }}
     - kind: Rule
-      match: Host(`{{ $domain.name }}`) && PathPrefix(`{{ $route.path }}`)
+      match: {{ include "traefik.host.match" (dict "root" $ "domain" $domain.name) }} && PathPrefix(`{{ $route.path }}`)
       # No explicit priority - traefik's default (rule length) gives
       # longest-prefix-wins because Host(...) && PathPrefix(...) is always
       # longer than web's bare Host(...) rule below.
@@ -63,7 +63,7 @@ spec:
         scheme: http
     {{- end }}
     - kind: Rule
-      match: {{ include "traefik.host.match" $domain.name }}
+      match: {{ include "traefik.host.match" (dict "root" $ "domain" $domain.name) }}
       {{- if hasPrefix "*." $domain.name }}
       priority: 1
       {{- end }}

@@ -52,6 +52,10 @@ type GlobalValues struct {
 	Namespace       string             `yaml:"namespace"`
 	Network         GlobalNetwork      `yaml:"network"`
 	SecurityContext SecurityContext    `yaml:"security_context,omitempty"`
+
+	// SystemCharts describes the installed system charts, keyed by release
+	// name, so templates can render resources the installed versions accept
+	SystemCharts map[string]SystemChartValues `yaml:"system_charts,omitempty"`
 }
 
 type GlobalImage struct {
@@ -206,6 +210,10 @@ type ProcessAutoscaling struct {
 	// PollingIntervalSeconds is the number of seconds between polling for new metrics
 	PollingIntervalSeconds int `yaml:"polling_interval_seconds,omitempty"`
 
+	// HPAName overrides the name of the HorizontalPodAutoscaler keda creates,
+	// set when the default name would exceed the Kubernetes name length limit
+	HPAName string `yaml:"hpa_name,omitempty"`
+
 	// HttpTrigger is the http trigger config to use for autoscaling
 	HttpTrigger ProcessAutoscalingTrigger `yaml:"http_trigger,omitempty"`
 
@@ -226,6 +234,9 @@ type ProcessAutoscalingTrigger struct {
 
 	// Metadata is a map of key-value pairs that can be used to store arbitrary trigger data
 	Metadata map[string]string `yaml:"metadata,omitempty"`
+
+	// MetricType is the metric target type for cpu and memory triggers
+	MetricType string `yaml:"metricType,omitempty"`
 
 	// AuthenticationRef is a reference to an authentication object
 	AuthenticationRef *ProcessAutoscalingTriggerAuthenticationRef `yaml:"authenticationRef,omitempty"`

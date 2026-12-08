@@ -48,7 +48,7 @@ func renderCertificateChart(t *testing.T, values map[string]interface{}) map[str
 		t.Fatalf("load chart: %v", err)
 	}
 
-	renderValues, err := chartutil.ToRenderValues(loaded, values, chartutil.ReleaseOptions{Name: "test", Namespace: "default"}, nil)
+	renderValues, err := chartutil.ToRenderValues(loaded, values, chartutil.ReleaseOptions{Name: "test", Namespace: "default"}, capabilitiesWith("cert-manager.io/v1"))
 	if err != nil {
 		t.Fatalf("ToRenderValues: %v", err)
 	}
