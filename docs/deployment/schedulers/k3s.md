@@ -827,7 +827,7 @@ To enable autoscaling, use the `app.json` `formation.$PROCESS_TYPE.autoscaling` 
 - `cooldown_seconds`: (default: 300) The number of seconds to wait in between each scaling event
 - `triggers`: A list of autoscaling triggers.
 
-Autoscaling triggers are passed as is to Keda, and should match the configuration keda uses for a given [scaler](https://keda.sh/docs/2.19/scalers/). Below is an example for [datadog](https://keda.sh/docs/2.19/scalers/datadog/#example-2---driving-scale-directly):
+Autoscaling triggers are passed as is to Keda, and should match the configuration keda uses for a given [scaler](https://keda.sh/docs/2.21/scalers/). Below is an example for [datadog](https://keda.sh/docs/2.21/scalers/datadog/#example-2---driving-scale-directly):
 
 ```json
 {
@@ -1222,7 +1222,7 @@ The default value for the `kube-context` is an empty string, and will result in 
 Dokku includes a number of helm charts by default with settings that are optimized for Dokku. That said, it may be useful to further customize the charts for a given environment. Chart overrides are managed via the `scheduler-k3s:charts:set` command, which takes a `<chart-name>.<property>` argument and a value. Chart overrides are always global because helm charts are not managed on a per-app basis.
 
 ```shell
-dokku scheduler-k3s:charts:set cert-manager.installCRDs false
+dokku scheduler-k3s:charts:set cert-manager.replicaCount 2
 ```
 
 > [!NOTE]
@@ -1246,7 +1246,7 @@ Property names may contain `/` (e.g. for Kubernetes-style annotation keys such a
 To unset a chart property, omit the value from the `scheduler-k3s:charts:set` call:
 
 ```shell
-dokku scheduler-k3s:charts:set cert-manager.installCRDs
+dokku scheduler-k3s:charts:set cert-manager.replicaCount
 ```
 
 Configured chart overrides can be inspected with the `scheduler-k3s:charts:report` command. Without an argument, it lists every chart known to Dokku along with any configured overrides; passing a chart name scopes the report to that chart:
@@ -1305,7 +1305,7 @@ The `scheduler-k3s:charts:report` command shows whether each chart is enabled an
 The per-property form above changes one chart override at a time, so matching the stored overrides for a chart to a declared set means computing the difference and issuing one command per added, changed and removed property. The `--replace` flag writes the whole override map for a chart in a single call, taking the chart name followed by `property=value` pairs instead of a single `<chart-name>.<property>` argument and value.
 
 ```shell
-dokku scheduler-k3s:charts:set --replace cert-manager installCRDs=false replicaCount=2
+dokku scheduler-k3s:charts:set --replace cert-manager replicaCount=2 webhook.replicaCount=2
 ```
 
 Anything previously stored for that chart and not named in the call is removed. Overrides for other charts are left untouched.
@@ -1315,7 +1315,7 @@ Every pair is parsed before anything is written, so a rejected pair leaves the s
 A pair ending in `=` stores an empty value, which the per-property form cannot express - there, an empty value deletes the property instead.
 
 ```shell
-dokku scheduler-k3s:charts:set --replace cert-manager installCRDs=
+dokku scheduler-k3s:charts:set --replace cert-manager podLabels.team=
 ```
 
 > [!NOTE]
@@ -1380,6 +1380,13 @@ These checks look at what the cluster serves rather than at the charts Dokku ins
 Some chart version transitions require side-effects that a plain `helm upgrade` cannot perform. For example, the upgrade of `keda-add-ons-http` to `0.12.2` introduces breaking changes to deployment selectors, which are immutable in Kubernetes; the chart-managed deployments must be deleted before the upgrade can proceed.
 
 Dokku handles these cases internally by registering version-targeted pre-upgrade and post-upgrade callbacks against affected charts. When `scheduler-k3s:ensure-charts` runs, the installed chart version is compared against the registered callbacks: any whose target version is greater than the currently installed version and at most the configured chart version are executed in ascending semver order, each bracketed around an upgrade to that intermediate version. A final upgrade to the configured chart version then completes the run.
+
+Dokku uses callbacks for the following upgrades:
+
+- `cert-manager` is upgraded one minor release at a time, as cert-manager does not support skipping minor releases. Releases before `v1.15` are installed with the `installCRDs` value in place of `crds.enabled`.
+- `longhorn` is upgraded one minor release at a time, as Longhorn does not support skipping minor releases. After each upgrade, Dokku waits up to 15 minutes for Longhorn to report that it runs the new version. Before the upgrade to `1.10`, which removes the `v1beta1` Longhorn API, Dokku checks that every Longhorn CRD stores `v1beta2` objects only, and stops with a link to the Longhorn migration steps when one does not. After the upgrade to `1.12`, Dokku recreates the Longhorn admission webhooks when their certificate authority uses an elliptic curve key, which Longhorn `1.12` cannot load.
+- `traefik` is upgraded from Traefik v2 to Traefik v3 in a single step. Its CRDs are applied before every upgrade, and the wildcard rules of existing Dokku-managed `IngressRoute` resources are rewritten to the Traefik v3 syntax after the upgrade.
+- `system-upgrade-controller` releases after `v0.13` no longer grant their service account `cluster-admin`. As the role of a `ClusterRoleBinding` cannot be changed, Dokku deletes the `system-upgrade` binding before applying the new manifest when it still grants `cluster-admin`.
 
 A callback may also:
 

@@ -46,10 +46,19 @@ type ChartHook struct {
 // ChartHooks is keyed by HelmChart.ReleaseName. selectChartHooks resorts
 // entries by semver, so authoring order is informative rather than load-bearing.
 var ChartHooks = map[string][]ChartHook{
+	"cert-manager": certManagerStepHooks(),
 	"keda-add-ons-http": {
 		{
 			TargetVersion: "0.12.2",
 			PreUpgrade:    deleteKedaAddOnsHttpDeployments,
+		},
+	},
+	"longhorn": longhornStepHooks(),
+	"traefik": {
+		{
+			TargetVersion:           "28.0.0",
+			PostUpgrade:             rewriteTraefikWildcardRoutes,
+			SkipIntermediateUpgrade: true,
 		},
 	},
 }

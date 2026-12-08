@@ -2,6 +2,8 @@
 
 load test_helper
 
+DEPENDENCIES_JSON="$BATS_TEST_DIRNAME/../../plugins/scheduler-k3s/dependencies.json"
+
 setup() {
   uninstall_k3s || true
   global_setup
@@ -10,6 +12,7 @@ setup() {
 }
 
 teardown() {
+  dokku storage:destroy --force rdmtest-longhorn >/dev/null 2>/dev/null || true
   global_teardown
   dokku nginx:start
   uninstall_k3s || true
@@ -22,11 +25,14 @@ teardown() {
 
   install_k3s
 
+  local traefik_version
+  traefik_version="$(jq -r '.charts[] | select(.release_name == "traefik") | .version' "$DEPENDENCIES_JSON")"
+
   run /bin/bash -c "helm list -n traefik -o json | jq -r '.[] | select(.name == \"traefik\") | .chart'"
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output "traefik-26.0.0"
+  assert_output "traefik-$traefik_version"
 
   run /bin/bash -c "helm list -n traefik -o json | jq -r '.[] | select(.name == \"traefik\") | .revision'"
   echo "output: $output"
@@ -43,7 +49,7 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output "traefik-26.0.0"
+  assert_output "traefik-$traefik_version"
 
   run /bin/bash -c "helm list -n traefik -o json | jq -r '.[] | select(.name == \"traefik\") | .revision'"
   echo "output: $output"
@@ -62,4 +68,40 @@ teardown() {
   echo "status: $status"
   assert_success
   assert_output "$upgraded_revision"
+}
+
+@test "(scheduler-k3s:initialize) installs the pinned k3s release without optional charts" {
+  if [[ -z "$DOCKERHUB_USERNAME" ]] || [[ -z "$DOCKERHUB_TOKEN" ]]; then
+    skip "skipping due to missing docker.io credentials DOCKERHUB_USERNAME:DOCKERHUB_TOKEN"
+  fi
+
+  install_k3s
+
+  local k3s_version
+  k3s_version="$(jq -r '.k3s.version' "$DEPENDENCIES_JSON")"
+
+  run /bin/bash -c "kubectl version -o json | jq -r '.serverVersion.gitVersion'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "$k3s_version"
+
+  run /bin/bash -c "helm list -A -o json | jq -r '.[] | select(.name == \"longhorn\") | .name'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output ""
+
+  run /bin/bash -c "dokku scheduler-k3s:charts:report longhorn"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "false (default)"
+
+  run /bin/bash -c "dokku storage:create rdmtest-longhorn --scheduler k3s --size 1Gi --access-mode ReadWriteOnce --storage-class-name longhorn"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "storage class \"longhorn\" does not exist"
+  assert_output_contains "dokku scheduler-k3s:charts:enable longhorn"
 }

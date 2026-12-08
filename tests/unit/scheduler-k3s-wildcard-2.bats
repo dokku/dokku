@@ -67,7 +67,7 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output 'HostRegexp(`{subdomain:[^.]+}.dokku.me`)'
+  assert_output 'HostRegexp(`^[^.]+\.dokku\.me$`)'
 
   run /bin/bash -c "kubectl get ingressroutes.traefik.io ${TEST_APP}-web-http-80-5000-websecure -n default -o jsonpath='{.spec.tls.secretName}'"
   echo "output: $output"

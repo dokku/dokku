@@ -18,7 +18,11 @@ type ManifestHook struct {
 }
 
 // ManifestHooks is keyed by ManifestDependency.Name
-var ManifestHooks = map[string]ManifestHook{}
+var ManifestHooks = map[string]ManifestHook{
+	"system-upgrade-controller": {
+		PreApply: replaceSystemUpgradeClusterRoleBinding,
+	},
+}
 
 // manifestPreApplyHooks returns the PreApply hook to run before each manifest
 // file, keyed by its index, so that each bundle's hook runs once before its

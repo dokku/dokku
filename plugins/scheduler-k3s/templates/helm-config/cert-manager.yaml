@@ -1,4 +1,6 @@
-installCRDs: true
+crds:
+  enabled: true
+  keep: true
 
 tolerations:
 - key: CriticalAddonsOnly
