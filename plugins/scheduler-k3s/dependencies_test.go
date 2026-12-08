@@ -2,6 +2,7 @@ package scheduler_k3s
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -139,5 +140,44 @@ func TestK3sInstallerEnv(t *testing.T) {
 	}
 	if len(env) != 1 {
 		t.Errorf("expected only INSTALL_K3S_VERSION to be set, got %v", env)
+	}
+}
+
+func TestDependenciesKubeVersions(t *testing.T) {
+	kubeVersionPattern := regexp.MustCompile(`^>=1\.\d+\.0-0$`)
+	floor := semver.MustParse("1.26.0")
+
+	for _, chart := range HelmCharts {
+		t.Run(chart.ReleaseName, func(t *testing.T) {
+			versions := chartVersions(chart)
+			var previousVersion *semver.Version
+			var previousMinimum *semver.Version
+			for _, candidate := range versions {
+				if !kubeVersionPattern.MatchString(candidate.KubeVersion) {
+					t.Fatalf("%s kube_version %q must look like >=1.NN.0-0", candidate.Version, candidate.KubeVersion)
+				}
+
+				version, err := semver.NewVersion(candidate.Version)
+				if err != nil {
+					t.Fatalf("version %q is not valid semver: %v", candidate.Version, err)
+				}
+
+				minimum := semver.MustParse(strings.TrimPrefix(strings.TrimSuffix(candidate.KubeVersion, "-0"), ">="))
+				if previousVersion != nil {
+					if !version.LessThan(previousVersion) {
+						t.Errorf("fallback %s must be older than %s", version, previousVersion)
+					}
+					if !minimum.LessThan(previousMinimum) {
+						t.Errorf("fallback %s requires Kubernetes %s, which does not extend support below %s", version, minimum, previousMinimum)
+					}
+				}
+				previousVersion = version
+				previousMinimum = minimum
+			}
+
+			if previousMinimum.GreaterThan(floor) {
+				t.Errorf("oldest version requires Kubernetes %s, above the supported floor of %s", previousMinimum, floor)
+			}
+		})
 	}
 }

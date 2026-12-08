@@ -590,23 +590,9 @@ func CommandInitialize(input InitializeInput) error {
 	}
 
 	common.LogInfo2Quiet("Installing helm charts")
-	err = installHelmCharts(ctx, clientset, func(chart HelmChart) bool {
-		enabledState, err := chartEnabled(chart, Release{})
-		if err != nil {
-			common.LogWarn(err.Error())
-			return false
-		}
-
-		decision := chartInstallDecision(ChartInstallDecisionInput{
-			Chart:        chart,
-			Disabled:     !enabledState.Enabled,
-			ForceInstall: true,
-			IngressClass: ingressClass,
-		})
-		if !decision.Install {
-			common.LogVerbose(fmt.Sprintf("%s: %s", chart.ReleaseName, decision.Reason))
-		}
-		return decision.Install
+	err = installHelmCharts(ctx, clientset, InstallHelmChartsInput{
+		ForceInstall: true,
+		IngressClass: ingressClass,
 	})
 	if err != nil {
 		return fmt.Errorf("Unable to install helm charts: %w", err)
@@ -1316,47 +1302,12 @@ func CommandEnsureCharts(forceInstall bool, forceChartNames []string) error {
 
 	ingressClass := getComputedIngressClass()
 
-	namespacedHelmAgents := map[string]*HelmAgent{}
-	for _, chart := range HelmCharts {
-		_, ok := namespacedHelmAgents[chart.Namespace]
-		if !ok {
-			helmAgent, err := NewHelmAgent(chart.Namespace, DeployLogPrinter)
-			if err != nil {
-				common.LogWarn(fmt.Sprintf("Unable to create helm agent: %s", err.Error()))
-				return err
-			}
-			namespacedHelmAgents[chart.Namespace] = helmAgent
-		}
-	}
-
 	common.LogInfo2Quiet("Installing helm charts")
-	err = installHelmCharts(ctx, clientset, func(chart HelmChart) bool {
-		common.LogInfo1(fmt.Sprintf("Processing chart %s@%s", chart.ReleaseName, chart.Version))
-
-		helmAgent := namespacedHelmAgents[chart.Namespace]
-		latestRevision, err := helmAgent.InstalledRevision(chart.ReleaseName)
-		if err != nil {
-			common.LogWarn(fmt.Sprintf("Unable to get installed revision: %s", err))
-			return false
-		}
-
-		enabledState, err := chartEnabled(chart, latestRevision)
-		if err != nil {
-			common.LogWarn(err.Error())
-			return false
-		}
-
-		decision := chartInstallDecision(ChartInstallDecisionInput{
-			Chart:             chart,
-			Disabled:          !enabledState.Enabled,
-			ForceChartNames:   forceChartNames,
-			ForceInstall:      forceInstall,
-			IngressClass:      ingressClass,
-			InstalledRevision: latestRevision,
-		})
-		common.LogVerbose(decision.Reason)
-
-		return decision.Install
+	err = installHelmCharts(ctx, clientset, InstallHelmChartsInput{
+		ForceChartNames: forceChartNames,
+		ForceInstall:    forceInstall,
+		IngressClass:    ingressClass,
+		LogDecisions:    true,
 	})
 	if err != nil {
 		return fmt.Errorf("Unable to install helm charts: %w", err)

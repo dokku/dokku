@@ -10,7 +10,9 @@
       "create_namespace": true,
       "repo_url": "https://charts.jetstack.io",
       "version": "v1.13.3",
-      "default_enabled": true
+      "kube_version": ">=1.22.0-0",
+      "default_enabled": true,
+      "fallbacks": []
     },
     {
       "release_name": "longhorn",
@@ -19,7 +21,9 @@
       "create_namespace": true,
       "repo_url": "https://charts.longhorn.io",
       "version": "1.5.3",
-      "default_enabled": false
+      "kube_version": ">=1.21.0-0",
+      "default_enabled": false,
+      "fallbacks": []
     },
     {
       "release_name": "traefik",
@@ -28,7 +32,9 @@
       "create_namespace": true,
       "repo_url": "https://helm.traefik.io/traefik",
       "version": "26.0.0",
-      "default_enabled": true
+      "kube_version": ">=1.16.0-0",
+      "default_enabled": true,
+      "fallbacks": []
     },
     {
       "release_name": "ingress-nginx",
@@ -37,7 +43,26 @@
       "create_namespace": true,
       "repo_url": "https://kubernetes.github.io/ingress-nginx",
       "version": "4.15.1",
-      "default_enabled": true
+      "kube_version": ">=1.31.0-0",
+      "default_enabled": true,
+      "fallbacks": [
+        {
+          "version": "4.14.5",
+          "kube_version": ">=1.30.0-0"
+        },
+        {
+          "version": "4.13.9",
+          "kube_version": ">=1.29.0-0"
+        },
+        {
+          "version": "4.12.8",
+          "kube_version": ">=1.28.0-0"
+        },
+        {
+          "version": "4.11.8",
+          "kube_version": ">=1.26.0-0"
+        }
+      ]
     },
     {
       "release_name": "keda",
@@ -46,7 +71,38 @@
       "create_namespace": true,
       "repo_url": "https://kedacore.github.io/charts",
       "version": "2.19.0",
-      "default_enabled": true
+      "kube_version": ">=1.32.0-0",
+      "default_enabled": true,
+      "fallbacks": [
+        {
+          "version": "2.18.3",
+          "kube_version": ">=1.31.0-0"
+        },
+        {
+          "version": "2.17.3",
+          "kube_version": ">=1.30.0-0"
+        },
+        {
+          "version": "2.16.1",
+          "kube_version": ">=1.29.0-0"
+        },
+        {
+          "version": "2.15.2",
+          "kube_version": ">=1.28.0-0"
+        },
+        {
+          "version": "2.14.3",
+          "kube_version": ">=1.27.0-0"
+        },
+        {
+          "version": "2.12.1",
+          "kube_version": ">=1.26.0-0"
+        },
+        {
+          "version": "2.11.2",
+          "kube_version": ">=1.25.0-0"
+        }
+      ]
     },
     {
       "release_name": "keda-add-ons-http",
@@ -55,7 +111,9 @@
       "create_namespace": true,
       "repo_url": "https://kedacore.github.io/charts",
       "version": "0.12.2",
-      "default_enabled": true
+      "kube_version": ">=1.23.0-0",
+      "default_enabled": true,
+      "fallbacks": []
     },
     {
       "release_name": "vector",
@@ -64,7 +122,14 @@
       "create_namespace": true,
       "repo_url": "https://helm.vector.dev",
       "version": "0.52.0",
-      "default_enabled": true
+      "kube_version": ">=1.28.0-0",
+      "default_enabled": true,
+      "fallbacks": [
+        {
+          "version": "0.51.0",
+          "kube_version": ">=1.15.0-0"
+        }
+      ]
     }
   ],
   "manifests": [

@@ -79,6 +79,8 @@ dokku scheduler-k3s:initialize --k3s-version v1.35.11+k3s1
 
 Nodes added later via `scheduler-k3s:cluster:add` join at the lowest Kubernetes version already running in the cluster, so a cluster stays on a single k3s release until it is upgraded.
 
+Installing an older k3s release may cause some charts to be installed at an older version that supports it. If a chart has no version that supports the requested release, `scheduler-k3s:initialize` fails before installing any charts. See [Customizing Helm Chart Properties](#customizing-helm-chart-properties) for how chart versions are selected.
+
 Initializing a cluster downloads and installs a number of components, many of which are served from GitHub releases. To ride out transient download errors, the apt package installs, the k3s installer download and run, the system manifests, the helm chart downloads, and the helper command downloads are each retried up to 5 times with exponential backoff before the command fails.
 
 By default, the k3s installation can run both app and system workloads. For clusters where app workloads are run on distinct worker nodes, initialize the cluster with the `--taint-scheduling` flag, which will allow _only_ Critical cluster components on the k3s control-plane nodes.
@@ -1220,7 +1222,18 @@ dokku scheduler-k3s:charts:set cert-manager.installCRDs false
 > [!NOTE]
 > Properties follow dot-notation, and are expanded according to Helm's internal logic. See the [Helm documentation](https://helm.sh/docs/helm/helm_install/#helm-install) for `helm install` for further details.
 
-Chart overrides are values passed to a chart, not the version of the chart itself. Dokku pins the version of every chart it manages, and those versions are not user-configurable. The `scheduler-k3s:ensure-charts` command reconciles each installed release back to the pinned version, upgrading or downgrading a release that has drifted away from it.
+Chart overrides are values passed to a chart, not the version of the chart itself. Dokku pins the version of every chart it manages, and those versions are not user-configurable. The pinned versions are tracked in [`plugins/scheduler-k3s/dependencies.json`](https://github.com/dokku/dokku/blob/master/plugins/scheduler-k3s/dependencies.json), along with the Kubernetes versions each one is installed on.
+
+Each chart is installed at the newest version that supports the lowest Kubernetes version running on any node in the cluster. When the pinned version requires a newer Kubernetes release than the cluster runs, Dokku installs an older version of the chart from the list of fallbacks in `dependencies.json` and logs a warning naming the Kubernetes version the pinned version requires. Upgrading k3s on every node and running `scheduler-k3s:ensure-charts` again moves the chart to the pinned version.
+
+When no known version of a chart supports the cluster's Kubernetes version:
+
+- A chart that is already installed is left at its installed version, and a warning is logged.
+- A chart that is not installed, or that is named via `--force` or `--charts`, fails the command before any chart is installed or upgraded.
+
+Some chart upgrades step through intermediate versions (see [Chart upgrade callbacks](#chart-upgrade-callbacks)). Each intermediate version must also support the cluster's Kubernetes version, and the command fails before changing the cluster when one does not.
+
+The `scheduler-k3s:ensure-charts` command upgrades an installed release that is older than the selected version. A release that is newer than the selected version, such as one installed by hand, is left in place unless the chart is forced with `--force` or `--charts`, in which case it is reinstalled at the selected version.
 
 Property names may contain `/` (e.g. for Kubernetes-style annotation keys such as `service.annotations.prometheus.io/scrape`) and values may span multiple lines; both are preserved verbatim.
 

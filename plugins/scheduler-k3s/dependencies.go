@@ -71,6 +71,13 @@ type HelmChart struct {
 	// neither enabled nor disabled it and it is not already installed
 	DefaultEnabled bool `json:"default_enabled"`
 
+	// Fallbacks are older chart versions, newest first, installed when the
+	// cluster's Kubernetes version is below the range for Version
+	Fallbacks []HelmChartVersion `json:"fallbacks"`
+
+	// KubeVersion is the Kubernetes version range Version is installed on
+	KubeVersion string `json:"kube_version"`
+
 	// Namespace is the namespace the release is installed into
 	Namespace string `json:"namespace"`
 
@@ -81,6 +88,16 @@ type HelmChart struct {
 	RepoURL string `json:"repo_url"`
 
 	// Version is the pinned chart version
+	Version string `json:"version"`
+}
+
+// HelmChartVersion is a chart version along with the Kubernetes version range
+// it is installed on
+type HelmChartVersion struct {
+	// KubeVersion is the Kubernetes version range the chart version is installed on
+	KubeVersion string `json:"kube_version"`
+
+	// Version is the chart version
 	Version string `json:"version"`
 }
 

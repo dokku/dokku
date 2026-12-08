@@ -2227,20 +2227,30 @@ type ChartInstallDecisionInput struct {
 
 	// InstalledRevision is the helm release currently installed for the chart
 	InstalledRevision Release
+
+	// Target is the chart version selected for the cluster's Kubernetes version
+	Target ChartTarget
 }
 
 // ChartInstallDecision reports whether a chart should be installed and why
 type ChartInstallDecision struct {
+	// Err is set when the chart must be installed but cannot be
+	Err error
+
 	// Install is whether the chart should be installed
 	Install bool
 
 	// Reason describes why the chart is being installed or skipped
 	Reason string
+
+	// Warning is whether the reason should be surfaced as a warning
+	Warning bool
 }
 
-// chartInstallDecision reports whether a chart should be installed, and why. A
-// chart whose installed release has drifted from the pinned version is
-// reinstalled so that the pinned version is what ends up on the cluster.
+// chartInstallDecision reports whether a chart should be installed, and why.
+// A chart is installed at the newest version that supports the cluster's
+// Kubernetes version, and an installed release is never downgraded unless
+// the chart is forced.
 func chartInstallDecision(input ChartInstallDecisionInput) ChartInstallDecision {
 	if input.Disabled {
 		return ChartInstallDecision{Install: false, Reason: "Skipping chart: disabled"}
@@ -2254,148 +2264,262 @@ func chartInstallDecision(input ChartInstallDecisionInput) ChartInstallDecision 
 		return ChartInstallDecision{Install: false, Reason: "Skipping chart due to ingress-class mismatch"}
 	}
 
+	installed := input.InstalledRevision.Name != ""
+	forced := input.ForceInstall || slices.Contains(input.ForceChartNames, input.Chart.ReleaseName)
+	if !input.Target.Compatible() {
+		if installed && !forced {
+			return ChartInstallDecision{
+				Install: false,
+				Reason:  fmt.Sprintf("Skipping chart: no version is compatible with Kubernetes %s, leaving installed %s", input.Target.ClusterVersion, input.InstalledRevision.Version),
+				Warning: true,
+			}
+		}
+
+		return ChartInstallDecision{
+			Install: false,
+			Err:     fmt.Errorf("Chart %s requires Kubernetes %s, but the cluster runs %s. Upgrade k3s on every node before installing it", input.Chart.ReleaseName, input.Target.LowestKubeVersion, input.Target.ClusterVersion),
+		}
+	}
+
 	if input.ForceInstall {
-		return ChartInstallDecision{Install: true, Reason: "Force installing chart"}
+		return ChartInstallDecision{Install: true, Reason: fmt.Sprintf("Force installing chart at %s", input.Target.Version)}
 	}
 
-	if slices.Contains(input.ForceChartNames, input.Chart.ReleaseName) {
-		return ChartInstallDecision{Install: true, Reason: "Force installing chart due to flag"}
+	if forced {
+		return ChartInstallDecision{Install: true, Reason: fmt.Sprintf("Force installing chart at %s due to flag", input.Target.Version)}
 	}
 
-	if input.InstalledRevision.Name == "" {
-		return ChartInstallDecision{Install: true, Reason: "Installing missing chart"}
+	if !installed {
+		return ChartInstallDecision{Install: true, Reason: fmt.Sprintf("Installing missing chart at %s", input.Target.Version)}
 	}
 
-	if input.InstalledRevision.Version != input.Chart.Version {
+	comparison, err := compareChartVersions(input.InstalledRevision.Version, input.Target.Version)
+	if err != nil {
 		return ChartInstallDecision{
 			Install: true,
-			Reason:  fmt.Sprintf("Installing chart due to version mismatch: %s != %s", input.InstalledRevision.Version, input.Chart.Version),
+			Reason:  fmt.Sprintf("Installing chart due to unrecognized installed version %s", input.InstalledRevision.Version),
+		}
+	}
+
+	if comparison > 0 {
+		return ChartInstallDecision{
+			Install: false,
+			Reason:  fmt.Sprintf("Skipping chart: installed version %s is newer than target %s", input.InstalledRevision.Version, input.Target.Version),
+		}
+	}
+
+	if comparison < 0 {
+		return ChartInstallDecision{
+			Install: true,
+			Reason:  fmt.Sprintf("Installing chart due to version mismatch: %s != %s", input.InstalledRevision.Version, input.Target.Version),
 		}
 	}
 
 	return ChartInstallDecision{Install: false, Reason: "Skipping chart: already installed"}
 }
 
-func installHelmCharts(ctx context.Context, clientset KubernetesClient, shouldInstall func(HelmChart) bool) error {
-	for _, chart := range HelmCharts {
-		if !shouldInstall(chart) {
-			continue
+// InstallHelmChartsInput is the input for the installHelmCharts function
+type InstallHelmChartsInput struct {
+	// ForceChartNames is the list of release names to install regardless of state
+	ForceChartNames []string
+
+	// ForceInstall is whether every chart should be installed regardless of state
+	ForceInstall bool
+
+	// IngressClass is the ingress class configured for the cluster
+	IngressClass string
+
+	// LogDecisions is whether the decision for every chart is logged, rather
+	// than only skipped charts that warrant a warning
+	LogDecisions bool
+}
+
+// installHelmCharts installs every chart that preflight decides to install.
+// Preflight runs against the whole chart list before the cluster is changed,
+// so a chart that cannot be installed stops the run before any chart moves.
+func installHelmCharts(ctx context.Context, clientset KubernetesClient, input InstallHelmChartsInput) error {
+	clusterVersion, err := clientset.GetLowestNodeVersion(ctx, ListNodesInput{})
+	if err != nil {
+		return fmt.Errorf("Unable to get the cluster's Kubernetes version: %w", err)
+	}
+
+	helmAgents := map[string]*HelmAgent{}
+	helmAgentFor := func(namespace string) (*HelmAgent, error) {
+		if helmAgent, ok := helmAgents[namespace]; ok {
+			return helmAgent, nil
 		}
 
-		if chart.CreateNamespace {
-			namespace := corev1.Namespace{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: chart.Namespace,
-					Annotations: map[string]string{
-						"dokku.com/managed": "true",
-					},
-					Labels: map[string]string{
-						"dokku.com/managed": "true",
-					},
-				},
-			}
-			_, err := clientset.CreateNamespace(ctx, CreateNamespaceInput{
-				Name: namespace,
+		helmAgent, err := NewHelmAgent(namespace, DeployLogPrinter)
+		if err != nil {
+			return nil, fmt.Errorf("Error creating helm agent: %w", err)
+		}
+		helmAgents[namespace] = helmAgent
+		return helmAgent, nil
+	}
+
+	plans, err := planChartInstalls(PlanChartInstallsInput{
+		Charts:         HelmCharts,
+		ClusterVersion: clusterVersion,
+		ChartKubeVersion: func(chart HelmChart, version string) (string, error) {
+			loaded, err := loadRemoteChart(ctx, ChartInput{
+				ChartPath: chart.ChartPath,
+				RepoURL:   chart.RepoURL,
+				Version:   version,
 			})
 			if err != nil {
-				return fmt.Errorf("Error creating namespace %s: %w", chart.Namespace, err)
+				return "", err
 			}
-		}
-
-		contents, err := templates.ReadFile(fmt.Sprintf("templates/helm-config/%s.yaml", chart.ReleaseName))
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("Error reading values file %s: %w", chart.ReleaseName, err)
-		}
-
-		values := map[string]interface{}{}
-		if len(contents) > 0 {
-			err = yaml.Unmarshal(contents, &values)
+			return loaded.Metadata.KubeVersion, nil
+		},
+		Enabled:         chartEnabled,
+		ForceChartNames: input.ForceChartNames,
+		ForceInstall:    input.ForceInstall,
+		IngressClass:    input.IngressClass,
+		InstalledRevision: func(chart HelmChart) (Release, error) {
+			helmAgent, err := helmAgentFor(chart.Namespace)
 			if err != nil {
-				return fmt.Errorf("Error unmarshalling values file: %w", err)
+				return Release{}, err
 			}
-		}
-
-		if chart.ReleaseName == "vector" && chart.Namespace == "vector" {
-			values, err = updateVectorValues(values)
-			if err != nil {
-				return fmt.Errorf("Error updating vector values: %w", err)
+			return helmAgent.InstalledRevision(chart.ReleaseName)
+		},
+		Log: func(chart HelmChart, decision ChartInstallDecision) {
+			if decision.Err != nil {
+				return
 			}
-		}
 
-		chartProperties, err := common.PropertyMapGet("scheduler-k3s", "--global", "chart-overrides."+chart.ReleaseName)
+			message := fmt.Sprintf("%s: %s", chart.ReleaseName, decision.Reason)
+			if decision.Warning {
+				common.LogWarn(message)
+			} else if input.LogDecisions {
+				common.LogVerbose(message)
+			}
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("Chart preflight failed:\n%w", err)
+	}
+
+	for _, plan := range plans {
+		if err := installHelmChart(ctx, clientset, plan); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// installHelmChart installs or upgrades a single chart to its planned target,
+// stepping through each upgrade hook on the way
+func installHelmChart(ctx context.Context, clientset KubernetesClient, plan ChartInstallPlan) error {
+	chart := plan.Chart
+	target := plan.Target
+	common.LogInfo1(fmt.Sprintf("Installing chart %s@%s", chart.ReleaseName, target.Version))
+	if target.Version != chart.Version {
+		common.LogWarn(fmt.Sprintf("Capping %s at %s, as %s@%s requires Kubernetes %s and the cluster runs %s", chart.ReleaseName, target.Version, chart.ReleaseName, chart.Version, chart.KubeVersion, target.ClusterVersion))
+	}
+
+	if chart.CreateNamespace {
+		namespace := corev1.Namespace{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: chart.Namespace,
+				Annotations: map[string]string{
+					"dokku.com/managed": "true",
+				},
+				Labels: map[string]string{
+					"dokku.com/managed": "true",
+				},
+			},
+		}
+		_, err := clientset.CreateNamespace(ctx, CreateNamespaceInput{
+			Name: namespace,
+		})
 		if err != nil {
-			return fmt.Errorf("Error getting chart properties: %w", err)
+			return fmt.Errorf("Error creating namespace %s: %w", chart.Namespace, err)
 		}
-		for key, value := range chartProperties {
-			strval := fmt.Sprintf("%s=%s", key, value)
-			if err := strvals.ParseInto(strval, values); err != nil {
-				return fmt.Errorf("Error parsing chart property %s: %w", strval, err)
-			}
-		}
+	}
 
-		helmAgent, err := NewHelmAgent(chart.Namespace, DeployLogPrinter)
+	contents, err := templates.ReadFile(fmt.Sprintf("templates/helm-config/%s.yaml", chart.ReleaseName))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("Error reading values file %s: %w", chart.ReleaseName, err)
+	}
+
+	values := map[string]interface{}{}
+	if len(contents) > 0 {
+		err = yaml.Unmarshal(contents, &values)
 		if err != nil {
-			return fmt.Errorf("Error creating helm agent: %w", err)
+			return fmt.Errorf("Error unmarshalling values file: %w", err)
 		}
+	}
 
-		timeoutDuration, err := time.ParseDuration("300s")
+	if chart.ReleaseName == "vector" && chart.Namespace == "vector" {
+		values, err = updateVectorValues(values)
 		if err != nil {
-			return fmt.Errorf("Error parsing deploy timeout duration: %w", err)
+			return fmt.Errorf("Error updating vector values: %w", err)
 		}
+	}
 
-		installedRevision, err := helmAgent.InstalledRevision(chart.ReleaseName)
-		if err != nil {
-			return fmt.Errorf("Error getting installed revision for %s: %w", chart.ReleaseName, err)
+	chartProperties, err := common.PropertyMapGet("scheduler-k3s", "--global", "chart-overrides."+chart.ReleaseName)
+	if err != nil {
+		return fmt.Errorf("Error getting chart properties: %w", err)
+	}
+	for key, value := range chartProperties {
+		strval := fmt.Sprintf("%s=%s", key, value)
+		if err := strvals.ParseInto(strval, values); err != nil {
+			return fmt.Errorf("Error parsing chart property %s: %w", strval, err)
 		}
+	}
 
-		hooks, err := selectChartHooks(chart.ReleaseName, installedRevision.Version, chart.Version)
-		if err != nil {
-			return fmt.Errorf("Error selecting upgrade hooks for chart %s: %w", chart.ReleaseName, err)
+	helmAgent, err := NewHelmAgent(chart.Namespace, DeployLogPrinter)
+	if err != nil {
+		return fmt.Errorf("Error creating helm agent: %w", err)
+	}
+
+	timeoutDuration, err := time.ParseDuration("300s")
+	if err != nil {
+		return fmt.Errorf("Error parsing deploy timeout duration: %w", err)
+	}
+
+	buildChartInput := func(version string) ChartInput {
+		return ChartInput{
+			ChartPath:   chart.ChartPath,
+			Namespace:   chart.Namespace,
+			ReleaseName: chart.ReleaseName,
+			RepoURL:     chart.RepoURL,
+			Values:      values,
+			Version:     version,
+			Timeout:     timeoutDuration,
+			Wait:        true,
 		}
+	}
 
-		buildChartInput := func(version string) ChartInput {
-			return ChartInput{
-				ChartPath:   chart.ChartPath,
-				Namespace:   chart.Namespace,
-				ReleaseName: chart.ReleaseName,
-				RepoURL:     chart.RepoURL,
-				Values:      values,
-				Version:     version,
-				Timeout:     timeoutDuration,
-				Wait:        true,
+	lastUpgradedVersion := ""
+	for _, hook := range plan.Hooks {
+		if hook.PreUpgrade != nil {
+			common.LogVerbose(fmt.Sprintf("Running pre-upgrade hook %s@%s", chart.ReleaseName, hook.TargetVersion))
+			if err := hook.PreUpgrade(ctx, clientset, chart, plan.InstalledRevision); err != nil {
+				return fmt.Errorf("Error running pre-upgrade hook for %s@%s: %w", chart.ReleaseName, hook.TargetVersion, err)
 			}
 		}
 
-		lastUpgradedVersion := ""
-		for _, hook := range hooks {
-			if hook.PreUpgrade != nil {
-				common.LogVerbose(fmt.Sprintf("Running pre-upgrade hook %s@%s", chart.ReleaseName, hook.TargetVersion))
-				if err := hook.PreUpgrade(ctx, clientset, chart, installedRevision); err != nil {
-					return fmt.Errorf("Error running pre-upgrade hook for %s@%s: %w", chart.ReleaseName, hook.TargetVersion, err)
-				}
-			}
+		common.LogVerbose(fmt.Sprintf("Upgrading %s to intermediate version %s", chart.ReleaseName, hook.TargetVersion))
+		if err := helmAgent.InstallOrUpgradeChart(ctx, buildChartInput(hook.TargetVersion)); err != nil {
+			return fmt.Errorf("Error installing chart %s at version %s: %w", chart.ChartPath, hook.TargetVersion, err)
+		}
+		lastUpgradedVersion = hook.TargetVersion
 
-			common.LogVerbose(fmt.Sprintf("Upgrading %s to intermediate version %s", chart.ReleaseName, hook.TargetVersion))
-			if err := helmAgent.InstallOrUpgradeChart(ctx, buildChartInput(hook.TargetVersion)); err != nil {
-				return fmt.Errorf("Error installing chart %s at version %s: %w", chart.ChartPath, hook.TargetVersion, err)
-			}
-			lastUpgradedVersion = hook.TargetVersion
-
-			if hook.PostUpgrade != nil {
-				common.LogVerbose(fmt.Sprintf("Running post-upgrade hook %s@%s", chart.ReleaseName, hook.TargetVersion))
-				if err := hook.PostUpgrade(ctx, clientset, chart, installedRevision); err != nil {
-					return fmt.Errorf("Error running post-upgrade hook for %s@%s: %w", chart.ReleaseName, hook.TargetVersion, err)
-				}
+		if hook.PostUpgrade != nil {
+			common.LogVerbose(fmt.Sprintf("Running post-upgrade hook %s@%s", chart.ReleaseName, hook.TargetVersion))
+			if err := hook.PostUpgrade(ctx, clientset, chart, plan.InstalledRevision); err != nil {
+				return fmt.Errorf("Error running post-upgrade hook for %s@%s: %w", chart.ReleaseName, hook.TargetVersion, err)
 			}
 		}
+	}
 
-		if lastUpgradedVersion == chart.Version {
-			continue
-		}
+	if lastUpgradedVersion == target.Version {
+		return nil
+	}
 
-		if err := helmAgent.InstallOrUpgradeChart(ctx, buildChartInput(chart.Version)); err != nil {
-			return fmt.Errorf("Error installing chart %s: %w", chart.ChartPath, err)
-		}
+	if err := helmAgent.InstallOrUpgradeChart(ctx, buildChartInput(target.Version)); err != nil {
+		return fmt.Errorf("Error installing chart %s: %w", chart.ChartPath, err)
 	}
 	return nil
 }

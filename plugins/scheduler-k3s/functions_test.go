@@ -798,15 +798,19 @@ func TestAttachExitError(t *testing.T) {
 }
 
 func TestChartInstallDecision(t *testing.T) {
-	traefik := HelmChart{ChartPath: "traefik", ReleaseName: "traefik", Version: "26.0.0"}
+	traefik := HelmChart{ChartPath: "traefik", ReleaseName: "traefik", Version: "26.0.0", KubeVersion: ">=1.16.0-0"}
 	ingressNginx := HelmChart{ChartPath: "ingress-nginx", ReleaseName: "ingress-nginx", Version: "4.15.1"}
 	installed := Release{Name: "traefik", Version: "26.0.0"}
+	pinned := ChartTarget{ClusterVersion: "v1.36.7+k3s1", KubeVersion: ">=1.16.0-0", Version: "26.0.0"}
+	incompatible := ChartTarget{ClusterVersion: "v1.15.0", LowestKubeVersion: ">=1.16.0-0"}
 
 	cases := []struct {
 		name        string
 		input       ChartInstallDecisionInput
 		wantInstall bool
 		wantReason  string
+		wantErr     string
+		wantWarning bool
 	}{
 		{
 			name: "a disabled chart is skipped even when forced",
@@ -816,6 +820,7 @@ func TestChartInstallDecision(t *testing.T) {
 				ForceChartNames: []string{"traefik"},
 				ForceInstall:    true,
 				IngressClass:    "traefik",
+				Target:          pinned,
 			},
 			wantInstall: false,
 			wantReason:  "Skipping chart: disabled",
@@ -826,6 +831,7 @@ func TestChartInstallDecision(t *testing.T) {
 				Chart:        traefik,
 				ForceInstall: true,
 				IngressClass: "nginx",
+				Target:       pinned,
 			},
 			wantInstall: false,
 			wantReason:  "Skipping chart due to ingress-class mismatch",
@@ -841,26 +847,74 @@ func TestChartInstallDecision(t *testing.T) {
 			wantReason:  "Skipping chart due to ingress-class mismatch",
 		},
 		{
+			name: "an installed chart with no compatible version is left alone",
+			input: ChartInstallDecisionInput{
+				Chart:             traefik,
+				IngressClass:      "traefik",
+				InstalledRevision: Release{Name: "traefik", Version: "25.0.0"},
+				Target:            incompatible,
+			},
+			wantInstall: false,
+			wantReason:  "Skipping chart: no version is compatible with Kubernetes v1.15.0, leaving installed 25.0.0",
+			wantWarning: true,
+		},
+		{
+			name: "a missing chart with no compatible version is an error",
+			input: ChartInstallDecisionInput{
+				Chart:        traefik,
+				IngressClass: "traefik",
+				Target:       incompatible,
+			},
+			wantInstall: false,
+			wantErr:     "Chart traefik requires Kubernetes >=1.16.0-0, but the cluster runs v1.15.0",
+		},
+		{
+			name: "a forced chart with no compatible version is an error",
+			input: ChartInstallDecisionInput{
+				Chart:             traefik,
+				ForceChartNames:   []string{"traefik"},
+				IngressClass:      "traefik",
+				InstalledRevision: Release{Name: "traefik", Version: "25.0.0"},
+				Target:            incompatible,
+			},
+			wantInstall: false,
+			wantErr:     "Chart traefik requires Kubernetes >=1.16.0-0",
+		},
+		{
 			name: "force installs an up to date chart",
 			input: ChartInstallDecisionInput{
 				Chart:             traefik,
 				ForceInstall:      true,
 				IngressClass:      "traefik",
 				InstalledRevision: installed,
+				Target:            pinned,
 			},
 			wantInstall: true,
-			wantReason:  "Force installing chart",
+			wantReason:  "Force installing chart at 26.0.0",
 		},
 		{
-			name: "a named chart installs even when up to date",
+			name: "force downgrades a release ahead of the target",
+			input: ChartInstallDecisionInput{
+				Chart:             traefik,
+				ForceInstall:      true,
+				IngressClass:      "traefik",
+				InstalledRevision: Release{Name: "traefik", Version: "41.6.0"},
+				Target:            pinned,
+			},
+			wantInstall: true,
+			wantReason:  "Force installing chart at 26.0.0",
+		},
+		{
+			name: "a chart named in the force list is installed",
 			input: ChartInstallDecisionInput{
 				Chart:             traefik,
 				ForceChartNames:   []string{"traefik"},
 				IngressClass:      "traefik",
 				InstalledRevision: installed,
+				Target:            pinned,
 			},
 			wantInstall: true,
-			wantReason:  "Force installing chart due to flag",
+			wantReason:  "Force installing chart at 26.0.0 due to flag",
 		},
 		{
 			name: "a chart named for another release is left alone",
@@ -869,6 +923,7 @@ func TestChartInstallDecision(t *testing.T) {
 				ForceChartNames:   []string{"vector"},
 				IngressClass:      "traefik",
 				InstalledRevision: installed,
+				Target:            pinned,
 			},
 			wantInstall: false,
 			wantReason:  "Skipping chart: already installed",
@@ -878,46 +933,71 @@ func TestChartInstallDecision(t *testing.T) {
 			input: ChartInstallDecisionInput{
 				Chart:        traefik,
 				IngressClass: "traefik",
+				Target:       pinned,
 			},
 			wantInstall: true,
-			wantReason:  "Installing missing chart",
+			wantReason:  "Installing missing chart at 26.0.0",
 		},
 		{
-			name: "a release behind the pinned version is upgraded",
+			name: "a release behind the target is upgraded",
 			input: ChartInstallDecisionInput{
 				Chart:             traefik,
 				IngressClass:      "traefik",
 				InstalledRevision: Release{Name: "traefik", Version: "25.0.0"},
+				Target:            pinned,
 			},
 			wantInstall: true,
 			wantReason:  "Installing chart due to version mismatch: 25.0.0 != 26.0.0",
 		},
 		{
-			name: "a release ahead of the pinned version is reconciled back",
+			name: "a release ahead of the target is not downgraded",
 			input: ChartInstallDecisionInput{
 				Chart:             traefik,
 				IngressClass:      "traefik",
 				InstalledRevision: Release{Name: "traefik", Version: "41.6.0"},
+				Target:            pinned,
 			},
-			wantInstall: true,
-			wantReason:  "Installing chart due to version mismatch: 41.6.0 != 26.0.0",
+			wantInstall: false,
+			wantReason:  "Skipping chart: installed version 41.6.0 is newer than target 26.0.0",
 		},
 		{
-			name: "the mismatch reason reports the chart version, not the app version",
+			name: "the comparison uses the chart version, not the app version",
 			input: ChartInstallDecisionInput{
 				Chart:             traefik,
 				IngressClass:      "traefik",
-				InstalledRevision: Release{Name: "traefik", AppVersion: "v2.11.0", Version: "41.6.0"},
+				InstalledRevision: Release{Name: "traefik", AppVersion: "v3.0.0", Version: "25.0.0"},
+				Target:            pinned,
 			},
 			wantInstall: true,
-			wantReason:  "Installing chart due to version mismatch: 41.6.0 != 26.0.0",
+			wantReason:  "Installing chart due to version mismatch: 25.0.0 != 26.0.0",
 		},
 		{
-			name: "a release at the pinned version is skipped",
+			name: "a leading v does not count as a version mismatch",
+			input: ChartInstallDecisionInput{
+				Chart:             HelmChart{ChartPath: "cert-manager", ReleaseName: "cert-manager", Version: "v1.13.3"},
+				InstalledRevision: Release{Name: "cert-manager", Version: "1.13.3"},
+				Target:            ChartTarget{ClusterVersion: "v1.36.7", Version: "v1.13.3"},
+			},
+			wantInstall: false,
+			wantReason:  "Skipping chart: already installed",
+		},
+		{
+			name: "a release capped below the pin is upgraded to the cap",
+			input: ChartInstallDecisionInput{
+				Chart:             HelmChart{ChartPath: "keda", ReleaseName: "keda", Version: "2.21.1"},
+				InstalledRevision: Release{Name: "keda", Version: "2.16.1"},
+				Target:            ChartTarget{ClusterVersion: "v1.30.4", Version: "2.17.3"},
+			},
+			wantInstall: true,
+			wantReason:  "Installing chart due to version mismatch: 2.16.1 != 2.17.3",
+		},
+		{
+			name: "a release at the target is skipped",
 			input: ChartInstallDecisionInput{
 				Chart:             traefik,
 				IngressClass:      "traefik",
 				InstalledRevision: installed,
+				Target:            pinned,
 			},
 			wantInstall: false,
 			wantReason:  "Skipping chart: already installed",
@@ -930,8 +1010,20 @@ func TestChartInstallDecision(t *testing.T) {
 			if got.Install != tc.wantInstall {
 				t.Errorf("Install = %t, want %t", got.Install, tc.wantInstall)
 			}
+			if tc.wantErr != "" {
+				if got.Err == nil || !strings.Contains(got.Err.Error(), tc.wantErr) {
+					t.Errorf("Err = %v, want it to contain %q", got.Err, tc.wantErr)
+				}
+				return
+			}
+			if got.Err != nil {
+				t.Errorf("unexpected Err: %v", got.Err)
+			}
 			if got.Reason != tc.wantReason {
 				t.Errorf("Reason = %q, want %q", got.Reason, tc.wantReason)
+			}
+			if got.Warning != tc.wantWarning {
+				t.Errorf("Warning = %t, want %t", got.Warning, tc.wantWarning)
 			}
 		})
 	}
