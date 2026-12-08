@@ -1356,6 +1356,15 @@ Some chart version transitions require side-effects that a plain `helm upgrade` 
 
 Dokku handles these cases internally by registering version-targeted pre-upgrade and post-upgrade callbacks against affected charts. When `scheduler-k3s:ensure-charts` runs, the installed chart version is compared against the registered callbacks: any whose target version is greater than the currently installed version and at most the configured chart version are executed in ascending semver order, each bracketed around an upgrade to that intermediate version. A final upgrade to the configured chart version then completes the run.
 
+A callback may also:
+
+- Mark a version boundary without stopping at that version. Its pre-upgrade callback then runs before the next upgrade, and its post-upgrade callback runs after it.
+- Change the helm values used for its intermediate upgrade only, for charts whose values changed shape between versions.
+
+Helm creates the CRDs shipped with a chart when the chart is first installed, but never updates them. For charts whose CRDs change between versions, Dokku applies the CRDs of each version with server-side apply before upgrading to that version.
+
+The manifests applied by `scheduler-k3s:initialize` and `scheduler-k3s:ensure-charts` may also have callbacks that run before they are applied, for changes `kubectl apply` cannot make, such as replacing a resource whose fields are immutable.
+
 These callbacks are not user-configurable. Failures during a callback or its surrounding upgrade abort the run, and a subsequent `scheduler-k3s:ensure-charts` resumes from the current state.
 
 ## Scheduler Interface

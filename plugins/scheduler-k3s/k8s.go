@@ -25,8 +25,10 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -1296,4 +1298,67 @@ func (k KubernetesClient) SuspendCronJobs(ctx context.Context, input SuspendCron
 	}
 
 	return nil
+}
+
+// customResourceDefinitionGVR is the resource the apiextensions API serves
+// CustomResourceDefinitions from
+var customResourceDefinitionGVR = schema.GroupVersionResource{
+	Group:    "apiextensions.k8s.io",
+	Version:  "v1",
+	Resource: "customresourcedefinitions",
+}
+
+// ApplyCRDsInput contains all the information needed to apply CustomResourceDefinitions
+type ApplyCRDsInput struct {
+	// CRDs are the CustomResourceDefinitions to apply
+	CRDs []*unstructured.Unstructured
+
+	// FieldManager is the server-side apply field manager
+	FieldManager string
+}
+
+// ApplyCRDs server-side applies CustomResourceDefinitions, taking ownership of
+// any field another manager set. CRDs are too large for client-side apply's
+// last-applied annotation, so server-side apply is the only way to update them.
+func (k KubernetesClient) ApplyCRDs(ctx context.Context, input ApplyCRDsInput) error {
+	fieldManager := input.FieldManager
+	if fieldManager == "" {
+		fieldManager = "dokku"
+	}
+
+	for _, crd := range input.CRDs {
+		_, err := k.DynamicClient.Resource(customResourceDefinitionGVR).Apply(ctx, crd.GetName(), crd, metav1.ApplyOptions{
+			FieldManager: fieldManager,
+			Force:        true,
+		})
+		if err != nil {
+			return fmt.Errorf("Unable to apply CRD %s: %w", crd.GetName(), err)
+		}
+	}
+	return nil
+}
+
+// ClusterRoleBindingInput identifies a Kubernetes cluster role binding
+type ClusterRoleBindingInput struct {
+	// Name is the cluster role binding name
+	Name string
+}
+
+// GetClusterRoleBinding gets a Kubernetes cluster role binding
+func (k KubernetesClient) GetClusterRoleBinding(ctx context.Context, input ClusterRoleBindingInput) (rbacv1.ClusterRoleBinding, error) {
+	binding, err := k.Client.RbacV1().ClusterRoleBindings().Get(ctx, input.Name, metav1.GetOptions{})
+	if err != nil {
+		return rbacv1.ClusterRoleBinding{}, err
+	}
+	if binding == nil {
+		return rbacv1.ClusterRoleBinding{}, &NilResponseError{
+			Message: fmt.Sprintf("cluster role binding %s response is nil", input.Name),
+		}
+	}
+	return *binding, nil
+}
+
+// DeleteClusterRoleBinding deletes a Kubernetes cluster role binding
+func (k KubernetesClient) DeleteClusterRoleBinding(ctx context.Context, input ClusterRoleBindingInput) error {
+	return k.Client.RbacV1().ClusterRoleBindings().Delete(ctx, input.Name, metav1.DeleteOptions{})
 }

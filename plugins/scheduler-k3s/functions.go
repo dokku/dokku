@@ -2473,40 +2473,55 @@ func installHelmChart(ctx context.Context, clientset KubernetesClient, plan Char
 		return fmt.Errorf("Error creating helm agent: %w", err)
 	}
 
-	timeoutDuration, err := time.ParseDuration("300s")
+	timeout := chart.Timeout
+	if timeout == "" {
+		timeout = defaultChartTimeout
+	}
+	timeoutDuration, err := time.ParseDuration(timeout)
 	if err != nil {
-		return fmt.Errorf("Error parsing deploy timeout duration: %w", err)
+		return fmt.Errorf("Error parsing timeout for chart %s: %w", chart.ReleaseName, err)
 	}
 
-	buildChartInput := func(version string) ChartInput {
-		return ChartInput{
-			ChartPath:   chart.ChartPath,
-			Namespace:   chart.Namespace,
-			ReleaseName: chart.ReleaseName,
-			RepoURL:     chart.RepoURL,
-			Values:      values,
-			Version:     version,
-			Timeout:     timeoutDuration,
-			Wait:        true,
-		}
-	}
-
-	lastUpgradedVersion := ""
-	for _, hook := range plan.Hooks {
-		if hook.PreUpgrade != nil {
+	for _, step := range chartUpgradeSteps(plan) {
+		for _, hook := range step.PreUpgrade {
 			common.LogVerbose(fmt.Sprintf("Running pre-upgrade hook %s@%s", chart.ReleaseName, hook.TargetVersion))
 			if err := hook.PreUpgrade(ctx, clientset, chart, plan.InstalledRevision); err != nil {
 				return fmt.Errorf("Error running pre-upgrade hook for %s@%s: %w", chart.ReleaseName, hook.TargetVersion, err)
 			}
 		}
 
-		common.LogVerbose(fmt.Sprintf("Upgrading %s to intermediate version %s", chart.ReleaseName, hook.TargetVersion))
-		if err := helmAgent.InstallOrUpgradeChart(ctx, buildChartInput(hook.TargetVersion)); err != nil {
-			return fmt.Errorf("Error installing chart %s at version %s: %w", chart.ChartPath, hook.TargetVersion, err)
+		if step.ApplyCRDs {
+			if err := applyChartCRDs(ctx, clientset, chart, step.Version); err != nil {
+				return err
+			}
 		}
-		lastUpgradedVersion = hook.TargetVersion
 
-		if hook.PostUpgrade != nil {
+		stepValues := values
+		if step.Values != nil {
+			stepValues, err = step.Values(copyValues(values))
+			if err != nil {
+				return fmt.Errorf("Error preparing values for %s@%s: %w", chart.ReleaseName, step.Version, err)
+			}
+		}
+
+		if step.Version != target.Version {
+			common.LogVerbose(fmt.Sprintf("Upgrading %s to intermediate version %s", chart.ReleaseName, step.Version))
+		}
+		err := helmAgent.InstallOrUpgradeChart(ctx, ChartInput{
+			ChartPath:   chart.ChartPath,
+			Namespace:   chart.Namespace,
+			ReleaseName: chart.ReleaseName,
+			RepoURL:     chart.RepoURL,
+			Values:      stepValues,
+			Version:     step.Version,
+			Timeout:     timeoutDuration,
+			Wait:        true,
+		})
+		if err != nil {
+			return fmt.Errorf("Error installing chart %s at version %s: %w", chart.ChartPath, step.Version, err)
+		}
+
+		for _, hook := range step.PostUpgrade {
 			common.LogVerbose(fmt.Sprintf("Running post-upgrade hook %s@%s", chart.ReleaseName, hook.TargetVersion))
 			if err := hook.PostUpgrade(ctx, clientset, chart, plan.InstalledRevision); err != nil {
 				return fmt.Errorf("Error running post-upgrade hook for %s@%s: %w", chart.ReleaseName, hook.TargetVersion, err)
@@ -2514,12 +2529,34 @@ func installHelmChart(ctx context.Context, clientset KubernetesClient, plan Char
 		}
 	}
 
-	if lastUpgradedVersion == target.Version {
-		return nil
+	return nil
+}
+
+// applyChartCRDs server-side applies the CRDs a chart ships at a version, as
+// helm never updates the CRDs of an installed release
+func applyChartCRDs(ctx context.Context, clientset KubernetesClient, chart HelmChart, version string) error {
+	common.LogVerbose(fmt.Sprintf("Applying CRDs for %s@%s", chart.ReleaseName, version))
+	loaded, err := loadRemoteChart(ctx, ChartInput{
+		ChartPath: chart.ChartPath,
+		RepoURL:   chart.RepoURL,
+		Version:   version,
+	})
+	if err != nil {
+		return fmt.Errorf("Error loading chart %s@%s: %w", chart.ReleaseName, version, err)
 	}
 
-	if err := helmAgent.InstallOrUpgradeChart(ctx, buildChartInput(target.Version)); err != nil {
-		return fmt.Errorf("Error installing chart %s: %w", chart.ChartPath, err)
+	files := [][]byte{}
+	for _, crd := range loaded.CRDObjects() {
+		files = append(files, crd.File.Data)
+	}
+
+	crds, err := parseCRDDocuments(files)
+	if err != nil {
+		return fmt.Errorf("Error parsing CRDs for %s@%s: %w", chart.ReleaseName, version, err)
+	}
+
+	if err := clientset.ApplyCRDs(ctx, ApplyCRDsInput{CRDs: crds, FieldManager: "dokku"}); err != nil {
+		return fmt.Errorf("Error applying CRDs for %s@%s: %w", chart.ReleaseName, version, err)
 	}
 	return nil
 }

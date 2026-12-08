@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Masterminds/semver/v3"
 )
@@ -56,6 +57,12 @@ func TestDependenciesCharts(t *testing.T) {
 
 			if _, err := semver.NewVersion(chart.Version); err != nil {
 				t.Errorf("version %q is not valid semver: %v", chart.Version, err)
+			}
+
+			if chart.Timeout != "" {
+				if _, err := time.ParseDuration(chart.Timeout); err != nil {
+					t.Errorf("timeout %q is not a valid duration: %v", chart.Timeout, err)
+				}
 			}
 
 			if _, err := templates.ReadFile(fmt.Sprintf("templates/helm-config/%s.yaml", chart.ReleaseName)); err != nil {

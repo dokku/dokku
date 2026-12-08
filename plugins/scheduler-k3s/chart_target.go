@@ -210,7 +210,10 @@ func planChartInstalls(input PlanChartInstallsInput) ([]ChartInstallPlan, error)
 		}
 
 		for _, hook := range hooks {
-			if hook.TargetVersion == target.Version {
+			if hook.SkipIntermediateUpgrade {
+				continue
+			}
+			if comparison, err := compareChartVersions(hook.TargetVersion, target.Version); err == nil && comparison == 0 {
 				continue
 			}
 

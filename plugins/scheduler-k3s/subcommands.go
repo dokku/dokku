@@ -558,19 +558,8 @@ func CommandInitialize(input InitializeInput) error {
 		return fmt.Errorf("Unable to find node after initializing cluster, node will not be annotated/labeled appropriately access registry secrets")
 	}
 
-	for _, manifest := range KubernetesManifests {
-		common.LogInfo2Quiet(fmt.Sprintf("Installing %s@%s", manifest.Name, manifest.Version))
-		err = retryOperation(ctx, RetryInput{
-			Description: fmt.Sprintf("install %s@%s", manifest.Name, manifest.Version),
-			Operation: func(ctx context.Context) error {
-				return clientset.ApplyKubernetesManifest(ctx, ApplyKubernetesManifestInput{
-					Manifest: manifest.Path,
-				})
-			},
-		})
-		if err != nil {
-			return fmt.Errorf("Unable to apply kubernetes manifest: %w", err)
-		}
+	if err := applyKubernetesManifests(ctx, clientset); err != nil {
+		return err
 	}
 
 	for key, value := range ServerLabels {
@@ -1313,19 +1302,8 @@ func CommandEnsureCharts(forceInstall bool, forceChartNames []string) error {
 		return fmt.Errorf("Unable to install helm charts: %w", err)
 	}
 
-	for _, manifest := range KubernetesManifests {
-		common.LogInfo2Quiet(fmt.Sprintf("Installing %s@%s", manifest.Name, manifest.Version))
-		err = retryOperation(ctx, RetryInput{
-			Description: fmt.Sprintf("install %s@%s", manifest.Name, manifest.Version),
-			Operation: func(ctx context.Context) error {
-				return clientset.ApplyKubernetesManifest(ctx, ApplyKubernetesManifestInput{
-					Manifest: manifest.Path,
-				})
-			},
-		})
-		if err != nil {
-			return fmt.Errorf("Unable to apply kubernetes manifest: %w", err)
-		}
+	if err := applyKubernetesManifests(ctx, clientset); err != nil {
+		return err
 	}
 
 	common.LogInfo2Quiet("Done")

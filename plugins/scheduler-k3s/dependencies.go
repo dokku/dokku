@@ -87,9 +87,21 @@ type HelmChart struct {
 	// RepoURL is the url of the helm repository
 	RepoURL string `json:"repo_url"`
 
+	// Timeout is how long each install or upgrade of the chart may take,
+	// defaulting to defaultChartTimeout when empty
+	Timeout string `json:"timeout,omitempty"`
+
+	// UpgradeCRDs is whether the chart's CRDs are applied before each upgrade.
+	// Helm only creates CRDs on install and never updates them.
+	UpgradeCRDs bool `json:"upgrade_crds,omitempty"`
+
 	// Version is the pinned chart version
 	Version string `json:"version"`
 }
+
+// defaultChartTimeout is how long a chart install or upgrade may take when
+// the chart does not set a timeout
+const defaultChartTimeout = "300s"
 
 // HelmChartVersion is a chart version along with the Kubernetes version range
 // it is installed on
