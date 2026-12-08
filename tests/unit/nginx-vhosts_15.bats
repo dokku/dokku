@@ -31,7 +31,7 @@ teardown() {
   echo "status: $status"
   assert_failure
   assert_output_contains "Pre-validating custom nginx.conf.sigil"
-  assert_output_contains "Custom nginx.conf.sigil failed nginx -t validation"
+  assert_output_contains "Custom nginx.conf.sigil failed"
   assert_output_not_contains "Building $TEST_APP"
   assert_output_not_contains "Releasing $TEST_APP"
 }

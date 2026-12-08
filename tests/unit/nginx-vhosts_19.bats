@@ -30,7 +30,8 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_failure
-  assert_output_contains "uses a path that is not allowed"
+  assert_output_contains "Custom nginx.conf.sigil failed validation"
+  assert_output_contains "include path $ROOT_ONLY_FILE is not readable"
   assert_output_not_contains "$ROOT_ONLY_VALUE"
 }
 
@@ -39,7 +40,8 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_failure
-  assert_output_contains "uses a path that is not allowed"
+  assert_output_contains "Custom nginx.conf.sigil failed validation"
+  assert_output_contains "access_log path $UNLISTED_LOG_FILE is not in an allowed directory"
 
   run /bin/bash -c "test -e $UNLISTED_LOG_FILE"
   echo "output: $output"
@@ -52,7 +54,8 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_failure
-  assert_output_contains "uses a path that is not allowed"
+  assert_output_contains "Custom nginx.conf.sigil failed validation"
+  assert_output_contains "proxy_cache_path path $UNLISTED_CACHE_DIR is not in an allowed directory"
 
   run /bin/bash -c "stat -c %U $UNLISTED_CACHE_DIR"
   echo "output: $output"
@@ -66,7 +69,7 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output_not_contains "uses a path that is not allowed"
+  assert_output_not_contains "Custom nginx.conf.sigil failed"
 
   run /bin/bash -c "dokku nginx:show-config $TEST_APP"
   echo "output: $output"

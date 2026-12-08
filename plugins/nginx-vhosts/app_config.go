@@ -92,7 +92,7 @@ var specialLogTargets = []string{"off", "stderr", "/dev/null", "/dev/stdout", "/
 
 // CheckAppConfig checks that a rendered app nginx config only uses allowed paths
 func CheckAppConfig(appName string, configPath string) error {
-	dokkuRoot := common.MustGetEnv("DOKKU_ROOT")
+	dokkuRoot := common.GetenvWithDefault("DOKKU_ROOT", "/home/dokku")
 	confRoot := getConfRoot()
 	cacheDirs := []string{"/var/cache/nginx", "/var/lib/nginx"}
 	if isOpenRestyInstalled() {
