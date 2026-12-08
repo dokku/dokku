@@ -1130,6 +1130,8 @@ The folder can be changed with the `kustomize-root-path` property. The value mus
 
 For apps deployed from an image via `git:from-image` or `git:load-image`, the folder and its subfolders are read from the image's `WORKDIR`. The folder must not be a symlink in the image, or the deploy will fail. Symlinks within the folder that point outside of it are removed.
 
+Every file a kustomization uses must be within the folder. Remote bases are not supported: entries in `resources`, `bases`, `components`, `generators`, `transformers` or `validators` that point at a git repository (such as `https://github.com/org/repo//deploy?ref=v1.0.0`, `github.com/org/repo`, `git@github.com:org/repo` or a `file://` url), and file paths elsewhere in a kustomization that are `http` or `https` urls, fail the deploy and `scheduler-k3s:preview`. This also applies to any kustomization in a subfolder that the kustomization includes. To use a remote base, copy its files into the folder and reference them by their relative path. The `allow-unrestricted-kustomize` property does not change this.
+
 #### Kustomize output rules
 
 Dokku checks the Kustomize output before it is applied. Resources Dokku rendered may be patched, with the following limits:
