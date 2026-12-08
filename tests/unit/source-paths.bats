@@ -49,6 +49,7 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
+  assert_output_not_contains "[archive-security]"
 }
 
 @test "(git) [keep-git-dir] symlinks outside the repository are rejected" {

@@ -238,7 +238,7 @@ fn-archive-tar-supports-no-unsafe-links() {
 }
 
 fn-archive-extract-tar() {
-  declare desc="safely extracts a tar archive with symlink protection, leaving size limits and external symlink checks to the caller for git-sourced archives"
+  declare desc="safely extracts a tar archive with symlink protection, leaving size limits, external symlink checks and extraction audit events out for git-sourced archives"
   declare ARCHIVE_PATH="$1" DEST_DIR="$2" ARCHIVE_TYPE="$3" STRIP_COMPONENTS="${4:-0}" ARCHIVE_SOURCE="${5:-upload}"
   local TAR_FLAG
   TAR_FLAG="$(fn-archive-tar-flag "$ARCHIVE_TYPE")" || dokku_log_fail "Unsupported archive type for extraction: ${ARCHIVE_TYPE}"
@@ -248,7 +248,9 @@ fn-archive-extract-tar() {
   fi
   fn-archive-validate-tar-entries "$ARCHIVE_PATH" "$ARCHIVE_TYPE" "$ARCHIVE_SOURCE"
 
-  fn-archive-log-security-event "extraction_started" "$ARCHIVE_TYPE" "$ARCHIVE_PATH" "dest=${DEST_DIR}"
+  if [[ "$ARCHIVE_SOURCE" != "git" ]]; then
+    fn-archive-log-security-event "extraction_started" "$ARCHIVE_TYPE" "$ARCHIVE_PATH" "dest=${DEST_DIR}"
+  fi
 
   local TAR_ARGS=()
   if fn-archive-tar-supports-no-unsafe-links; then
@@ -270,8 +272,8 @@ fn-archive-extract-tar() {
 
   if [[ "$ARCHIVE_SOURCE" != "git" ]]; then
     fn-archive-validate-extracted-symlinks "$DEST_DIR"
+    fn-archive-log-security-event "extraction_completed" "$ARCHIVE_TYPE" "$ARCHIVE_PATH" "dest=${DEST_DIR}"
   fi
-  fn-archive-log-security-event "extraction_completed" "$ARCHIVE_TYPE" "$ARCHIVE_PATH" "dest=${DEST_DIR}"
 }
 
 fn-archive-extract-tar-stdin() {
