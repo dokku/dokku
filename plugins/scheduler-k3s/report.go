@@ -134,6 +134,15 @@ func ReportSingleApp(appName string, format string, infoFlag string) error {
 		}
 	}
 
+	if appName == "--global" {
+		for _, chart := range HelmCharts {
+			value := common.PropertyGet("scheduler-k3s", "--global", chartEnabledProperty(chart.ReleaseName))
+			flags[fmt.Sprintf("--scheduler-k3s-global-chart-enabled.%s", chart.ReleaseName)] = func(appName string) string {
+				return value
+			}
+		}
+	}
+
 	for _, chart := range HelmCharts {
 		chartOverrides, err := common.PropertyMapGet("scheduler-k3s", "--global", "chart-overrides."+chart.ReleaseName)
 		if err != nil {

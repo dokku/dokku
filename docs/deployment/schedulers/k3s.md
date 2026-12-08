@@ -12,6 +12,8 @@ scheduler-k3s:autoscaling-auth:set <app|--global> <trigger> [<--metadata key=val
 scheduler-k3s:autoscaling-auth:set --replace <app|--global> <trigger> <--metadata key=value> [<--metadata key=value>...] # Replace the entire metadata map for a scheduler-k3s autoscaling keda trigger authentication resource
 scheduler-k3s:autoscaling-auth:report [<app>|--global] [--format stdout|json] [--include-metadata] # Displays a scheduler-k3s autoscaling auth report for one or more apps
 scheduler-k3s:charts:clear <chart> # Clear all chart-specific helm values for a chart
+scheduler-k3s:charts:disable <chart> # Stop installing and upgrading an optional chart
+scheduler-k3s:charts:enable <chart> # Install and upgrade an optional chart
 scheduler-k3s:charts:report [<chart>] [--format stdout|json] # Displays a scheduler-k3s chart override report
 scheduler-k3s:charts:set <chart-name.property> (<value>) # Set or clear a chart-specific helm value
 scheduler-k3s:charts:set --replace <chart> <property=value> [<property=value> ...] # Replace the entire helm value override map for a chart
@@ -1253,6 +1255,32 @@ dokku scheduler-k3s:ensure-charts --charts cert-manager
 
 Chart downloads and the system manifests applied by `scheduler-k3s:ensure-charts` are retried up to 5 times with exponential backoff before the command fails.
 
+#### Optional charts
+
+Not every chart Dokku manages is needed by every cluster. Longhorn is only used by storage entries created with `--storage-class-name longhorn`, so it is not installed on new clusters. To install it, enable the chart and then run `scheduler-k3s:ensure-charts`:
+
+```shell
+dokku scheduler-k3s:charts:enable longhorn
+dokku scheduler-k3s:ensure-charts
+```
+
+Any other chart that Dokku manages can be disabled with `scheduler-k3s:charts:disable`, after which `scheduler-k3s:initialize` and `scheduler-k3s:ensure-charts` skip it, even when `--force` or `--charts` is passed:
+
+```shell
+dokku scheduler-k3s:charts:disable longhorn
+```
+
+The `traefik` and `ingress-nginx` charts cannot be enabled or disabled, as the [ingress class](#initializing-a-cluster) decides which of the two is installed.
+
+A chart that has not been explicitly enabled or disabled is managed when it is already installed on the cluster. Clusters created before Longhorn became optional therefore continue to receive Longhorn upgrades. A chart that is neither explicitly configured nor installed uses its default, which is enabled for every chart except `longhorn`.
+
+Disabling a chart does not uninstall it. Dokku stops upgrading the release and leaves it in place. To remove it, uninstall the helm release with `helm uninstall` after disabling the chart.
+
+> [!WARNING]
+> Uninstalling Longhorn deletes the volumes it manages, along with any data stored in them.
+
+The `scheduler-k3s:charts:report` command shows whether each chart is enabled and where that state comes from: `property` when it was explicitly set, `installed` when the release already exists, and `default` otherwise. The explicitly set value is also exposed as the `--scheduler-k3s-global-chart-enabled.<chart-name>` key of `scheduler-k3s:report --global`.
+
 #### Replacing the entire chart override set
 
 The per-property form above changes one chart override at a time, so matching the stored overrides for a chart to a declared set means computing the difference and issuing one command per added, changed and removed property. The `--replace` flag writes the whole override map for a chart in a single call, taking the chart name followed by `property=value` pairs instead of a single `<chart-name>.<property>` argument and value.
@@ -1287,6 +1315,8 @@ As with any other chart property change, a `scheduler-k3s:ensure-charts --force`
 ### Persistent storage
 
 K3s apps mount persistent volumes through the Dokku storage plugin. A `storage:create --scheduler k3s` call provisions a PersistentVolumeClaim through a small per-entry helm release; `storage:mount <app> <name> --container-dir <path>` then attaches it to an app. Because storage entries are global, the same PVC can be mounted into multiple apps (for `ReadWriteMany` workloads) or into the same app at multiple subpaths.
+
+Longhorn is not installed by default. Enable it with `dokku scheduler-k3s:charts:enable longhorn` followed by `dokku scheduler-k3s:ensure-charts` before creating storage entries that use the `longhorn` storage class. See [Optional charts](#optional-charts) for more details.
 
 ```shell
 # dynamically-provisioned PVC backed by Longhorn
@@ -1439,4 +1469,5 @@ If unspecified for any task, the default reservation will be `.1` CPU and `128Mi
 | `rollback-on-failure` | app + global | `false` | `--scheduler-k3s-rollback-on-failure`, `--scheduler-k3s-global-rollback-on-failure`, `--scheduler-k3s-computed-rollback-on-failure` | When `true`, helm rolls back the release if a deploy fails |
 | `shm-size` | app + global | none | `--scheduler-k3s-shm-size`, `--scheduler-k3s-global-shm-size`, `--scheduler-k3s-computed-shm-size` | `/dev/shm` size override applied to app containers |
 | `token` | global only | none | `--scheduler-k3s-global-token` (masked as `*******` in default stdout output; the raw value is returned when queried via `--format json` or when this flag is requested explicitly) | Cluster join token used by `scheduler-k3s:cluster-add` |
+| `chart-enabled.<chart-name>` | global only | none | `--scheduler-k3s-global-chart-enabled.<chart-name>` (dynamic per chart) | Whether the chart named `<chart-name>` is installed and upgraded. Manage this via the `scheduler-k3s:charts:enable` and `scheduler-k3s:charts:disable` commands. |
 | `chart.<chart-name>.<property>` | global only | none | `--scheduler-k3s-global-chart.<chart-name>.<property>` (dynamic per chart/property) | Override a value injected into the helm chart named `<chart-name>` (one row per chart/property pair). Manage these via the dedicated `scheduler-k3s:charts:set` / `scheduler-k3s:charts:report` commands; the `scheduler-k3s:set`/`scheduler-k3s:report` form is deprecated. |

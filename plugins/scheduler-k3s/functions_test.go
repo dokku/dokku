@@ -809,6 +809,18 @@ func TestChartInstallDecision(t *testing.T) {
 		wantReason  string
 	}{
 		{
+			name: "a disabled chart is skipped even when forced",
+			input: ChartInstallDecisionInput{
+				Chart:           traefik,
+				Disabled:        true,
+				ForceChartNames: []string{"traefik"},
+				ForceInstall:    true,
+				IngressClass:    "traefik",
+			},
+			wantInstall: false,
+			wantReason:  "Skipping chart: disabled",
+		},
+		{
 			name: "traefik is skipped when the ingress class is nginx",
 			input: ChartInstallDecisionInput{
 				Chart:        traefik,

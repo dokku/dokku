@@ -113,6 +113,16 @@ func main() {
 		args.Parse(os.Args[2:])
 		chartName := args.Arg(0)
 		err = scheduler_k3s.CommandChartsClear(chartName)
+	case "charts:disable":
+		args := flag.NewFlagSet("scheduler-k3s:charts:disable", flag.ExitOnError)
+		args.Parse(os.Args[2:])
+		chartName := args.Arg(0)
+		err = scheduler_k3s.CommandChartsDisable(chartName)
+	case "charts:enable":
+		args := flag.NewFlagSet("scheduler-k3s:charts:enable", flag.ExitOnError)
+		args.Parse(os.Args[2:])
+		chartName := args.Arg(0)
+		err = scheduler_k3s.CommandChartsEnable(chartName)
 	case "charts:set":
 		args := flag.NewFlagSet("scheduler-k3s:charts:set", flag.ExitOnError)
 		replace := args.Bool("replace", false, "--replace: replace the entire override map for the chart")

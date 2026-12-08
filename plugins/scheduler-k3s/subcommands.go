@@ -591,11 +591,22 @@ func CommandInitialize(input InitializeInput) error {
 
 	common.LogInfo2Quiet("Installing helm charts")
 	err = installHelmCharts(ctx, clientset, func(chart HelmChart) bool {
-		return chartInstallDecision(ChartInstallDecisionInput{
+		enabledState, err := chartEnabled(chart, Release{})
+		if err != nil {
+			common.LogWarn(err.Error())
+			return false
+		}
+
+		decision := chartInstallDecision(ChartInstallDecisionInput{
 			Chart:        chart,
+			Disabled:     !enabledState.Enabled,
 			ForceInstall: true,
 			IngressClass: ingressClass,
-		}).Install
+		})
+		if !decision.Install {
+			common.LogVerbose(fmt.Sprintf("%s: %s", chart.ReleaseName, decision.Reason))
+		}
+		return decision.Install
 	})
 	if err != nil {
 		return fmt.Errorf("Unable to install helm charts: %w", err)
@@ -787,6 +798,12 @@ func CommandChartsReport(chartName string, format string, infoFlag string) error
 
 	for _, chart := range charts {
 		common.LogInfo2Quiet(fmt.Sprintf("%s chart information", chart.ReleaseName))
+
+		enabledState, err := resolveChartEnabled(chart, common.PropertyGet("scheduler-k3s", "--global", chartEnabledProperty(chart.ReleaseName)), chartInstalledForReport(chart))
+		if err != nil {
+			return err
+		}
+		common.LogVerbose(fmt.Sprintf("%s%t (%s)", common.RightPad("Chart enabled:", length, " "), enabledState.Enabled, enabledState.Source))
 
 		overrideKeys := []string{}
 		for key := range overridesByChart[chart.ReleaseName] {
@@ -1323,8 +1340,15 @@ func CommandEnsureCharts(forceInstall bool, forceChartNames []string) error {
 			return false
 		}
 
+		enabledState, err := chartEnabled(chart, latestRevision)
+		if err != nil {
+			common.LogWarn(err.Error())
+			return false
+		}
+
 		decision := chartInstallDecision(ChartInstallDecisionInput{
 			Chart:             chart,
+			Disabled:          !enabledState.Enabled,
 			ForceChartNames:   forceChartNames,
 			ForceInstall:      forceInstall,
 			IngressClass:      ingressClass,

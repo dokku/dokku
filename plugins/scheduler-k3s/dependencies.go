@@ -67,6 +67,10 @@ type HelmChart struct {
 	// CreateNamespace is whether dokku creates the release namespace
 	CreateNamespace bool `json:"create_namespace"`
 
+	// DefaultEnabled is whether the chart is installed when an operator has
+	// neither enabled nor disabled it and it is not already installed
+	DefaultEnabled bool `json:"default_enabled"`
+
 	// Namespace is the namespace the release is installed into
 	Namespace string `json:"namespace"`
 

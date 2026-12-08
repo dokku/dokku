@@ -2213,6 +2213,9 @@ type ChartInstallDecisionInput struct {
 	// Chart is the chart being evaluated
 	Chart HelmChart
 
+	// Disabled is whether the chart is disabled for the cluster
+	Disabled bool
+
 	// ForceChartNames is the list of release names to install regardless of state
 	ForceChartNames []string
 
@@ -2239,6 +2242,10 @@ type ChartInstallDecision struct {
 // chart whose installed release has drifted from the pinned version is
 // reinstalled so that the pinned version is what ends up on the cluster.
 func chartInstallDecision(input ChartInstallDecisionInput) ChartInstallDecision {
+	if input.Disabled {
+		return ChartInstallDecision{Install: false, Reason: "Skipping chart: disabled"}
+	}
+
 	if input.Chart.ChartPath == "traefik" && input.IngressClass == "nginx" {
 		return ChartInstallDecision{Install: false, Reason: "Skipping chart due to ingress-class mismatch"}
 	}
