@@ -361,20 +361,81 @@ func (h *HelmAgent) InstallChart(ctx context.Context, input ChartInput) error {
 	return nil
 }
 
-func (h *HelmAgent) InstalledRevision(releaseName string) (Release, error) {
+// ReleaseState is the state of a helm release as seen by chart planning
+type ReleaseState struct {
+	// Deployed is the newest revision with status deployed, empty when the
+	// release has no deployed revision
+	Deployed Release
+
+	// Latest is the newest revision of any status, empty when the release
+	// does not exist
+	Latest Release
+}
+
+// LatestFailed reports whether the newest revision of the release failed
+func (s ReleaseState) LatestFailed() bool {
+	return s.Latest.Name != "" && s.Latest.Status == release.StatusFailed
+}
+
+// LatestPending reports whether the newest revision of the release is left
+// pending, as an interrupted helm operation leaves it
+func (s ReleaseState) LatestPending() bool {
+	return s.Latest.Name != "" && s.Latest.Status.IsPending()
+}
+
+// releaseStateFromRevisions builds the state of a release from its revisions,
+// sorted ascending by revision
+func releaseStateFromRevisions(revisions []Release) ReleaseState {
+	state := ReleaseState{}
+	if len(revisions) == 0 {
+		return state
+	}
+
+	state.Latest = revisions[len(revisions)-1]
+	for i := len(revisions) - 1; i >= 0; i-- {
+		if revisions[i].Status == release.StatusDeployed {
+			state.Deployed = revisions[i]
+			break
+		}
+	}
+	return state
+}
+
+// ReleaseState returns the deployed and newest revisions of a release
+func (h *HelmAgent) ReleaseState(releaseName string) (ReleaseState, error) {
 	revisions, err := h.ListRevisions(ListRevisionsInput{
 		ReleaseName: releaseName,
-		Max:         1,
 	})
+	if err != nil {
+		return ReleaseState{}, err
+	}
+
+	return releaseStateFromRevisions(revisions), nil
+}
+
+// DeployedRevision returns the newest revision of a release with status
+// deployed, or an empty Release when there is none. A failed or pending
+// revision is not serving, so it does not count as installed.
+func (h *HelmAgent) DeployedRevision(releaseName string) (Release, error) {
+	state, err := h.ReleaseState(releaseName)
 	if err != nil {
 		return Release{}, err
 	}
 
-	if len(revisions) == 0 {
-		return Release{}, nil
+	return state.Deployed, nil
+}
+
+// pendingReleaseHint explains how to clear a release left pending by an
+// interrupted helm operation. A pending install is uninstalled, as it has no
+// deployed revision to return to, while a pending upgrade or rollback is
+// rolled back.
+func pendingReleaseHint(revision Release) string {
+	command := fmt.Sprintf("helm -n %s rollback %s", revision.Namespace, revision.Name)
+	if revision.Status == release.StatusPendingInstall {
+		command = fmt.Sprintf("helm -n %s uninstall %s", revision.Namespace, revision.Name)
 	}
 
-	return revisions[len(revisions)-1], nil
+	return fmt.Sprintf("Release %s in namespace %s is %s, left by an interrupted helm operation. If no other helm operation is running, clear it with '%s' and try again", revision.Name, revision.Namespace, revision.Status, command)
 }
 
 type ListRevisionsInput struct {

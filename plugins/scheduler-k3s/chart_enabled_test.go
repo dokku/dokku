@@ -3,6 +3,8 @@ package scheduler_k3s
 import (
 	"strings"
 	"testing"
+
+	"helm.sh/helm/v3/pkg/release"
 )
 
 func TestResolveChartEnabled(t *testing.T) {
@@ -128,5 +130,18 @@ func TestOnlyLonghornIsDisabledByDefault(t *testing.T) {
 		if chart.DefaultEnabled != want {
 			t.Errorf("%s default_enabled = %t, want %t", chart.ReleaseName, chart.DefaultEnabled, want)
 		}
+	}
+}
+
+func TestFailedReleaseIsNotInstalled(t *testing.T) {
+	chart := HelmChart{ReleaseName: "longhorn", DefaultEnabled: false}
+	state := releaseStateFromRevisions([]Release{{Name: "longhorn", Revision: 1, Status: release.StatusFailed, Version: "1.12.2"}})
+
+	enabled, err := resolveChartEnabled(chart, "", state.Deployed.Name != "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if enabled.Enabled || enabled.Source != ChartEnabledSourceDefault {
+		t.Errorf("a release with only a failed revision must not count as installed, got %+v", enabled)
 	}
 }

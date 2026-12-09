@@ -15,6 +15,7 @@ import (
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/helmpath"
+	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/repo"
 )
 
@@ -353,5 +354,91 @@ func TestLocateChartDoesNotRetryLocalCharts(t *testing.T) {
 	_, err = locateChart(context.Background(), &options, filepath.Join(t.TempDir(), "missing-chart"), settings)
 	if err == nil {
 		t.Fatal("err = nil, want an error for a missing local chart")
+	}
+}
+
+func TestReleaseStateFromRevisions(t *testing.T) {
+	revision := func(number int, version string, status release.Status) Release {
+		return Release{Name: "example", Namespace: "example", Revision: number, Status: status, Version: version}
+	}
+
+	cases := []struct {
+		name         string
+		revisions    []Release
+		wantDeployed string
+		wantLatest   string
+		wantFailed   bool
+		wantPending  bool
+	}{
+		{name: "no release"},
+		{
+			name:         "newest revision deployed",
+			revisions:    []Release{revision(1, "1.0.0", release.StatusSuperseded), revision(2, "1.1.0", release.StatusDeployed)},
+			wantDeployed: "1.1.0",
+			wantLatest:   "1.1.0",
+		},
+		{
+			name:         "failed upgrade keeps the previous deployed revision",
+			revisions:    []Release{revision(1, "1.0.0", release.StatusDeployed), revision(2, "1.1.0", release.StatusFailed)},
+			wantDeployed: "1.0.0",
+			wantLatest:   "1.1.0",
+			wantFailed:   true,
+		},
+		{
+			name:        "failed install has no deployed revision",
+			revisions:   []Release{revision(1, "1.0.0", release.StatusFailed)},
+			wantLatest:  "1.0.0",
+			wantFailed:  true,
+			wantPending: false,
+		},
+		{
+			name:         "interrupted upgrade is pending",
+			revisions:    []Release{revision(1, "1.0.0", release.StatusDeployed), revision(2, "1.1.0", release.StatusPendingUpgrade)},
+			wantDeployed: "1.0.0",
+			wantLatest:   "1.1.0",
+			wantPending:  true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			state := releaseStateFromRevisions(tc.revisions)
+			if state.Deployed.Version != tc.wantDeployed {
+				t.Errorf("Deployed.Version = %q, want %q", state.Deployed.Version, tc.wantDeployed)
+			}
+			if (state.Deployed.Name != "") != (tc.wantDeployed != "") {
+				t.Errorf("Deployed.Name = %q, want it set: %t", state.Deployed.Name, tc.wantDeployed != "")
+			}
+			if state.Latest.Version != tc.wantLatest {
+				t.Errorf("Latest.Version = %q, want %q", state.Latest.Version, tc.wantLatest)
+			}
+			if state.LatestFailed() != tc.wantFailed {
+				t.Errorf("LatestFailed() = %t, want %t", state.LatestFailed(), tc.wantFailed)
+			}
+			if state.LatestPending() != tc.wantPending {
+				t.Errorf("LatestPending() = %t, want %t", state.LatestPending(), tc.wantPending)
+			}
+		})
+	}
+}
+
+func TestPendingReleaseHint(t *testing.T) {
+	cases := []struct {
+		status release.Status
+		want   string
+	}{
+		{status: release.StatusPendingUpgrade, want: "helm -n traefik rollback traefik"},
+		{status: release.StatusPendingRollback, want: "helm -n traefik rollback traefik"},
+		{status: release.StatusPendingInstall, want: "helm -n traefik uninstall traefik"},
+	}
+
+	for _, tc := range cases {
+		hint := pendingReleaseHint(Release{Name: "traefik", Namespace: "traefik", Status: tc.status})
+		if !strings.Contains(hint, tc.want) {
+			t.Errorf("pendingReleaseHint(%s) = %q, want it to contain %q", tc.status, hint, tc.want)
+		}
+		if !strings.Contains(hint, string(tc.status)) {
+			t.Errorf("pendingReleaseHint(%s) = %q, want it to name the status", tc.status, hint)
+		}
 	}
 }

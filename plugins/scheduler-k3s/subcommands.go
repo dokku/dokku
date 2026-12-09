@@ -1272,7 +1272,11 @@ func CommandClusterRemove(nodeName string) error {
 }
 
 // CommandEnsureCharts ensures that the required helm charts are installed
-func CommandEnsureCharts(forceInstall bool, forceChartNames []string) error {
+func CommandEnsureCharts(forceInstall bool, forceChartNames []string, allowDowngrade bool) error {
+	if allowDowngrade && !forceInstall && len(forceChartNames) == 0 {
+		return errors.New("The --allow-downgrade flag requires --force or --charts")
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGHUP,
@@ -1293,6 +1297,7 @@ func CommandEnsureCharts(forceInstall bool, forceChartNames []string) error {
 
 	common.LogInfo2Quiet("Installing helm charts")
 	err = installHelmCharts(ctx, clientset, InstallHelmChartsInput{
+		AllowDowngrade:  allowDowngrade,
 		ForceChartNames: forceChartNames,
 		ForceInstall:    forceInstall,
 		IngressClass:    ingressClass,

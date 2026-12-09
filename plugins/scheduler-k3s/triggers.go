@@ -504,6 +504,14 @@ func TriggerSchedulerDeploy(scheduler string, appName string, imageTag string, p
 		return fmt.Errorf("Error creating helm agent: %w", err)
 	}
 
+	releaseState, err := helmAgent.ReleaseState(appName)
+	if err != nil {
+		return fmt.Errorf("Error reading the release state: %w", err)
+	}
+	if releaseState.LatestPending() {
+		return errors.New(pendingReleaseHint(releaseState.Latest))
+	}
+
 	priorValues := releaseValues(helmAgent, appName)
 	chartResult, err := BuildAppChart(ctx, appName, imageTag, BuildOptions{
 		CheckSystemRequirements:   true,

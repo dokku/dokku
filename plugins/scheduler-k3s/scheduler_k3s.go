@@ -123,6 +123,7 @@ var LabelResourceTypes = []string{
 var reservedAnnotationPrefixes = []string{
 	"chart.",
 	"chart-enabled.",
+	chartPendingHooksPropertyPrefix,
 	"chart-overrides.",
 	"labels.",
 	"node-profile-",

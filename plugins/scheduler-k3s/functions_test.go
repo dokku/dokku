@@ -810,6 +810,7 @@ func TestChartInstallDecision(t *testing.T) {
 		wantInstall bool
 		wantReason  string
 		wantErr     string
+		wantVersion string
 		wantWarning bool
 	}{
 		{
@@ -893,8 +894,37 @@ func TestChartInstallDecision(t *testing.T) {
 			wantReason:  "Force installing chart at 26.0.0",
 		},
 		{
-			name: "force downgrades a release ahead of the target",
+			name: "force reinstalls a release ahead of the target at its version when it supports the cluster",
 			input: ChartInstallDecisionInput{
+				Chart:                         traefik,
+				ForceInstall:                  true,
+				IngressClass:                  "traefik",
+				InstalledKubeVersion:          ">=1.22.0-0",
+				InstalledKubeVersionSatisfied: true,
+				InstalledRevision:             Release{Name: "traefik", Version: "41.6.0"},
+				Target:                        pinned,
+			},
+			wantInstall: true,
+			wantReason:  "Force reinstalling chart at installed version 41.6.0, which is newer than target 26.0.0",
+			wantVersion: "41.6.0",
+		},
+		{
+			name: "force refuses a release ahead of the target that does not support the cluster",
+			input: ChartInstallDecisionInput{
+				Chart:                traefik,
+				ForceChartNames:      []string{"traefik"},
+				IngressClass:         "traefik",
+				InstalledKubeVersion: ">=1.40.0-0",
+				InstalledRevision:    Release{Name: "traefik", Version: "41.6.0"},
+				Target:               pinned,
+			},
+			wantInstall: false,
+			wantErr:     "Chart traefik is installed at 41.6.0, which requires Kubernetes >=1.40.0-0, but the cluster runs v1.36.7+k3s1. Upgrade k3s on every node, or pass --allow-downgrade to install 26.0.0",
+		},
+		{
+			name: "force with allow downgrade moves a release ahead of the target down",
+			input: ChartInstallDecisionInput{
+				AllowDowngrade:    true,
 				Chart:             traefik,
 				ForceInstall:      true,
 				IngressClass:      "traefik",
@@ -902,7 +932,19 @@ func TestChartInstallDecision(t *testing.T) {
 				Target:            pinned,
 			},
 			wantInstall: true,
-			wantReason:  "Force installing chart at 26.0.0",
+			wantReason:  "Force downgrading chart from 41.6.0 to 26.0.0",
+		},
+		{
+			name: "a release whose newest revision failed is reinstalled at the target",
+			input: ChartInstallDecisionInput{
+				Chart:             traefik,
+				IngressClass:      "traefik",
+				InstalledRevision: installed,
+				LatestFailed:      true,
+				Target:            pinned,
+			},
+			wantInstall: true,
+			wantReason:  "Reinstalling chart at 26.0.0 after a failed helm operation",
 		},
 		{
 			name: "a chart named in the force list is installed",
@@ -1024,6 +1066,9 @@ func TestChartInstallDecision(t *testing.T) {
 			}
 			if got.Warning != tc.wantWarning {
 				t.Errorf("Warning = %t, want %t", got.Warning, tc.wantWarning)
+			}
+			if got.Version != tc.wantVersion {
+				t.Errorf("Version = %q, want %q", got.Version, tc.wantVersion)
 			}
 		})
 	}

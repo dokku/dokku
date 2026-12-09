@@ -20,7 +20,7 @@ scheduler-k3s:charts:set --replace <chart> <property=value> [<property=value> ..
 scheduler-k3s:cluster:add [--profile PROFILE] [--role ROLE] [--insecure-allow-unknown-hosts] [--server-ip SERVER_IP] [--taint-scheduling] [--kubelet-args KUBELET_ARGS] <ssh://user@host:port> # Adds a server node to a Dokku-managed cluster
 scheduler-k3s:cluster:list [--format json|stdout] # Lists all nodes in a Dokku-managed cluster
 scheduler-k3s:cluster:remove [node-id] # Removes client node to a Dokku-managed cluster
-scheduler-k3s:ensure-charts [--force] [--charts CHART_NAMES] # Ensures the k3s charts are installed
+scheduler-k3s:ensure-charts [--force] [--charts CHART_NAMES] [--allow-downgrade] # Ensures the k3s charts are installed
 scheduler-k3s:initialize [--server-ip SERVER_IP] [--ingress-class INGRESS_CLASS] [--taint-scheduling] [--kubelet-args KUBELET_ARGS] [--k3s-version K3S_VERSION] # Initializes a cluster
 scheduler-k3s:labels:clear <app|--global> [--process-type PROCESS_TYPE] [--resource-type RESOURCE_TYPE] # Clear all labels for an app or a single process-type/resource-type scope
 scheduler-k3s:labels:set <app|--global> <property> (<value>) [--process-type PROCESS_TYPE] <--resource-type RESOURCE_TYPE> # Set or clear a label for a given app/process-type/resource-type combination
@@ -1239,7 +1239,17 @@ When no known version of a chart supports the cluster's Kubernetes version:
 
 Some chart upgrades step through intermediate versions (see [Chart upgrade callbacks](#chart-upgrade-callbacks)). Each intermediate version must also support the cluster's Kubernetes version, and the command fails before changing the cluster when one does not.
 
-The `scheduler-k3s:ensure-charts` command upgrades an installed release that is older than the selected version. A release that is newer than the selected version, such as one installed by hand, is left in place unless the chart is forced with `--force` or `--charts`, in which case it is reinstalled at the selected version.
+The `scheduler-k3s:ensure-charts` command upgrades an installed release that is older than the selected version. A release that is newer than the selected version, such as one installed by hand, is left in place unless the chart is forced with `--force` or `--charts`. A forced chart whose installed version is newer than the selected version is reinstalled at its installed version when that version supports the cluster's Kubernetes version, and fails the command before any chart is changed when it does not. Pass `--allow-downgrade` along with `--force` or `--charts` to reinstall such a chart at the selected version instead:
+
+```shell
+dokku scheduler-k3s:ensure-charts --charts traefik --allow-downgrade
+```
+
+A release counts as installed only when it has a deployed revision. When the newest revision of a release failed, such as after a timed out upgrade, the chart is upgraded from its last deployed version and reinstalled even when that version is the selected version, so re-running `scheduler-k3s:ensure-charts` resumes a run that stopped partway through.
+
+Before any chart is changed, the command also loads every chart version it will install and checks the merged chart values, including chart overrides, against the schema the chart ships, so a value the chart rejects fails the command before anything is installed.
+
+A release left in a `pending-install`, `pending-upgrade` or `pending-rollback` state, for example by a helm operation that was interrupted, stops the command before any chart is changed, as helm refuses to upgrade it. The error names the command that clears it: `helm -n <namespace> rollback <release>` for a pending upgrade or rollback, and `helm -n <namespace> uninstall <release>` for a pending install. Only run it when no other helm operation is running against the release.
 
 Property names may contain `/` (e.g. for Kubernetes-style annotation keys such as `service.annotations.prometheus.io/scrape`) and values may span multiple lines; both are preserved verbatim.
 
@@ -1375,16 +1385,18 @@ Before a deploy installs anything, Dokku checks that the cluster serves every co
 
 These checks look at what the cluster serves rather than at the charts Dokku installed, so components installed by other means also satisfy them.
 
+A deploy also fails before anything is installed when the app's helm release is left in a `pending-install`, `pending-upgrade` or `pending-rollback` state, such as by a deploy that was interrupted. The error names the command that clears it: `helm -n <namespace> rollback <app>` for a pending upgrade or rollback, and `helm -n <namespace> uninstall <app>` for a pending install. Only run it when no other deploy of the app is running.
+
 ### Chart upgrade callbacks
 
 Some chart version transitions require side-effects that a plain `helm upgrade` cannot perform. For example, the upgrade of `keda-add-ons-http` to `0.12.2` introduces breaking changes to deployment selectors, which are immutable in Kubernetes; the chart-managed deployments must be deleted before the upgrade can proceed.
 
-Dokku handles these cases internally by registering version-targeted pre-upgrade and post-upgrade callbacks against affected charts. When `scheduler-k3s:ensure-charts` runs, the installed chart version is compared against the registered callbacks: any whose target version is greater than the currently installed version and at most the configured chart version are executed in ascending semver order, each bracketed around an upgrade to that intermediate version. A final upgrade to the configured chart version then completes the run.
+Dokku handles these cases internally by registering version-targeted pre-upgrade and post-upgrade callbacks against affected charts. When `scheduler-k3s:ensure-charts` runs, the deployed chart version is compared against the registered callbacks: any whose target version is greater than the currently deployed version and at most the selected chart version are executed in ascending semver order, each bracketed around an upgrade to that intermediate version. A final upgrade to the selected chart version then completes the run.
 
 Dokku uses callbacks for the following upgrades:
 
-- `cert-manager` is upgraded one minor release at a time, as cert-manager does not support skipping minor releases. Releases before `v1.15` are installed with the `installCRDs` value in place of `crds.enabled`.
-- `longhorn` is upgraded one minor release at a time, as Longhorn does not support skipping minor releases. After each upgrade, Dokku waits up to 15 minutes for Longhorn to report that it runs the new version. Before the upgrade to `1.10`, which removes the `v1beta1` Longhorn API, Dokku checks that every Longhorn CRD stores `v1beta2` objects only, and stops with a link to the Longhorn migration steps when one does not. After the upgrade to `1.12`, Dokku recreates the Longhorn admission webhooks when their certificate authority uses an elliptic curve key, which Longhorn `1.12` cannot load.
+- `cert-manager` is upgraded one minor release at a time, as cert-manager does not support skipping minor releases. Releases before `v1.15` are installed with the `installCRDs` value in place of `crds.enabled`. The `installCRDs` value follows a `crds.enabled` chart override when one is set, an explicit `installCRDs` chart override is kept, and it otherwise defaults to `true`.
+- `longhorn` is upgraded one minor release at a time, as Longhorn does not support skipping minor releases. After each upgrade, Dokku waits up to 15 minutes for Longhorn to report that it runs the new version. Before the upgrade to `1.10`, which removes the `v1beta1` Longhorn API, Dokku checks that every Longhorn CRD stores `v1beta2` objects only, and stops with a link to the Longhorn migration steps when one does not. When the installed Longhorn is already at `1.9.2` or later, this check runs before any chart is changed. After the upgrade to `1.12`, Dokku recreates the Longhorn admission webhooks when their certificate authority uses an elliptic curve key, which Longhorn `1.12` cannot load.
 - `traefik` is upgraded from Traefik v2 to Traefik v3 in a single step. Its CRDs are applied before every upgrade, and the wildcard rules of existing Dokku-managed `IngressRoute` resources are rewritten to the Traefik v3 syntax after the upgrade.
 - `system-upgrade-controller` releases after `v0.13` no longer grant their service account `cluster-admin`. As the role of a `ClusterRoleBinding` cannot be changed, Dokku deletes the `system-upgrade` binding before applying the new manifest when it still grants `cluster-admin`.
 
@@ -1397,7 +1409,7 @@ Helm creates the CRDs shipped with a chart when the chart is first installed, bu
 
 The manifests applied by `scheduler-k3s:initialize` and `scheduler-k3s:ensure-charts` may also have callbacks that run before they are applied, for changes `kubectl apply` cannot make, such as replacing a resource whose fields are immutable.
 
-These callbacks are not user-configurable. Failures during a callback or its surrounding upgrade abort the run, and a subsequent `scheduler-k3s:ensure-charts` resumes from the current state.
+These callbacks are not user-configurable. Failures during a callback or its surrounding upgrade abort the run, and a subsequent `scheduler-k3s:ensure-charts` resumes from the current state. Post-upgrade callbacks are recorded before the upgrade they follow, and a callback that did not succeed, such as one that failed after its upgrade completed, is retried by the next `scheduler-k3s:ensure-charts` run before any chart is installed.
 
 ## Scheduler Interface
 

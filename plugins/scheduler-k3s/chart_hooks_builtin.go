@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,11 +33,36 @@ func certManagerStepHooks() []ChartHook {
 
 // certManagerLegacyCRDValues swaps the crds values for installCRDs on
 // cert-manager releases before v1.15, which do not understand crds.enabled
-// and would otherwise remove the CRDs, deleting every certificate
+// and would otherwise remove the CRDs, deleting every certificate. An
+// explicit installCRDs is kept; otherwise it follows crds.enabled when set,
+// and defaults to true.
 func certManagerLegacyCRDValues(values map[string]interface{}) (map[string]interface{}, error) {
+	if _, ok := values["installCRDs"]; !ok {
+		values["installCRDs"] = certManagerInstallCRDs(values["crds"])
+	}
 	delete(values, "crds")
-	values["installCRDs"] = true
 	return values, nil
+}
+
+// certManagerInstallCRDs derives the legacy installCRDs value from the crds
+// values, defaulting to true when crds.enabled is not set
+func certManagerInstallCRDs(crds interface{}) interface{} {
+	crdValues, ok := crds.(map[string]interface{})
+	if !ok {
+		return true
+	}
+
+	enabled, ok := crdValues["enabled"]
+	if !ok || enabled == nil {
+		return true
+	}
+
+	if value, ok := enabled.(string); ok {
+		if parsed, err := strconv.ParseBool(value); err == nil {
+			return parsed
+		}
+	}
+	return enabled
 }
 
 const (
@@ -66,7 +92,8 @@ func longhornStepHooks() []ChartHook {
 		}
 		switch version {
 		case "1.10.5":
-			hook.PreUpgrade = verifyLonghornStoredVersions
+			hook.Preflight = verifyLonghornStoredVersionsPreflight
+			hook.PreUpgrade = verifyLonghornStoredVersionsPreUpgrade
 		case "1.12.2":
 			hook.PostUpgrade = chainChartHooks(waitForLonghornVersion(version), recreateLonghornWebhooksForECCA)
 		}
@@ -140,6 +167,39 @@ func longhornCRDsPendingMigration(crds []unstructured.Unstructured) []string {
 	}
 	slices.Sort(pending)
 	return pending
+}
+
+// longhornStoredVersionsMigratedFrom is the longhorn step at or after which
+// longhorn has migrated its stored objects to v1beta2 during its own upgrade
+const longhornStoredVersionsMigratedFrom = "1.9.2"
+
+// longhornStoredVersionsMigrated reports whether the deployed longhorn is at
+// or past the step that migrates its stored objects
+func longhornStoredVersionsMigrated(installedRevision Release) bool {
+	if installedRevision.Name == "" {
+		return false
+	}
+	comparison, err := compareChartVersions(installedRevision.Version, longhornStoredVersionsMigratedFrom)
+	return err == nil && comparison >= 0
+}
+
+// verifyLonghornStoredVersionsPreflight checks the stored CRD versions while
+// the chart is planned, when the deployed longhorn has already migrated them
+func verifyLonghornStoredVersionsPreflight(ctx context.Context, clientset KubernetesClient, chart HelmChart, installedRevision Release) error {
+	if !longhornStoredVersionsMigrated(installedRevision) {
+		return nil
+	}
+	return verifyLonghornStoredVersions(ctx, clientset, chart, installedRevision)
+}
+
+// verifyLonghornStoredVersionsPreUpgrade checks the stored CRD versions right
+// before the upgrade to longhorn 1.10, when the deployed longhorn predates the
+// step that migrates them, as that migration only happens during the run
+func verifyLonghornStoredVersionsPreUpgrade(ctx context.Context, clientset KubernetesClient, chart HelmChart, installedRevision Release) error {
+	if longhornStoredVersionsMigrated(installedRevision) {
+		return nil
+	}
+	return verifyLonghornStoredVersions(ctx, clientset, chart, installedRevision)
 }
 
 // verifyLonghornStoredVersions stops the upgrade to longhorn 1.10, which

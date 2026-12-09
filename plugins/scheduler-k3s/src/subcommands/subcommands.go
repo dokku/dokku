@@ -176,8 +176,9 @@ func main() {
 		args := flag.NewFlagSet("scheduler-k3s:ensure-charts", flag.ExitOnError)
 		forceInstall := args.Bool("force", false, "--force: force install all charts")
 		chartNames := args.StringSlice("charts", []string{}, "--charts: comma separated list of chart names to force install")
+		allowDowngrade := args.Bool("allow-downgrade", false, "--allow-downgrade: install forced charts at the selected version even when the deployed version is newer")
 		args.Parse(os.Args[2:])
-		err = scheduler_k3s.CommandEnsureCharts(*forceInstall, *chartNames)
+		err = scheduler_k3s.CommandEnsureCharts(*forceInstall, *chartNames, *allowDowngrade)
 	case "initialize":
 		args := flag.NewFlagSet("scheduler-k3s:initialize", flag.ExitOnError)
 		taintScheduling := args.Bool("taint-scheduling", false, "taint-scheduling: add a taint against scheduling app workloads")

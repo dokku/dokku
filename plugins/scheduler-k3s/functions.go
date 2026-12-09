@@ -29,6 +29,7 @@ import (
 	kedav1alpha1 "github.com/kedacore/keda/v2/apis/keda/v1alpha1"
 	"golang.org/x/sync/errgroup"
 	"gopkg.in/yaml.v3"
+	helmchart "helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/strvals"
 	corev1 "k8s.io/api/core/v1"
 	v1 "k8s.io/api/core/v1"
@@ -2280,6 +2281,10 @@ func hasKustomizeDirectory(appName string) bool {
 
 // ChartInstallDecisionInput is the input for the chartInstallDecision function
 type ChartInstallDecisionInput struct {
+	// AllowDowngrade is whether a forced chart whose deployed version is newer
+	// than the target is moved down to the target
+	AllowDowngrade bool
+
 	// Chart is the chart being evaluated
 	Chart HelmChart
 
@@ -2295,8 +2300,21 @@ type ChartInstallDecisionInput struct {
 	// IngressClass is the ingress class configured for the cluster
 	IngressClass string
 
-	// InstalledRevision is the helm release currently installed for the chart
+	// InstalledKubeVersion is the kubeVersion the deployed chart version
+	// declares, read only when a forced chart is deployed at a version newer
+	// than the target
+	InstalledKubeVersion string
+
+	// InstalledKubeVersionSatisfied is whether the cluster satisfies
+	// InstalledKubeVersion
+	InstalledKubeVersionSatisfied bool
+
+	// InstalledRevision is the deployed helm release of the chart, empty when
+	// the release has no deployed revision
 	InstalledRevision Release
+
+	// LatestFailed is whether the newest revision of the release failed
+	LatestFailed bool
 
 	// Target is the chart version selected for the cluster's Kubernetes version
 	Target ChartTarget
@@ -2313,14 +2331,19 @@ type ChartInstallDecision struct {
 	// Reason describes why the chart is being installed or skipped
 	Reason string
 
+	// Version overrides the target version to install, when set
+	Version string
+
 	// Warning is whether the reason should be surfaced as a warning
 	Warning bool
 }
 
 // chartInstallDecision reports whether a chart should be installed, and why.
 // A chart is installed at the newest version that supports the cluster's
-// Kubernetes version, and an installed release is never downgraded unless
-// the chart is forced.
+// Kubernetes version, and a deployed release is never downgraded unless the
+// chart is forced with AllowDowngrade. A forced chart deployed at a newer
+// version is reinstalled at that version when it supports the cluster. A
+// release whose newest revision failed is reinstalled even at the target.
 func chartInstallDecision(input ChartInstallDecisionInput) ChartInstallDecision {
 	if input.Disabled {
 		return ChartInstallDecision{Install: false, Reason: "Skipping chart: disabled"}
@@ -2348,6 +2371,30 @@ func chartInstallDecision(input ChartInstallDecisionInput) ChartInstallDecision 
 		return ChartInstallDecision{
 			Install: false,
 			Err:     fmt.Errorf("Chart %s requires Kubernetes %s, but the cluster runs %s. Upgrade k3s on every node before installing it", input.Chart.ReleaseName, input.Target.LowestKubeVersion, input.Target.ClusterVersion),
+		}
+	}
+
+	if forced && installed {
+		if comparison, err := compareChartVersions(input.InstalledRevision.Version, input.Target.Version); err == nil && comparison > 0 {
+			if input.AllowDowngrade {
+				return ChartInstallDecision{
+					Install: true,
+					Reason:  fmt.Sprintf("Force downgrading chart from %s to %s", input.InstalledRevision.Version, input.Target.Version),
+				}
+			}
+
+			if input.InstalledKubeVersionSatisfied {
+				return ChartInstallDecision{
+					Install: true,
+					Reason:  fmt.Sprintf("Force reinstalling chart at installed version %s, which is newer than target %s", input.InstalledRevision.Version, input.Target.Version),
+					Version: input.InstalledRevision.Version,
+				}
+			}
+
+			return ChartInstallDecision{
+				Install: false,
+				Err:     fmt.Errorf("Chart %s is installed at %s, which requires Kubernetes %s, but the cluster runs %s. Upgrade k3s on every node, or pass --allow-downgrade to install %s", input.Chart.ReleaseName, input.InstalledRevision.Version, input.InstalledKubeVersion, input.Target.ClusterVersion, input.Target.Version),
+			}
 		}
 	}
 
@@ -2385,11 +2432,22 @@ func chartInstallDecision(input ChartInstallDecisionInput) ChartInstallDecision 
 		}
 	}
 
+	if input.LatestFailed {
+		return ChartInstallDecision{
+			Install: true,
+			Reason:  fmt.Sprintf("Reinstalling chart at %s after a failed helm operation", input.Target.Version),
+		}
+	}
+
 	return ChartInstallDecision{Install: false, Reason: "Skipping chart: already installed"}
 }
 
 // InstallHelmChartsInput is the input for the installHelmCharts function
 type InstallHelmChartsInput struct {
+	// AllowDowngrade is whether a forced chart whose deployed version is newer
+	// than the target is moved down to the target
+	AllowDowngrade bool
+
 	// ForceChartNames is the list of release names to install regardless of state
 	ForceChartNames []string
 
@@ -2404,15 +2462,21 @@ type InstallHelmChartsInput struct {
 	LogDecisions bool
 }
 
-// installHelmCharts installs every chart that preflight decides to install.
-// Preflight runs against the whole chart list before the cluster is changed,
-// so a chart that cannot be installed stops the run before any chart moves.
-func installHelmCharts(ctx context.Context, clientset KubernetesClient, input InstallHelmChartsInput) error {
-	clusterVersion, err := clientset.GetLowestNodeVersion(ctx, ListNodesInput{})
-	if err != nil {
-		return fmt.Errorf("Unable to get the cluster's Kubernetes version: %w", err)
-	}
+// chartPlanSources are the cluster-backed lookups chart planning uses
+type chartPlanSources struct {
+	// Enabled returns whether a chart is enabled, given its deployed revision
+	Enabled func(chart HelmChart, deployedRevision Release) (ChartEnabledState, error)
 
+	// LoadChart downloads a chart at a version without installing it
+	LoadChart func(chart HelmChart, version string) (*helmchart.Chart, error)
+
+	// ReleaseState returns the deployed and newest revisions of a chart's release
+	ReleaseState func(chart HelmChart) (ReleaseState, error)
+}
+
+// newChartPlanSources builds the lookups chart planning uses, sharing one helm
+// agent per namespace
+func newChartPlanSources(ctx context.Context) chartPlanSources {
 	helmAgents := map[string]*HelmAgent{}
 	helmAgentFor := func(namespace string) (*HelmAgent, error) {
 		if helmAgent, ok := helmAgents[namespace]; ok {
@@ -2427,31 +2491,49 @@ func installHelmCharts(ctx context.Context, clientset KubernetesClient, input In
 		return helmAgent, nil
 	}
 
-	plans, err := planChartInstalls(PlanChartInstallsInput{
-		Charts:         HelmCharts,
-		ClusterVersion: clusterVersion,
-		ChartKubeVersion: func(chart HelmChart, version string) (string, error) {
-			loaded, err := loadRemoteChart(ctx, ChartInput{
+	return chartPlanSources{
+		Enabled: chartEnabled,
+		LoadChart: func(chart HelmChart, version string) (*helmchart.Chart, error) {
+			return loadRemoteChart(ctx, ChartInput{
 				ChartPath: chart.ChartPath,
 				RepoURL:   chart.RepoURL,
 				Version:   version,
 			})
-			if err != nil {
-				return "", err
-			}
-			return loaded.Metadata.KubeVersion, nil
 		},
-		Enabled:         chartEnabled,
+		ReleaseState: func(chart HelmChart) (ReleaseState, error) {
+			helmAgent, err := helmAgentFor(chart.Namespace)
+			if err != nil {
+				return ReleaseState{}, err
+			}
+			return helmAgent.ReleaseState(chart.ReleaseName)
+		},
+	}
+}
+
+// installHelmCharts installs every chart that preflight decides to install.
+// Preflight runs against the whole chart list before the cluster is changed,
+// so a chart that cannot be installed stops the run before any chart moves.
+// Post-upgrade hooks left pending by an earlier run are replayed after
+// preflight passes and before any chart is installed.
+func installHelmCharts(ctx context.Context, clientset KubernetesClient, input InstallHelmChartsInput) error {
+	clusterVersion, err := clientset.GetLowestNodeVersion(ctx, ListNodesInput{})
+	if err != nil {
+		return fmt.Errorf("Unable to get the cluster's Kubernetes version: %w", err)
+	}
+
+	sources := newChartPlanSources(ctx)
+	plans, err := planChartInstalls(ctx, PlanChartInstallsInput{
+		AllowDowngrade:  input.AllowDowngrade,
+		Charts:          HelmCharts,
+		Clientset:       clientset,
+		ClusterVersion:  clusterVersion,
+		Enabled:         sources.Enabled,
 		ForceChartNames: input.ForceChartNames,
 		ForceInstall:    input.ForceInstall,
 		IngressClass:    input.IngressClass,
-		InstalledRevision: func(chart HelmChart) (Release, error) {
-			helmAgent, err := helmAgentFor(chart.Namespace)
-			if err != nil {
-				return Release{}, err
-			}
-			return helmAgent.InstalledRevision(chart.ReleaseName)
-		},
+		LoadChart:       sources.LoadChart,
+		ReleaseState:    sources.ReleaseState,
+		Values:          chartValues,
 		Log: func(chart HelmChart, decision ChartInstallDecision) {
 			if decision.Err != nil {
 				return
@@ -2469,12 +2551,156 @@ func installHelmCharts(ctx context.Context, clientset KubernetesClient, input In
 		return fmt.Errorf("Chart preflight failed:\n%w", err)
 	}
 
+	if err := replayPendingChartHooks(ctx, clientset, sources.ReleaseState); err != nil {
+		return err
+	}
+
 	for _, plan := range plans {
 		if err := installHelmChart(ctx, clientset, plan); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// replayPendingChartHooks runs the post-upgrade hooks an earlier run recorded
+// but did not finish, once the deployed revision has reached each hook's
+// version. A replay failure stops the run and keeps the entry for the next
+// run, while an entry without a registered hook or deployed revision is
+// dropped with a warning.
+func replayPendingChartHooks(ctx context.Context, clientset KubernetesClient, releaseState func(chart HelmChart) (ReleaseState, error)) error {
+	for _, chart := range HelmCharts {
+		entries, err := common.PropertyListGet("scheduler-k3s", "--global", chartPendingHooksProperty(chart.ReleaseName))
+		if err != nil {
+			return fmt.Errorf("Unable to read pending hooks for %s: %w", chart.ReleaseName, err)
+		}
+		if len(entries) == 0 {
+			continue
+		}
+
+		state, err := releaseState(chart)
+		if err != nil {
+			return fmt.Errorf("Unable to get release state for %s: %w", chart.ReleaseName, err)
+		}
+
+		decisions := pendingHookActions(
+			map[string][]string{chart.ReleaseName: entries},
+			ChartHooks,
+			map[string]Release{chart.ReleaseName: state.Deployed},
+		)
+
+		results := map[string]error{}
+		var replayErr error
+		for _, decision := range decisions {
+			if replayErr != nil {
+				break
+			}
+
+			switch decision.Action {
+			case PendingHookDrop:
+				common.LogWarn(fmt.Sprintf("Dropping pending post-upgrade hook %s@%s: %s", chart.ReleaseName, decision.Version, decision.Reason))
+				results[decision.Version] = nil
+			case PendingHookReplay:
+				common.LogVerbose(fmt.Sprintf("Running pending post-upgrade hook %s@%s", chart.ReleaseName, decision.Version))
+				err := decision.Hook.PostUpgrade(ctx, clientset, chart, state.Deployed)
+				results[decision.Version] = err
+				if err != nil {
+					replayErr = fmt.Errorf("Error running post-upgrade hook for %s@%s: %w", chart.ReleaseName, decision.Version, err)
+				}
+			}
+		}
+
+		if err := writeChartPendingHooks(chart.ReleaseName, updatePendingHooks(entries, results)); err != nil {
+			return err
+		}
+		if replayErr != nil {
+			return replayErr
+		}
+	}
+	return nil
+}
+
+// writeChartPendingHooks stores the pending post-upgrade hooks of a release,
+// removing the property when none are left
+func writeChartPendingHooks(releaseName string, entries []string) error {
+	property := chartPendingHooksProperty(releaseName)
+	if len(entries) == 0 {
+		if err := common.PropertyDelete("scheduler-k3s", "--global", property); err != nil {
+			return fmt.Errorf("Unable to clear pending hooks for %s: %w", releaseName, err)
+		}
+		return nil
+	}
+
+	if err := common.PropertyListWrite("scheduler-k3s", "--global", property, entries); err != nil {
+		return fmt.Errorf("Unable to record pending hooks for %s: %w", releaseName, err)
+	}
+	return nil
+}
+
+// recordChartPendingHooks adds the target versions of a step's post-upgrade
+// hooks to the release's pending hooks before the step's helm upgrade
+func recordChartPendingHooks(releaseName string, hooks []ChartHook) error {
+	if len(hooks) == 0 {
+		return nil
+	}
+
+	entries, err := common.PropertyListGet("scheduler-k3s", "--global", chartPendingHooksProperty(releaseName))
+	if err != nil {
+		return fmt.Errorf("Unable to read pending hooks for %s: %w", releaseName, err)
+	}
+
+	versions := []string{}
+	for _, hook := range hooks {
+		versions = append(versions, hook.TargetVersion)
+	}
+	return writeChartPendingHooks(releaseName, addPendingHooks(entries, versions))
+}
+
+// clearChartPendingHook removes a post-upgrade hook that succeeded from the
+// release's pending hooks
+func clearChartPendingHook(releaseName string, version string) error {
+	entries, err := common.PropertyListGet("scheduler-k3s", "--global", chartPendingHooksProperty(releaseName))
+	if err != nil {
+		return fmt.Errorf("Unable to read pending hooks for %s: %w", releaseName, err)
+	}
+	return writeChartPendingHooks(releaseName, updatePendingHooks(entries, map[string]error{version: nil}))
+}
+
+// chartValues returns the helm values for a chart before any step transform:
+// its values file, the configured vector sinks and its chart-overrides
+func chartValues(chart HelmChart) (map[string]interface{}, error) {
+	contents, err := templates.ReadFile(fmt.Sprintf("templates/helm-config/%s.yaml", chart.ReleaseName))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("Error reading values file %s: %w", chart.ReleaseName, err)
+	}
+
+	values := map[string]interface{}{}
+	if len(contents) > 0 {
+		err = yaml.Unmarshal(contents, &values)
+		if err != nil {
+			return nil, fmt.Errorf("Error unmarshalling values file: %w", err)
+		}
+	}
+
+	if chart.ReleaseName == "vector" && chart.Namespace == "vector" {
+		values, err = updateVectorValues(values)
+		if err != nil {
+			return nil, fmt.Errorf("Error updating vector values: %w", err)
+		}
+	}
+
+	chartProperties, err := common.PropertyMapGet("scheduler-k3s", "--global", "chart-overrides."+chart.ReleaseName)
+	if err != nil {
+		return nil, fmt.Errorf("Error getting chart properties: %w", err)
+	}
+	for key, value := range chartProperties {
+		strval := fmt.Sprintf("%s=%s", key, value)
+		if err := strvals.ParseInto(strval, values); err != nil {
+			return nil, fmt.Errorf("Error parsing chart property %s: %w", strval, err)
+		}
+	}
+
+	return values, nil
 }
 
 // installHelmChart installs or upgrades a single chart to its planned target,
@@ -2507,35 +2733,9 @@ func installHelmChart(ctx context.Context, clientset KubernetesClient, plan Char
 		}
 	}
 
-	contents, err := templates.ReadFile(fmt.Sprintf("templates/helm-config/%s.yaml", chart.ReleaseName))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("Error reading values file %s: %w", chart.ReleaseName, err)
-	}
-
-	values := map[string]interface{}{}
-	if len(contents) > 0 {
-		err = yaml.Unmarshal(contents, &values)
-		if err != nil {
-			return fmt.Errorf("Error unmarshalling values file: %w", err)
-		}
-	}
-
-	if chart.ReleaseName == "vector" && chart.Namespace == "vector" {
-		values, err = updateVectorValues(values)
-		if err != nil {
-			return fmt.Errorf("Error updating vector values: %w", err)
-		}
-	}
-
-	chartProperties, err := common.PropertyMapGet("scheduler-k3s", "--global", "chart-overrides."+chart.ReleaseName)
+	values, err := chartValues(chart)
 	if err != nil {
-		return fmt.Errorf("Error getting chart properties: %w", err)
-	}
-	for key, value := range chartProperties {
-		strval := fmt.Sprintf("%s=%s", key, value)
-		if err := strvals.ParseInto(strval, values); err != nil {
-			return fmt.Errorf("Error parsing chart property %s: %w", strval, err)
-		}
+		return err
 	}
 
 	helmAgent, err := NewHelmAgent(chart.Namespace, DeployLogPrinter)
@@ -2566,18 +2766,20 @@ func installHelmChart(ctx context.Context, clientset KubernetesClient, plan Char
 			}
 		}
 
-		stepValues := values
-		if step.Values != nil {
-			stepValues, err = step.Values(copyValues(values))
-			if err != nil {
-				return fmt.Errorf("Error preparing values for %s@%s: %w", chart.ReleaseName, step.Version, err)
-			}
+		stepValues, err := chartStepValues(values, step)
+		if err != nil {
+			return fmt.Errorf("Error preparing values for %s@%s: %w", chart.ReleaseName, step.Version, err)
 		}
 
-		if step.Version != target.Version {
+		if isIntermediateStep(step.Version, target.Version) {
 			common.LogVerbose(fmt.Sprintf("Upgrading %s to intermediate version %s", chart.ReleaseName, step.Version))
 		}
-		err := helmAgent.InstallOrUpgradeChart(ctx, ChartInput{
+
+		if err := recordChartPendingHooks(chart.ReleaseName, step.PostUpgrade); err != nil {
+			return err
+		}
+
+		err = helmAgent.InstallOrUpgradeChart(ctx, ChartInput{
 			ChartPath:   chart.ChartPath,
 			Namespace:   chart.Namespace,
 			ReleaseName: chart.ReleaseName,
@@ -2595,6 +2797,9 @@ func installHelmChart(ctx context.Context, clientset KubernetesClient, plan Char
 			common.LogVerbose(fmt.Sprintf("Running post-upgrade hook %s@%s", chart.ReleaseName, hook.TargetVersion))
 			if err := hook.PostUpgrade(ctx, clientset, chart, plan.InstalledRevision); err != nil {
 				return fmt.Errorf("Error running post-upgrade hook for %s@%s: %w", chart.ReleaseName, hook.TargetVersion, err)
+			}
+			if err := clearChartPendingHook(chart.ReleaseName, hook.TargetVersion); err != nil {
+				return err
 			}
 		}
 	}

@@ -66,10 +66,11 @@ func resolveChartEnabled(chart HelmChart, propertyValue string, installed bool) 
 }
 
 // chartEnabled resolves the enabled state of a chart from the global property
-// store and the currently installed helm release
-func chartEnabled(chart HelmChart, installedRevision Release) (ChartEnabledState, error) {
+// store and the deployed revision of its helm release. A release with no
+// deployed revision, such as one whose only install failed, is not installed.
+func chartEnabled(chart HelmChart, deployedRevision Release) (ChartEnabledState, error) {
 	propertyValue := common.PropertyGet("scheduler-k3s", "--global", chartEnabledProperty(chart.ReleaseName))
-	return resolveChartEnabled(chart, propertyValue, installedRevision.Name != "")
+	return resolveChartEnabled(chart, propertyValue, deployedRevision.Name != "")
 }
 
 // validateChartToggle returns an error when a chart cannot be enabled or disabled
@@ -123,7 +124,8 @@ func CommandChartsDisable(chartName string) error {
 	return nil
 }
 
-// chartInstalledForReport reports whether a chart's release exists, returning
+// chartInstalledForReport reports whether a chart's release has a deployed
+// revision, returning
 // false when the cluster cannot be reached so that reports still render
 // without a running cluster
 func chartInstalledForReport(chart HelmChart) bool {
@@ -136,7 +138,7 @@ func chartInstalledForReport(chart HelmChart) bool {
 		return false
 	}
 
-	revision, err := helmAgent.InstalledRevision(chart.ReleaseName)
+	revision, err := helmAgent.DeployedRevision(chart.ReleaseName)
 	if err != nil {
 		return false
 	}

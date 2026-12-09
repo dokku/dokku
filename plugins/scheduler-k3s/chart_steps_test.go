@@ -2,6 +2,7 @@ package scheduler_k3s
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -165,7 +166,7 @@ func TestPlanChartInstallsSkipsPreflightForSkippedHooks(t *testing.T) {
 	chart := HelmChart{ReleaseName: "boundary", Version: "3.0.0", DefaultEnabled: true}
 	input := planFixture([]HelmChart{chart}, "v1.30.0", map[string]Release{"boundary": {Name: "boundary", Version: "1.0.0"}}, nil)
 
-	plans, err := planChartInstalls(input)
+	plans, err := planChartInstalls(context.Background(), input)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -304,5 +305,113 @@ func TestClusterRoleBindingMethods(t *testing.T) {
 	_, err = clientset.GetClusterRoleBinding(context.Background(), ClusterRoleBindingInput{Name: "system-upgrade"})
 	if !k8serrors.IsNotFound(err) {
 		t.Errorf("expected not found after delete, got %v", err)
+	}
+}
+
+func TestIsIntermediateStep(t *testing.T) {
+	cases := []struct {
+		name   string
+		step   string
+		target string
+		want   bool
+	}{
+		{name: "leading v is insignificant", step: "v1.2.0", target: "1.2.0", want: false},
+		{name: "equal versions", step: "1.2.0", target: "1.2.0", want: false},
+		{name: "different versions", step: "1.1.0", target: "1.2.0", want: true},
+		{name: "unparseable equal strings", step: "latest", target: "latest", want: false},
+		{name: "unparseable different strings", step: "latest", target: "1.2.0", want: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isIntermediateStep(tc.step, tc.target); got != tc.want {
+				t.Errorf("isIntermediateStep(%q, %q) = %t, want %t", tc.step, tc.target, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPendingHookActions(t *testing.T) {
+	noop := func(context.Context, KubernetesClient, HelmChart, Release) error { return nil }
+	registered := map[string][]ChartHook{
+		"traefik":  {{TargetVersion: "28.0.0", PostUpgrade: noop, SkipIntermediateUpgrade: true}},
+		"longhorn": {{TargetVersion: "1.11.2", PostUpgrade: noop}, {TargetVersion: "1.12.2", PostUpgrade: noop}},
+		"vector":   {{TargetVersion: "0.60.0", PreUpgrade: noop}},
+	}
+
+	entries := map[string][]string{
+		"traefik":  {"28.0.0"},
+		"longhorn": {"1.11.2", "1.12.2"},
+		"vector":   {"0.60.0"},
+		"keda":     {"2.0.0"},
+	}
+	deployed := map[string]Release{
+		"traefik":  {Name: "traefik", Version: "43.1.0"},
+		"longhorn": {Name: "longhorn", Version: "1.11.2"},
+		"vector":   {Name: "vector", Version: "0.63.0"},
+	}
+
+	got := map[string]PendingHookAction{}
+	for _, decision := range pendingHookActions(entries, registered, deployed) {
+		got[decision.ReleaseName+"@"+decision.Version] = decision.Action
+		if decision.Action == PendingHookReplay && decision.Hook.PostUpgrade == nil {
+			t.Errorf("%s@%s is replayed without a hook", decision.ReleaseName, decision.Version)
+		}
+	}
+
+	want := map[string]PendingHookAction{
+		"traefik@28.0.0":  PendingHookReplay,
+		"longhorn@1.11.2": PendingHookReplay,
+		"longhorn@1.12.2": PendingHookHold,
+		"vector@0.60.0":   PendingHookDrop,
+		"keda@2.0.0":      PendingHookDrop,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("actions = %v, want %v", got, want)
+	}
+
+	t.Run("a release without a deployed revision is dropped", func(t *testing.T) {
+		decisions := pendingHookActions(map[string][]string{"traefik": {"28.0.0"}}, registered, map[string]Release{})
+		if len(decisions) != 1 || decisions[0].Action != PendingHookDrop {
+			t.Fatalf("expected a drop, got %+v", decisions)
+		}
+	})
+}
+
+func TestUpdatePendingHooks(t *testing.T) {
+	entries := []string{"1.11.2", "1.12.2", "1.13.0"}
+	results := map[string]error{
+		"1.11.2": nil,
+		"1.12.2": errors.New("boom"),
+	}
+
+	got := updatePendingHooks(entries, results)
+	want := []string{"1.12.2", "1.13.0"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("updatePendingHooks() = %v, want %v", got, want)
+	}
+
+	if got := addPendingHooks([]string{"1.11.2"}, []string{"1.11.2", "1.12.2"}); !reflect.DeepEqual(got, []string{"1.11.2", "1.12.2"}) {
+		t.Errorf("addPendingHooks() = %v", got)
+	}
+}
+
+func TestChartStepValues(t *testing.T) {
+	values := map[string]interface{}{"crds": map[string]interface{}{"enabled": true}}
+
+	same, err := chartStepValues(values, ChartUpgradeStep{Version: "1.0.0"})
+	if err != nil || !reflect.DeepEqual(same, values) {
+		t.Fatalf("expected the values unchanged, got %v, %v", same, err)
+	}
+
+	transformed, err := chartStepValues(values, ChartUpgradeStep{Version: "1.0.0", Values: certManagerLegacyCRDValues})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if _, ok := values["crds"]; !ok {
+		t.Errorf("the transform changed the shared values")
+	}
+	if transformed["installCRDs"] != true {
+		t.Errorf("unexpected transformed values: %v", transformed)
 	}
 }

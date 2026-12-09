@@ -85,6 +85,26 @@ func chartUpgradeSteps(plan ChartInstallPlan) []ChartUpgradeStep {
 	})
 }
 
+// chartStepValues returns the helm values for a step, applying the step's
+// values transform to a copy of values when it has one
+func chartStepValues(values map[string]interface{}, step ChartUpgradeStep) (map[string]interface{}, error) {
+	if step.Values == nil {
+		return values, nil
+	}
+	return step.Values(copyValues(values))
+}
+
+// isIntermediateStep reports whether a step installs a version other than the
+// target. Versions are compared by semver, so a leading v is insignificant,
+// falling back to string comparison when either version does not parse.
+func isIntermediateStep(stepVersion string, targetVersion string) bool {
+	comparison, err := compareChartVersions(stepVersion, targetVersion)
+	if err != nil {
+		return stepVersion != targetVersion
+	}
+	return comparison != 0
+}
+
 // copyValues deep copies helm values so a step's transform cannot change the
 // values used by other steps
 func copyValues(values map[string]interface{}) map[string]interface{} {

@@ -1,9 +1,13 @@
 package scheduler_k3s
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
+
+	helmchart "helm.sh/helm/v3/pkg/chart"
+	"helm.sh/helm/v3/pkg/release"
 )
 
 func TestKubeVersionSatisfied(t *testing.T) {
@@ -196,23 +200,43 @@ func TestCompareChartVersions(t *testing.T) {
 	}
 }
 
-// planFixture builds a PlanChartInstallsInput backed by in-memory state
-func planFixture(charts []HelmChart, clusterVersion string, installed map[string]Release, hookKubeVersions map[string]string) PlanChartInstallsInput {
+// fixtureChart builds a minimal loaded chart declaring kubeVersion
+func fixtureChart(name string, version string, kubeVersion string) *helmchart.Chart {
+	return &helmchart.Chart{
+		Metadata: &helmchart.Metadata{
+			APIVersion:  helmchart.APIVersionV2,
+			KubeVersion: kubeVersion,
+			Name:        name,
+			Version:     version,
+		},
+	}
+}
+
+// planFixture builds a PlanChartInstallsInput backed by in-memory state.
+// Charts load with the kubeVersion in kubeVersions keyed by name@version,
+// defaulting for the chart's pinned and fallback versions to the kubeVersion
+// dependencies.json lists for them.
+func planFixture(charts []HelmChart, clusterVersion string, installed map[string]Release, kubeVersions map[string]string) PlanChartInstallsInput {
 	return PlanChartInstallsInput{
 		Charts:         charts,
 		ClusterVersion: clusterVersion,
-		ChartKubeVersion: func(chart HelmChart, version string) (string, error) {
-			value, ok := hookKubeVersions[chart.ReleaseName+"@"+version]
-			if !ok {
-				return "", errors.New("unexpected chart lookup " + chart.ReleaseName + "@" + version)
+		LoadChart: func(chart HelmChart, version string) (*helmchart.Chart, error) {
+			if value, ok := kubeVersions[chart.ReleaseName+"@"+version]; ok {
+				return fixtureChart(chart.ReleaseName, version, value), nil
 			}
-			return value, nil
+			for _, candidate := range chartVersions(chart) {
+				if candidate.Version == version {
+					return fixtureChart(chart.ReleaseName, version, candidate.KubeVersion), nil
+				}
+			}
+			return nil, errors.New("unexpected chart lookup " + chart.ReleaseName + "@" + version)
 		},
-		Enabled: func(chart HelmChart, installedRevision Release) (ChartEnabledState, error) {
-			return resolveChartEnabled(chart, "", installedRevision.Name != "")
+		Enabled: func(chart HelmChart, deployedRevision Release) (ChartEnabledState, error) {
+			return resolveChartEnabled(chart, "", deployedRevision.Name != "")
 		},
-		InstalledRevision: func(chart HelmChart) (Release, error) {
-			return installed[chart.ReleaseName], nil
+		ReleaseState: func(chart HelmChart) (ReleaseState, error) {
+			revision := installed[chart.ReleaseName]
+			return ReleaseState{Deployed: revision, Latest: revision}, nil
 		},
 	}
 }
@@ -237,7 +261,7 @@ func TestPlanChartInstalls(t *testing.T) {
 			map[string]string{"stepped@1.1.0": ">=1.21.0-0"},
 		)
 
-		plans, err := planChartInstalls(input)
+		plans, err := planChartInstalls(context.Background(), input)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -260,7 +284,7 @@ func TestPlanChartInstalls(t *testing.T) {
 			map[string]string{"stepped@1.1.0": ">=1.31.0-0"},
 		)
 
-		plans, err := planChartInstalls(input)
+		plans, err := planChartInstalls(context.Background(), input)
 		if err == nil {
 			t.Fatalf("expected an error, got plans %+v", plans)
 		}
@@ -285,7 +309,7 @@ func TestPlanChartInstalls(t *testing.T) {
 			decisions = append(decisions, decision)
 		}
 
-		plans, err := planChartInstalls(input)
+		plans, err := planChartInstalls(context.Background(), input)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -300,7 +324,7 @@ func TestPlanChartInstalls(t *testing.T) {
 	t.Run("a fresh install does not look up intermediate versions", func(t *testing.T) {
 		input := planFixture([]HelmChart{stepped}, "v1.25.0", map[string]Release{}, nil)
 
-		plans, err := planChartInstalls(input)
+		plans, err := planChartInstalls(context.Background(), input)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -309,15 +333,216 @@ func TestPlanChartInstalls(t *testing.T) {
 		}
 	})
 
-	t.Run("installed revision errors are reported", func(t *testing.T) {
+	t.Run("release state errors are reported", func(t *testing.T) {
 		input := planFixture([]HelmChart{stepped}, "v1.25.0", nil, nil)
-		input.InstalledRevision = func(chart HelmChart) (Release, error) {
-			return Release{}, errors.New("boom")
+		input.ReleaseState = func(chart HelmChart) (ReleaseState, error) {
+			return ReleaseState{}, errors.New("boom")
 		}
 
-		if _, err := planChartInstalls(input); err == nil || !strings.Contains(err.Error(), "boom") {
+		if _, err := planChartInstalls(context.Background(), input); err == nil || !strings.Contains(err.Error(), "boom") {
 			t.Fatalf("expected the revision error, got %v", err)
 		}
 	})
 
+}
+
+func TestPlanChartInstallsReturnsSuccessfulPlansWithErrors(t *testing.T) {
+	good := HelmChart{ReleaseName: "good", ChartPath: "good", Version: "1.0.0", DefaultEnabled: true}
+	bad := HelmChart{ReleaseName: "bad", ChartPath: "bad", Version: "2.0.0", KubeVersion: ">=1.33.0-0", DefaultEnabled: true}
+
+	input := planFixture([]HelmChart{bad, good}, "v1.30.0", map[string]Release{}, nil)
+	plans, err := planChartInstalls(context.Background(), input)
+	if err == nil || !strings.Contains(err.Error(), "Chart bad requires Kubernetes >=1.33.0-0") {
+		t.Fatalf("expected the incompatible chart error, got %v", err)
+	}
+	if len(plans) != 1 || plans[0].Chart.ReleaseName != "good" {
+		t.Fatalf("expected the good chart to be planned, got %+v", plans)
+	}
+}
+
+func TestPlanChartInstallsReleaseState(t *testing.T) {
+	previous := ChartHooks
+	t.Cleanup(func() { ChartHooks = previous })
+
+	ChartHooks = map[string][]ChartHook{
+		"stepped": {makeHook("1.1.0"), makeHook("1.2.0")},
+	}
+	stepped := HelmChart{ReleaseName: "stepped", ChartPath: "stepped", Namespace: "stepped", Version: "1.2.0", DefaultEnabled: true}
+	kubeVersions := map[string]string{"stepped@1.1.0": ""}
+
+	t.Run("a failed newest revision is reinstalled at the target with hooks from the deployed version", func(t *testing.T) {
+		input := planFixture([]HelmChart{stepped}, "v1.30.0", nil, kubeVersions)
+		input.ReleaseState = func(chart HelmChart) (ReleaseState, error) {
+			return ReleaseState{
+				Deployed: Release{Name: "stepped", Version: "1.0.0", Status: release.StatusDeployed},
+				Latest:   Release{Name: "stepped", Version: "1.2.0", Status: release.StatusFailed},
+			}, nil
+		}
+
+		plans, err := planChartInstalls(context.Background(), input)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(plans) != 1 || plans[0].Target.Version != "1.2.0" || !equalStrings(versionsOf(plans[0].Hooks), []string{"1.1.0", "1.2.0"}) {
+			t.Fatalf("unexpected plans: %+v", plans)
+		}
+	})
+
+	t.Run("a failed newest revision at the target is reinstalled", func(t *testing.T) {
+		input := planFixture([]HelmChart{stepped}, "v1.30.0", nil, kubeVersions)
+		input.ReleaseState = func(chart HelmChart) (ReleaseState, error) {
+			return ReleaseState{
+				Deployed: Release{Name: "stepped", Version: "1.2.0", Status: release.StatusDeployed},
+				Latest:   Release{Name: "stepped", Version: "1.2.0", Status: release.StatusFailed},
+			}, nil
+		}
+
+		plans, err := planChartInstalls(context.Background(), input)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(plans) != 1 || len(plans[0].Hooks) != 0 {
+			t.Fatalf("expected a reinstall without hooks, got %+v", plans)
+		}
+	})
+
+	t.Run("a pending newest revision is a preflight error naming the rollback command", func(t *testing.T) {
+		input := planFixture([]HelmChart{stepped}, "v1.30.0", nil, kubeVersions)
+		input.ReleaseState = func(chart HelmChart) (ReleaseState, error) {
+			return ReleaseState{
+				Deployed: Release{Name: "stepped", Namespace: "stepped", Version: "1.0.0", Status: release.StatusDeployed},
+				Latest:   Release{Name: "stepped", Namespace: "stepped", Version: "1.2.0", Status: release.StatusPendingUpgrade},
+			}, nil
+		}
+
+		plans, err := planChartInstalls(context.Background(), input)
+		if err == nil || !strings.Contains(err.Error(), "helm -n stepped rollback stepped") {
+			t.Fatalf("expected the rollback hint, got %v", err)
+		}
+		if len(plans) != 0 {
+			t.Fatalf("expected no plans, got %+v", plans)
+		}
+	})
+}
+
+func TestPlanChartInstallsValidatesSchema(t *testing.T) {
+	schema := []byte(`{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["replicas"],
+  "properties": {"replicas": {"type": "integer"}}
+}`)
+	chart := HelmChart{ReleaseName: "schema", ChartPath: "schema", Version: "1.0.0", DefaultEnabled: true}
+	loadChart := func(defaults map[string]interface{}) func(chart HelmChart, version string) (*helmchart.Chart, error) {
+		return func(chart HelmChart, version string) (*helmchart.Chart, error) {
+			loaded := fixtureChart(chart.ReleaseName, version, "")
+			loaded.Schema = schema
+			loaded.Values = defaults
+			return loaded, nil
+		}
+	}
+
+	t.Run("values that do not match the schema fail preflight", func(t *testing.T) {
+		input := planFixture([]HelmChart{chart}, "v1.30.0", nil, nil)
+		input.LoadChart = loadChart(map[string]interface{}{"replicas": 1})
+		input.Values = func(chart HelmChart) (map[string]interface{}, error) {
+			return map[string]interface{}{"replicas": "two"}, nil
+		}
+
+		_, err := planChartInstalls(context.Background(), input)
+		if err == nil || !strings.Contains(err.Error(), "Values for schema@1.0.0 do not match the chart's schema") {
+			t.Fatalf("expected a schema error, got %v", err)
+		}
+	})
+
+	t.Run("a required field satisfied by the chart defaults passes", func(t *testing.T) {
+		input := planFixture([]HelmChart{chart}, "v1.30.0", nil, nil)
+		input.LoadChart = loadChart(map[string]interface{}{"replicas": 1})
+		input.Values = func(chart HelmChart) (map[string]interface{}, error) {
+			return map[string]interface{}{}, nil
+		}
+
+		plans, err := planChartInstalls(context.Background(), input)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(plans) != 1 {
+			t.Fatalf("expected a plan, got %+v", plans)
+		}
+	})
+}
+
+func TestPlanChartInstallsForcedNewerRelease(t *testing.T) {
+	chart := HelmChart{
+		ReleaseName:    "capped",
+		ChartPath:      "capped",
+		Version:        "3.0.0",
+		KubeVersion:    ">=1.33.0-0",
+		DefaultEnabled: true,
+		Fallbacks:      []HelmChartVersion{{Version: "2.0.0", KubeVersion: ">=1.29.0-0"}},
+	}
+	installed := map[string]Release{"capped": {Name: "capped", Version: "3.0.0"}}
+
+	t.Run("reinstalls at the deployed version when it supports the cluster", func(t *testing.T) {
+		input := planFixture([]HelmChart{chart}, "v1.30.0", installed, map[string]string{"capped@3.0.0": ">=1.29.0-0"})
+		input.ForceChartNames = []string{"capped"}
+
+		plans, err := planChartInstalls(context.Background(), input)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(plans) != 1 || plans[0].Target.Version != "3.0.0" {
+			t.Fatalf("expected a reinstall at 3.0.0, got %+v", plans)
+		}
+	})
+
+	t.Run("is a preflight error when the deployed version does not support the cluster", func(t *testing.T) {
+		input := planFixture([]HelmChart{chart}, "v1.30.0", installed, nil)
+		input.ForceChartNames = []string{"capped"}
+
+		_, err := planChartInstalls(context.Background(), input)
+		if err == nil || !strings.Contains(err.Error(), "--allow-downgrade") {
+			t.Fatalf("expected the allow-downgrade hint, got %v", err)
+		}
+	})
+
+	t.Run("moves down to the target with AllowDowngrade", func(t *testing.T) {
+		input := planFixture([]HelmChart{chart}, "v1.30.0", installed, nil)
+		input.ForceChartNames = []string{"capped"}
+		input.AllowDowngrade = true
+
+		plans, err := planChartInstalls(context.Background(), input)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(plans) != 1 || plans[0].Target.Version != "2.0.0" {
+			t.Fatalf("expected a downgrade to 2.0.0, got %+v", plans)
+		}
+	})
+}
+
+func TestPlanChartInstallsRunsHookPreflight(t *testing.T) {
+	previous := ChartHooks
+	t.Cleanup(func() { ChartHooks = previous })
+
+	calls := 0
+	ChartHooks = map[string][]ChartHook{
+		"checked": {{
+			TargetVersion: "1.1.0",
+			Preflight: func(ctx context.Context, clientset KubernetesClient, chart HelmChart, installedRevision Release) error {
+				calls++
+				return errors.New("not ready")
+			},
+		}},
+	}
+	chart := HelmChart{ReleaseName: "checked", ChartPath: "checked", Version: "1.1.0", DefaultEnabled: true}
+	input := planFixture([]HelmChart{chart}, "v1.30.0", map[string]Release{"checked": {Name: "checked", Version: "1.0.0"}}, nil)
+
+	_, err := planChartInstalls(context.Background(), input)
+	if err == nil || !strings.Contains(err.Error(), "not ready") {
+		t.Fatalf("expected the preflight error, got %v", err)
+	}
+	if calls != 1 {
+		t.Errorf("expected the preflight to run once, ran %d times", calls)
+	}
 }
