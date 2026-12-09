@@ -16,6 +16,7 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/utils/ptr"
 )
 
 func TestResolveClusterAddRole(t *testing.T) {
@@ -169,9 +170,9 @@ func removeNode(name string, remoteHost string, address string) *corev1.Node {
 
 // clusterRemoveFixture runs clusterRemove against the given nodes, returning
 // the ssh commands it ran, the nodes left and its error
-func clusterRemoveFixture(t *testing.T, nodes []*corev1.Node, input clusterRemoveInput) ([]string, []string, error) {
+func clusterRemoveFixture(t *testing.T, nodes []*corev1.Node, input clusterRemoveInput, extra ...runtime.Object) ([]string, []string, error) {
 	t.Helper()
-	objects := []runtime.Object{}
+	objects := append([]runtime.Object{}, extra...)
 	for _, node := range nodes {
 		objects = append(objects, node)
 	}
@@ -398,6 +399,68 @@ func TestAcquireInitializeLock(t *testing.T) {
 			t.Error("release did not release the lock")
 		}
 	})
+}
+
+func TestClusterRemoveUnpinnedHostPathVolumes(t *testing.T) {
+	unpinned := hostPathTestPV(nil)
+	pinned := hostPathTestPV(&corev1.VolumeNodeAffinity{})
+	pinned.Name = "pinned-data"
+	pinned.Spec.ClaimRef = &corev1.ObjectReference{Namespace: "default", Name: "pinned-data"}
+	onNode := hostPathTestPod("web-1", "old", corev1.PodRunning, "demo-data")
+	pinnedPod := hostPathTestPod("pinned-1", "old", corev1.PodRunning, "pinned-data")
+	elsewhere := hostPathTestPod("web-2", "other", corev1.PodRunning, "demo-data")
+	for _, pod := range []*corev1.Pod{&onNode, &pinnedPod, &elsewhere} {
+		pod.OwnerReferences = []metav1.OwnerReference{{Kind: "ReplicaSet", Name: "web", Controller: ptr.To(true)}}
+	}
+	nodes := func() []*corev1.Node {
+		return []*corev1.Node{removeNode("old", "ssh://root@node-a", "10.0.0.2"), removeNode("other", "ssh://root@node-b", "10.0.0.3")}
+	}
+
+	t.Run("is refused without --force before the node is changed", func(t *testing.T) {
+		commands, left, err := clusterRemoveFixture(t, nodes(), clusterRemoveInput{NodeName: "old"}, &unpinned, &onNode)
+		if err == nil || !strings.Contains(err.Error(), "pod default/web-1 mounts hostPath PersistentVolume demo-data") || !strings.Contains(err.Error(), "--force") || !strings.Contains(err.Error(), "Redeploy") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(left) != 2 || len(commands) != 1 || commands[0] == k3sUninstallScriptPath {
+			t.Errorf("commands = %v, left = %v", commands, left)
+		}
+	})
+
+	t.Run("is removed with a warning under --force", func(t *testing.T) {
+		_, left, err := clusterRemoveFixture(t, nodes(), clusterRemoveInput{NodeName: "old", Force: true}, &unpinned, &onNode)
+		if err != nil || len(left) != 1 || left[0] != "other" {
+			t.Errorf("err = %v, left = %v", err, left)
+		}
+	})
+
+	t.Run("pinned volumes and pods on other nodes do not block", func(t *testing.T) {
+		_, _, err := clusterRemoveFixture(t, nodes(), clusterRemoveInput{NodeName: "old"}, &unpinned, &pinned, &pinnedPod, &elsewhere)
+		if err != nil && strings.Contains(err.Error(), "hostPath") {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+}
+
+func TestNodeHostPathBlockers(t *testing.T) {
+	unpinned := hostPathTestPV(nil)
+	shared := hostPathTestPV(nil)
+	shared.Name = "shared-data"
+	shared.Spec.ClaimRef = &corev1.ObjectReference{Namespace: "default", Name: "shared-data"}
+	shared.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany}
+	pvs := []corev1.PersistentVolume{unpinned, shared}
+
+	running := hostPathTestPod("web-1", "old", corev1.PodRunning, "demo-data")
+	finished := hostPathTestPod("job-1", "old", corev1.PodSucceeded, "demo-data")
+	daemon := hostPathTestPod("ds-1", "old", corev1.PodRunning, "demo-data")
+	daemon.OwnerReferences = []metav1.OwnerReference{{Kind: "DaemonSet", Name: "ds", Controller: ptr.To(true)}}
+	sharedPod := hostPathTestPod("web-2", "old", corev1.PodRunning, "shared-data")
+	elsewhere := hostPathTestPod("web-3", "other", corev1.PodRunning, "demo-data")
+
+	got := nodeHostPathBlockers("old", []corev1.Pod{running, finished, daemon, sharedPod, elsewhere}, pvs)
+	want := []string{"pod default/web-1 mounts hostPath PersistentVolume demo-data"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("nodeHostPathBlockers = %q, want %q", got, want)
+	}
 }
 
 func TestValidateEnsureChartsFlags(t *testing.T) {

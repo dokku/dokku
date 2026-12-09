@@ -221,17 +221,18 @@ dokku scheduler-k3s:cluster:remove ip-10-0-0-2-abcdef1234
 The node is removed in the following order:
 
 1. The command checks over ssh, with the same host key and sudo settings as the uninstall, that `/usr/local/bin/k3s-uninstall.sh` can be run on the node. When the check fails, such as when the host is unreachable, its host key is unknown or sudo asks for a password, the command fails before the node is changed.
-2. The node is cordoned, so no new pods are scheduled on it.
-3. The node is drained: its pods are evicted, ignoring DaemonSet pods and deleting `emptyDir` data. The drain gives up after 5 minutes.
-4. The node is deleted from the cluster.
-5. k3s is uninstalled on the node over ssh.
-6. The node is deleted again, as a running k3s re-registers it until it is stopped.
+2. The command checks that no pod on the node mounts a hostPath PersistentVolume that is not pinned to a node, as the drain would start such a pod on another node with an empty directory. When one does, the command fails before the node is changed, naming each pod and PersistentVolume. Redeploy the app first, so that its volume is pinned to the node, or pass `--force` to remove the node anyway. See [persistent storage](/docs/advanced-usage/persistent-storage.md) for how hostPath volumes are pinned.
+3. The node is cordoned, so no new pods are scheduled on it.
+4. The node is drained: its pods are evicted, ignoring DaemonSet pods and deleting `emptyDir` data. The drain gives up after 5 minutes.
+5. The node is deleted from the cluster.
+6. k3s is uninstalled on the node over ssh.
+7. The node is deleted again, as a running k3s re-registers it until it is stopped.
 
 If the drain fails, such as when a PodDisruptionBudget does not allow a pod to be evicted or a pod has no controller, the node is uncordoned and the command fails, leaving the cluster as it was. A node that was already cordoned before the command stays cordoned. If the ssh uninstall fails, the command fails after the node was deleted. Clean up the host by hand, as the node may re-register itself, schedulable, until k3s is stopped there.
 
 The command refuses to remove a node whose `dokku.com/remote-host` annotation is shared with another node, as uninstalling k3s from the host would also remove the other node. It also refuses a node without the annotation, such as one left behind by a `scheduler-k3s:cluster:add` that failed or was interrupted after the node registered itself. With `--force`, both are removed from the cluster without the ssh uninstall, and k3s must be removed from the host by hand. The node of the Dokku host itself is never removed.
 
-A host that is no longer reachable, or whose pods cannot be drained, can be removed with the `--force` flag. This skips the ssh check, deletes pods rather than evicting them, including pods without a controller, so that a PodDisruptionBudget does not hold the drain, does not wait for pods that are already terminating, such as those on a `NotReady` node, continues when the drain fails, and skips the ssh uninstall. Stop k3s on the host if it is still running, as the node may otherwise re-register itself.
+A host that is no longer reachable, or whose pods cannot be drained, can be removed with the `--force` flag. This skips the ssh check, only warns about pods mounting hostPath PersistentVolumes that are not pinned to a node, deletes pods rather than evicting them, including pods without a controller, so that a PodDisruptionBudget does not hold the drain, does not wait for pods that are already terminating, such as those on a `NotReady` node, continues when the drain fails, and skips the ssh uninstall. Stop k3s on the host if it is still running, as the node may otherwise re-register itself.
 
 ```shell
 dokku scheduler-k3s:cluster:remove --force ip-10-0-0-2-abcdef1234

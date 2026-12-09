@@ -613,13 +613,7 @@ func drainBlockers(pdbs []policyv1.PodDisruptionBudget, pods []corev1.Pod, pvs [
 		return []string{}, []string{}
 	}
 
-	unpinnedClaims := map[string]string{}
-	for _, pv := range pvs {
-		if !hostPathPinnable(pv) {
-			continue
-		}
-		unpinnedClaims[pv.Spec.ClaimRef.Namespace+"/"+pv.Spec.ClaimRef.Name] = pv.Name
-	}
+	unpinnedClaims := unpinnedHostPathClaims(pvs)
 
 	pdbBlockers := []string{}
 	immediate := []string{}
@@ -636,13 +630,8 @@ func drainBlockers(pdbs []policyv1.PodDisruptionBudget, pods []corev1.Pod, pvs [
 		unscheduled := pod.Spec.NodeName == ""
 
 		if onBelowNode || unscheduled {
-			for _, volume := range pod.Spec.Volumes {
-				if volume.PersistentVolumeClaim == nil {
-					continue
-				}
-				if pvName, ok := unpinnedClaims[pod.Namespace+"/"+volume.PersistentVolumeClaim.ClaimName]; ok {
-					immediate = append(immediate, fmt.Sprintf("pod %s mounts hostPath PersistentVolume %s, which is not pinned to a node. Redeploy the app first", podName, pvName))
-				}
+			for _, pvName := range podUnpinnedHostPathVolumes(pod, unpinnedClaims) {
+				immediate = append(immediate, fmt.Sprintf("pod %s mounts hostPath PersistentVolume %s, which is not pinned to a node. Redeploy the app first", podName, pvName))
 			}
 		}
 
@@ -676,6 +665,35 @@ func drainBlockers(pdbs []policyv1.PodDisruptionBudget, pods []corev1.Pod, pvs [
 	sort.Strings(pdbBlockers)
 	sort.Strings(immediate)
 	return pdbBlockers, immediate
+}
+
+// unpinnedHostPathClaims returns the names of the hostPath PersistentVolumes
+// that are not yet pinned to a node, keyed by the namespace and name of their
+// claim
+func unpinnedHostPathClaims(pvs []corev1.PersistentVolume) map[string]string {
+	claims := map[string]string{}
+	for _, pv := range pvs {
+		if !hostPathPinnable(pv) {
+			continue
+		}
+		claims[pv.Spec.ClaimRef.Namespace+"/"+pv.Spec.ClaimRef.Name] = pv.Name
+	}
+	return claims
+}
+
+// podUnpinnedHostPathVolumes returns the names of the hostPath
+// PersistentVolumes in unpinnedClaims that a pod mounts
+func podUnpinnedHostPathVolumes(pod corev1.Pod, unpinnedClaims map[string]string) []string {
+	names := []string{}
+	for _, volume := range pod.Spec.Volumes {
+		if volume.PersistentVolumeClaim == nil {
+			continue
+		}
+		if pvName, ok := unpinnedClaims[pod.Namespace+"/"+volume.PersistentVolumeClaim.ClaimName]; ok {
+			names = append(names, pvName)
+		}
+	}
+	return names
 }
 
 // drainTrafficWarning is shown when drain mode is on, as evicting the

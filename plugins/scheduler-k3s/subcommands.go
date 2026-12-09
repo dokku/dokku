@@ -1582,8 +1582,13 @@ func clusterRemove(ctx context.Context, clientset KubernetesClient, input cluste
 }
 
 // drainAndDeleteNode drains a node and deletes it from the cluster. A forced
-// removal continues when the drain fails.
+// removal continues when the drain fails, and when pods on the node mount
+// hostPath PersistentVolumes that are not pinned to it.
 func drainAndDeleteNode(ctx context.Context, clientset KubernetesClient, nodeName string, force bool) error {
+	if err := checkNodeHostPathVolumes(ctx, clientset, nodeName, force); err != nil {
+		return err
+	}
+
 	common.LogVerboseQuiet("Cordoning and draining node")
 	err := clientset.DrainNode(ctx, clusterRemoveDrainInput(nodeName, force))
 	if err != nil {
@@ -1598,6 +1603,72 @@ func drainAndDeleteNode(ctx context.Context, clientset KubernetesClient, nodeNam
 		return fmt.Errorf("Unable to delete node: %w", err)
 	}
 	return nil
+}
+
+// checkNodeHostPathVolumes refuses to remove a node, unless force is set, while
+// pods on it mount hostPath PersistentVolumes that are not pinned to a node,
+// as a drain would start those pods on another node with an empty directory.
+// A forced removal warns instead.
+func checkNodeHostPathVolumes(ctx context.Context, clientset KubernetesClient, nodeName string, force bool) error {
+	common.LogVerboseQuiet("Checking for unpinned hostPath volumes on node")
+	pods, err := clientset.ListPods(ctx, ListPodsInput{})
+	if err != nil {
+		err = fmt.Errorf("Unable to list pods: %w", err)
+	}
+	var pvs []corev1.PersistentVolume
+	if err == nil {
+		pvs, err = clientset.ListPersistentVolumes(ctx)
+		if err != nil {
+			err = fmt.Errorf("Unable to list persistent volumes: %w", err)
+		}
+	}
+	if err != nil {
+		if !force {
+			return fmt.Errorf("Unable to check node %s for unpinned hostPath volumes, pass --force to remove it anyway: %w", nodeName, err)
+		}
+		common.LogWarn(fmt.Sprintf("Unable to check node %s for unpinned hostPath volumes, continuing due to --force: %v", nodeName, err))
+		return nil
+	}
+
+	blockers := nodeHostPathBlockers(nodeName, pods, pvs)
+	if len(blockers) == 0 {
+		return nil
+	}
+
+	if !force {
+		return fmt.Errorf("Pods on node %s mount hostPath PersistentVolumes that are not pinned to a node, so draining the node would start them on another node with an empty directory:\n  %s\nRedeploy the apps first so their volumes are pinned to the node, or pass --force to remove the node anyway", nodeName, strings.Join(blockers, "\n  "))
+	}
+	common.LogWarn(fmt.Sprintf("Pods on node %s mount hostPath PersistentVolumes that are not pinned to a node, and will start on another node with an empty directory, continuing due to --force:\n  %s", nodeName, strings.Join(blockers, "\n  ")))
+	return nil
+}
+
+// nodeHostPathBlockers returns a line for each hostPath PersistentVolume that
+// is not pinned to a node and is mounted by a pod on the node that a drain
+// evicts, skipping finished pods, mirror pods and DaemonSet pods
+func nodeHostPathBlockers(nodeName string, pods []corev1.Pod, pvs []corev1.PersistentVolume) []string {
+	unpinnedClaims := unpinnedHostPathClaims(pvs)
+	blockers := []string{}
+	if len(unpinnedClaims) == 0 {
+		return blockers
+	}
+
+	for _, pod := range pods {
+		if pod.Spec.NodeName != nodeName || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+			continue
+		}
+		if _, mirror := pod.Annotations[corev1.MirrorPodAnnotationKey]; mirror {
+			continue
+		}
+		if controller := metav1.GetControllerOf(&pod); controller != nil && controller.Kind == "DaemonSet" {
+			continue
+		}
+
+		for _, pvName := range podUnpinnedHostPathVolumes(pod, unpinnedClaims) {
+			blockers = append(blockers, fmt.Sprintf("pod %s/%s mounts hostPath PersistentVolume %s", pod.Namespace, pod.Name, pvName))
+		}
+	}
+	sort.Strings(blockers)
+	return blockers
 }
 
 // nodesSharingRemoteHost returns the names of the nodes other than nodeName
