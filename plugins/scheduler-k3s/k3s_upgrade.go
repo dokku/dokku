@@ -605,7 +605,7 @@ func drainBlockers(pdbs []policyv1.PodDisruptionBudget, pods []corev1.Pod, pvs [
 				continue
 			}
 			selector, err := metav1.LabelSelectorAsSelector(pdb.Spec.Selector)
-			if err != nil || selector.Empty() || !selector.Matches(labels.Set(pod.Labels)) {
+			if err != nil || !selector.Matches(labels.Set(pod.Labels)) {
 				continue
 			}
 			pdbBlockers = append(pdbBlockers, fmt.Sprintf("PodDisruptionBudget %s/%s allows no disruptions of pod %s on node %s", pdb.Namespace, pdb.Name, podName, pod.Spec.NodeName))
@@ -1380,10 +1380,15 @@ func checkStepBuildMonths(ctx context.Context, checker versionChecker, nodeVersi
 }
 
 // isRetryableUpgradeError reports whether an error reading the cluster during
-// an upgrade wait is retried: transport errors, 429 and 5xx responses, and a
-// missing Plan CRD, which all happen while the API server restarts
+// an upgrade wait is retried: transport errors, a per-call timeout, 429 and
+// 5xx responses, and a missing Plan CRD, which all happen while the API server
+// restarts. A cancelled context, as a signal leaves the command's context, is
+// not retried.
 func isRetryableUpgradeError(err error) bool {
 	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) {
 		return false
 	}
 	if errors.Is(err, errPlanCRDNotFound) {
@@ -1396,6 +1401,14 @@ func isRetryableUpgradeError(err error) bool {
 		return code == http.StatusTooManyRequests || code >= 500
 	}
 	return true
+}
+
+// withUpgradeCallTimeout runs a single cluster call with its own context,
+// bounded by upgradeCallTimeout
+func withUpgradeCallTimeout(ctx context.Context, call func(ctx context.Context) error) error {
+	callCtx, cancel := context.WithTimeout(ctx, upgradeCallTimeout)
+	defer cancel()
+	return call(callCtx)
 }
 
 // waitUntil evaluates cond until it returns true or an error, or the
@@ -1766,7 +1779,9 @@ func removeUpgradeLabels(ctx context.Context, clientset KubernetesClient, nodes 
 		if _, ok := node.Labels[upgradeNodeLabel]; !ok {
 			continue
 		}
-		err := clientset.RemoveNodeLabel(ctx, RemoveNodeMetadataInput{Name: node.Name, Key: upgradeNodeLabel})
+		err := withUpgradeCallTimeout(ctx, func(ctx context.Context) error {
+			return clientset.RemoveNodeLabel(ctx, RemoveNodeMetadataInput{Name: node.Name, Key: upgradeNodeLabel})
+		})
 		if err != nil && !k8serrors.IsNotFound(err) {
 			return fmt.Errorf("Unable to remove the %s label from node %s: %w", upgradeNodeLabel, node.Name, err)
 		}
@@ -1885,7 +1900,7 @@ func runK3sUpgrade(ctx context.Context, input UpgradeInput) error {
 
 	run := &k3sUpgradeRun{
 		cache:        newChartCache(),
-		checker:      newVersionChecker(),
+		checker:      newCachingVersionChecker(newVersionChecker()),
 		clientset:    clientset,
 		ingressClass: getComputedIngressClass(),
 		input:        input,
@@ -2299,6 +2314,9 @@ func (r *k3sUpgradeRun) settleEarlierWork(ctx context.Context, settle bool, exem
 		callCtx, cancel := context.WithTimeout(ctx, upgradeCallTimeout)
 		state, err = listUpgradeState(callCtx, r.clientset)
 		cancel()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return false, r.restoreSUC(ctxErr)
+		}
 		if err != nil && !isRetryableUpgradeError(err) {
 			return false, r.restoreSUC(err)
 		}
@@ -2317,7 +2335,7 @@ func (r *k3sUpgradeRun) settleEarlierWork(ctx context.Context, settle bool, exem
 
 		common.LogVerbose("The earlier upgrade changed while system-upgrade-controller was stopping, waiting again")
 		if err := r.startSUC(ctx); err != nil {
-			return false, err
+			return false, r.restoreSUC(err)
 		}
 		if r.input.NoWait {
 			return true, nil
@@ -2330,7 +2348,7 @@ func (r *k3sUpgradeRun) settleEarlierWork(ctx context.Context, settle bool, exem
 	}
 
 	if err := r.startSUC(ctx); err != nil {
-		return false, err
+		return false, r.restoreSUC(err)
 	}
 	return false, r.applyManifests(ctx)
 }
@@ -2350,12 +2368,11 @@ func (r *k3sUpgradeRun) checkSUCStopped(ctx context.Context) error {
 
 // cleanUpSettled uncordons the nodes failed or deleted Jobs left cordoned,
 // removes the upgrade label, deletes failed Jobs and every dokku Plan, and
-// waits until they are gone, while system-upgrade-controller is stopped
+// waits until they are gone, while system-upgrade-controller is stopped. Each
+// cluster call has its own upgradeCallTimeout, while the waits are bounded by
+// the run's deadline.
 func (r *k3sUpgradeRun) cleanUpSettled(ctx context.Context, state upgradeState) error {
-	callCtx, cancel := context.WithDeadline(ctx, r.deadline)
-	defer cancel()
-
-	if err := r.checkSUCStopped(callCtx); err != nil {
+	if err := withUpgradeCallTimeout(ctx, r.checkSUCStopped); err != nil {
 		return err
 	}
 	current := currentUpgradeJobs(state.Plans, state.Jobs)
@@ -2363,21 +2380,25 @@ func (r *k3sUpgradeRun) cleanUpSettled(ctx context.Context, state upgradeState) 
 	strandedSet := map[string]bool{}
 	for _, name := range stranded {
 		strandedSet[name] = true
-		err := r.clientset.AnnotateNode(callCtx, AnnotateNodeInput{Name: name, Key: upgradeUncordonAnnotation, Value: "true"})
+		err := withUpgradeCallTimeout(ctx, func(ctx context.Context) error {
+			return r.clientset.AnnotateNode(ctx, AnnotateNodeInput{Name: name, Key: upgradeUncordonAnnotation, Value: "true"})
+		})
 		if err != nil && !k8serrors.IsNotFound(err) {
 			return fmt.Errorf("Unable to annotate node %s: %w", name, err)
 		}
 	}
 
-	if err := r.checkSUCStopped(callCtx); err != nil {
+	if err := withUpgradeCallTimeout(ctx, r.checkSUCStopped); err != nil {
 		return err
 	}
-	if err := removeUpgradeLabels(callCtx, r.clientset, state.Nodes); err != nil {
+	if err := removeUpgradeLabels(ctx, r.clientset, state.Nodes); err != nil {
 		return err
 	}
 	for _, name := range stranded {
 		common.LogVerbose(fmt.Sprintf("Uncordoning node %s, left cordoned by an earlier upgrade", name))
-		err := r.clientset.UncordonNode(callCtx, UncordonNodeInput{Name: name, ClearAnnotation: upgradeUncordonAnnotation})
+		err := withUpgradeCallTimeout(ctx, func(ctx context.Context) error {
+			return r.clientset.UncordonNode(ctx, UncordonNodeInput{Name: name, ClearAnnotation: upgradeUncordonAnnotation})
+		})
 		if err != nil && !k8serrors.IsNotFound(err) {
 			return fmt.Errorf("Unable to uncordon node %s: %w", name, err)
 		}
@@ -2389,7 +2410,9 @@ func (r *k3sUpgradeRun) cleanUpSettled(ctx context.Context, state upgradeState) 
 		if _, ok := node.Annotations[upgradeUncordonAnnotation]; !ok {
 			continue
 		}
-		err := r.clientset.RemoveNodeAnnotation(callCtx, RemoveNodeMetadataInput{Name: node.Name, Key: upgradeUncordonAnnotation})
+		err := withUpgradeCallTimeout(ctx, func(ctx context.Context) error {
+			return r.clientset.RemoveNodeAnnotation(ctx, RemoveNodeMetadataInput{Name: node.Name, Key: upgradeUncordonAnnotation})
+		})
 		if err != nil && !k8serrors.IsNotFound(err) {
 			return fmt.Errorf("Unable to remove the %s annotation from node %s: %w", upgradeUncordonAnnotation, node.Name, err)
 		}
@@ -2397,18 +2420,23 @@ func (r *k3sUpgradeRun) cleanUpSettled(ctx context.Context, state upgradeState) 
 
 	deleted := []string{}
 	for _, job := range failedUpgradeJobs(current) {
-		err := r.clientset.DeleteJob(callCtx, DeleteJobInput{Name: job.Name, Namespace: upgradeNamespace})
+		err := withUpgradeCallTimeout(ctx, func(ctx context.Context) error {
+			return r.clientset.DeleteJob(ctx, DeleteJobInput{Name: job.Name, Namespace: upgradeNamespace})
+		})
 		if err != nil && !k8serrors.IsNotFound(err) {
 			return fmt.Errorf("Unable to delete failed upgrade job %s: %w", job.Name, err)
 		}
 		deleted = append(deleted, job.Name)
 	}
 
-	if err := r.checkSUCStopped(callCtx); err != nil {
+	if err := withUpgradeCallTimeout(ctx, r.checkSUCStopped); err != nil {
 		return err
 	}
 	for _, plan := range dokkuUpgradePlans(state.Plans) {
-		if err := r.clientset.DeleteUpgradePlan(callCtx, plan.Name); err != nil {
+		err := withUpgradeCallTimeout(ctx, func(ctx context.Context) error {
+			return r.clientset.DeleteUpgradePlan(ctx, plan.Name)
+		})
+		if err != nil {
 			return err
 		}
 	}

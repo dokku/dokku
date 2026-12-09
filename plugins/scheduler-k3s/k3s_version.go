@@ -161,6 +161,86 @@ func newVersionChecker() versionChecker {
 	return githubVersionChecker{Token: os.Getenv("GITHUB_TOKEN")}
 }
 
+// cachingVersionChecker wraps a versionChecker for a single run, keeping the
+// k3s release list once it is fetched and every publish date already read, so
+// that validating an upgrade again does not repeat GitHub API calls. A
+// version's publish date is taken from the release list when the list was
+// fetched, and is only read on its own when the list does not hold it.
+type cachingVersionChecker struct {
+	// checker is the wrapped versionChecker
+	checker versionChecker
+
+	// listed is whether the release list was fetched
+	listed bool
+
+	// published maps each k3s version to when its release was published
+	published map[string]time.Time
+
+	// releases is the release list, once fetched
+	releases []k3sRelease
+}
+
+// newCachingVersionChecker returns a cachingVersionChecker wrapping checker
+func newCachingVersionChecker(checker versionChecker) *cachingVersionChecker {
+	return &cachingVersionChecker{
+		checker:   checker,
+		published: map[string]time.Time{},
+	}
+}
+
+// K3sReleaseExists returns an error when the k3s release does not exist or
+// cannot be checked
+func (c *cachingVersionChecker) K3sReleaseExists(ctx context.Context, version string) error {
+	return c.checker.K3sReleaseExists(ctx, version)
+}
+
+// UpgradeImageExists returns an error when the rancher/k3s-upgrade image tag
+// for the version does not exist or cannot be checked
+func (c *cachingVersionChecker) UpgradeImageExists(ctx context.Context, version string) error {
+	return c.checker.UpgradeImageExists(ctx, version)
+}
+
+// ListReleases returns every k3s release published on GitHub, fetching the
+// list only once, and records each release's publish date
+func (c *cachingVersionChecker) ListReleases(ctx context.Context) ([]k3sRelease, error) {
+	if c.listed {
+		return c.releases, nil
+	}
+
+	releases, err := c.checker.ListReleases(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	c.releases = releases
+	c.listed = true
+	for _, release := range releases {
+		if release.Published.IsZero() {
+			continue
+		}
+		if _, ok := c.published[release.Tag]; !ok {
+			c.published[release.Tag] = release.Published
+		}
+	}
+	return releases, nil
+}
+
+// ReleasePublished returns when the GitHub release of a k3s version was
+// published, reading it only when neither the release list nor an earlier
+// lookup holds it
+func (c *cachingVersionChecker) ReleasePublished(ctx context.Context, version string) (time.Time, error) {
+	if published, ok := c.published[version]; ok {
+		return published, nil
+	}
+
+	published, err := c.checker.ReleasePublished(ctx, version)
+	if err != nil {
+		return time.Time{}, err
+	}
+	c.published[version] = published
+	return published, nil
+}
+
 // httpClient returns the http client used for each check
 func (c githubVersionChecker) httpClient() *http.Client {
 	if c.Client != nil {

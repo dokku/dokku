@@ -273,6 +273,63 @@ func TestK3sUpgradeSteps(t *testing.T) {
 	})
 }
 
+func TestIsRetryableUpgradeError(t *testing.T) {
+	gr := schema.GroupResource{Group: "", Resource: "nodes"}
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "nil", err: nil, want: false},
+		{name: "a cancelled context", err: fmt.Errorf("list: %w", context.Canceled), want: false},
+		{name: "a per-call timeout", err: fmt.Errorf("list: %w", context.DeadlineExceeded), want: true},
+		{name: "a missing Plan CRD", err: errPlanCRDNotFound, want: true},
+		{name: "a 5xx response", err: k8serrors.NewInternalError(errors.New("restarting")), want: true},
+		{name: "a 403 response", err: k8serrors.NewForbidden(gr, "", errors.New("denied")), want: false},
+		{name: "a transport error", err: errors.New("connection refused"), want: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isRetryableUpgradeError(tc.err); got != tc.want {
+				t.Errorf("isRetryableUpgradeError(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCheckStepBuildMonthsUsesReleaseList(t *testing.T) {
+	month := func(year int, m time.Month) time.Time {
+		return time.Date(year, m, 15, 0, 0, 0, 0, time.UTC)
+	}
+	fake := &fakeVersionChecker{
+		releases: []k3sRelease{
+			{Tag: "v1.34.5+k3s1", Published: month(2026, time.August)},
+			{Tag: "v1.35.9+k3s1", Published: month(2026, time.October)},
+			{Tag: testTarget, Published: month(2026, time.November)},
+		},
+		published: map[string]time.Time{
+			"v1.33.1+k3s1": month(2026, time.July),
+		},
+	}
+	checker := newCachingVersionChecker(fake)
+
+	for i := 0; i < 2; i++ {
+		if _, err := checker.ListReleases(context.Background()); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		nodeVersions := []NodeVersion{{Name: "a", Version: "v1.34.5+k3s1"}, {Name: "b", Version: "v1.33.1+k3s1"}}
+		if err := checkStepBuildMonths(context.Background(), checker, nodeVersions, []string{"v1.35.9+k3s1", testTarget}, false); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+
+	want := []string{"releases", "published:v1.33.1+k3s1"}
+	if !equalStrings(fake.calls, want) {
+		t.Errorf("calls = %v, want %v", fake.calls, want)
+	}
+}
+
 func TestCheckStepBuildMonths(t *testing.T) {
 	month := func(year int, month time.Month) time.Time {
 		return time.Date(year, month, 15, 0, 0, 0, 0, time.UTC)
@@ -1143,6 +1200,26 @@ func TestDrainBlockers(t *testing.T) {
 		_, immediate := drainBlockers(nil, []corev1.Pod{pod}, nil, nodes, testTarget)
 		if len(immediate) != 1 || !strings.Contains(immediate[0], "no controller") {
 			t.Errorf("immediate = %v", immediate)
+		}
+	})
+
+	t.Run("a blocking PDB with an empty selector selects every pod in its namespace", func(t *testing.T) {
+		nodes, pod := drainFixture()
+		budget := pdb(0)
+		budget.Spec.Selector = &metav1.LabelSelector{}
+		blockers, _ := drainBlockers([]policyv1.PodDisruptionBudget{budget}, []corev1.Pod{pod}, nil, nodes, testTarget)
+		if len(blockers) != 1 || !strings.Contains(blockers[0], "apps/web") {
+			t.Errorf("blockers = %v", blockers)
+		}
+	})
+
+	t.Run("a blocking PDB without a selector is ignored", func(t *testing.T) {
+		nodes, pod := drainFixture()
+		budget := pdb(0)
+		budget.Spec.Selector = nil
+		blockers, _ := drainBlockers([]policyv1.PodDisruptionBudget{budget}, []corev1.Pod{pod}, nil, nodes, testTarget)
+		if len(blockers) != 0 {
+			t.Errorf("blockers = %v", blockers)
 		}
 	})
 
