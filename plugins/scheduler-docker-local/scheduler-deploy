@@ -52,6 +52,7 @@ trigger-scheduler-docker-local-scheduler-deploy() {
   local line
   local PROC_TYPE
   local PROC_COUNT
+  local PROC_CMD WEB_COUNT=""
   while read -r line || [[ -n "$line" ]]; do
     local PROC_TYPE=${line%%=*}
     local PROC_COUNT=${line#*=}
@@ -60,7 +61,9 @@ trigger-scheduler-docker-local-scheduler-deploy() {
       continue
     fi
 
-    local PROC_CMD=$(plugn trigger procfile-get-command "$APP" "$PROC_TYPE" "5000" 2>/dev/null || echo '')
+    if ! PROC_CMD=$(plugn trigger procfile-get-command "$APP" "$PROC_TYPE" "5000"); then
+      dokku_log_fail "Unable to read the Procfile command for $PROC_TYPE"
+    fi
     if [[ "$PROCFILE_EXISTS" == true ]] && [[ "$PROC_CMD" == "" ]]; then
       dokku_log_warn "Skipping $PROC_TYPE as it is missing from the current Procfile"
       continue
@@ -71,8 +74,12 @@ trigger-scheduler-docker-local-scheduler-deploy() {
       continue
     fi
 
-    DOKKU_NETWORK_BIND_ALL="$DOKKU_NETWORK_BIND_ALL" DOKKU_HEROKUISH="$DOKKU_HEROKUISH" DOKKU_CNB="$DOKKU_CNB" DOCKER_RUN_LABEL_ARGS="$DOCKER_RUN_LABEL_ARGS" DOKKU_START_CMD="$DOKKU_START_CMD" DOCKER_STOP_TIME_ARG="$DOCKER_STOP_TIME_ARG" "$PLUGIN_AVAILABLE_PATH/scheduler-docker-local/bin/scheduler-deploy-process" "$APP" "$IMAGE_SOURCE_TYPE" "$IMAGE" "$IMAGE_TAG" "$PROC_TYPE" "$PROC_COUNT"
+    WEB_COUNT="$PROC_COUNT"
   done < <(plugn trigger ps-current-scale "$APP")
+
+  if [[ -n "$WEB_COUNT" ]]; then
+    DOKKU_NETWORK_BIND_ALL="$DOKKU_NETWORK_BIND_ALL" DOKKU_HEROKUISH="$DOKKU_HEROKUISH" DOKKU_CNB="$DOKKU_CNB" DOCKER_RUN_LABEL_ARGS="$DOCKER_RUN_LABEL_ARGS" DOKKU_START_CMD="$DOKKU_START_CMD" DOCKER_STOP_TIME_ARG="$DOCKER_STOP_TIME_ARG" "$PLUGIN_AVAILABLE_PATH/scheduler-docker-local/bin/scheduler-deploy-process" "$APP" "$IMAGE_SOURCE_TYPE" "$IMAGE" "$IMAGE_TAG" web "$WEB_COUNT"
+  fi
 
   PARALLEL_DEPLOY_COUNT="$(fn-scheduler-docker-local-computed-parallel-schedule-count "$APP")"
 
