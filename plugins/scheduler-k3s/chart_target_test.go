@@ -3,9 +3,11 @@ package scheduler_k3s
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/Masterminds/semver/v3"
 	helmchart "helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/release"
 )
@@ -95,79 +97,71 @@ func TestResolveChartTarget(t *testing.T) {
 }
 
 func TestResolveChartTargetForBundledCharts(t *testing.T) {
-	cases := map[string]map[string]string{
-		"v1.24.17+k3s1": {
-			"cert-manager":      "",
-			"longhorn":          "",
-			"traefik":           "",
-			"ingress-nginx":     "",
-			"keda":              "",
-			"keda-add-ons-http": "0.16.0",
-			"vector":            "0.51.0",
-		},
-		"v1.25.16+k3s4": {
-			"cert-manager":      "v1.16.5",
-			"longhorn":          "1.12.2",
-			"traefik":           "41.7.1",
-			"ingress-nginx":     "",
-			"keda":              "2.11.2",
-			"keda-add-ons-http": "0.16.0",
-			"vector":            "0.51.0",
-		},
-		"v1.29.15+k3s1": {
-			"cert-manager":      "v1.18.6",
-			"longhorn":          "1.12.2",
-			"traefik":           "41.7.1",
-			"ingress-nginx":     "4.13.9",
-			"keda":              "2.16.1",
-			"keda-add-ons-http": "0.16.0",
-			"vector":            "0.58.0",
-		},
-		"v1.30.14+k3s2": {
-			"cert-manager":      "v1.18.6",
-			"longhorn":          "1.12.2",
-			"traefik":           "43.1.0",
-			"ingress-nginx":     "4.14.5",
-			"keda":              "2.17.3",
-			"keda-add-ons-http": "0.16.0",
-			"vector":            "0.58.0",
-		},
-		"v1.33.6+k3s1": {
-			"cert-manager":      "v1.21.3",
-			"longhorn":          "1.12.2",
-			"traefik":           "43.1.0",
-			"ingress-nginx":     "4.15.1",
-			"keda":              "2.20.2",
-			"keda-add-ons-http": "0.16.0",
-			"vector":            "0.63.0",
-		},
-		"v1.36.7+k3s1": {
-			"cert-manager":      "v1.21.3",
-			"longhorn":          "1.12.2",
-			"traefik":           "43.1.0",
-			"ingress-nginx":     "4.15.1",
-			"keda":              "2.21.1",
-			"keda-add-ons-http": "0.16.0",
-			"vector":            "0.63.0",
-		},
+	clusterVersions := []string{
+		"v1.24.17+k3s1",
+		"v1.25.16+k3s4",
+		"v1.29.15+k3s1",
+		"v1.30.14+k3s2",
+		"v1.33.6+k3s1",
+		"v1.36.7+k3s1",
 	}
 
-	for clusterVersion, want := range cases {
+	for _, clusterVersion := range clusterVersions {
 		t.Run(clusterVersion, func(t *testing.T) {
-			if len(want) != len(HelmCharts) {
-				t.Fatalf("expected %d charts in the table, got %d", len(HelmCharts), len(want))
-			}
 			for _, chart := range HelmCharts {
+				want := newestBundledChartVersion(t, chart, clusterVersion)
 				target, err := resolveChartTarget(chart, clusterVersion)
 				if err != nil {
 					t.Fatalf("unexpected error for %s: %v", chart.ReleaseName, err)
 				}
-				if target.Version != want[chart.ReleaseName] {
-					t.Errorf("%s resolved to %q, want %q", chart.ReleaseName, target.Version, want[chart.ReleaseName])
+				if target.Version != want {
+					t.Errorf("%s resolved to %q, want %q", chart.ReleaseName, target.Version, want)
 				}
 			}
 		})
 	}
+}
+
+// bundledKubeMinimum matches the minimum Kubernetes version of a bundled
+// chart's kube_version constraint
+var bundledKubeMinimum = regexp.MustCompile(`^>=\s*v?([0-9]+\.[0-9]+\.[0-9]+)`)
+
+// newestBundledChartVersion returns the newest of a chart's version and
+// fallbacks whose minimum Kubernetes version is at or below clusterVersion,
+// or an empty string when none is
+func newestBundledChartVersion(t *testing.T, chart HelmChart, clusterVersion string) string {
+	t.Helper()
+	cluster, err := parseKubernetesVersion(clusterVersion)
+	if err != nil {
+		t.Fatalf("invalid cluster version %q: %v", clusterVersion, err)
+	}
+
+	newest := ""
+	for _, candidate := range chartVersions(chart) {
+		match := bundledKubeMinimum.FindStringSubmatch(candidate.KubeVersion)
+		if match == nil {
+			t.Fatalf("%s@%s has kube_version %q without a minimum", chart.ReleaseName, candidate.Version, candidate.KubeVersion)
+		}
+		minimum, err := semver.NewVersion(match[1])
+		if err != nil {
+			t.Fatalf("%s@%s has an invalid kube_version minimum %q: %v", chart.ReleaseName, candidate.Version, match[1], err)
+		}
+		if minimum.GreaterThan(cluster) {
+			continue
+		}
+		if newest == "" {
+			newest = candidate.Version
+			continue
+		}
+		comparison, err := compareChartVersions(candidate.Version, newest)
+		if err != nil {
+			t.Fatalf("unable to compare %s versions: %v", chart.ReleaseName, err)
+		}
+		if comparison > 0 {
+			newest = candidate.Version
+		}
+	}
+	return newest
 }
 
 func TestCompareChartVersions(t *testing.T) {

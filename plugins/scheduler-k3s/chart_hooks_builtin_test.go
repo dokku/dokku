@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/Masterminds/semver/v3"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -454,4 +455,49 @@ func TestRecreateLonghornWebhooksForECCA(t *testing.T) {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	})
+}
+
+// TestChartStepHooksCoverPinnedVersions fails a bump of cert-manager or
+// longhorn to a new minor until its step hook is added: cert-manager only
+// supports upgrading one minor at a time, so it needs a step at the minor just
+// below the pinned version, and longhorn needs a step in the pinned minor so
+// that upgrades wait for longhorn to finish
+func TestChartStepHooksCoverPinnedVersions(t *testing.T) {
+	cases := map[string]int64{
+		"cert-manager": -1,
+		"longhorn":     0,
+	}
+
+	for releaseName, minorOffset := range cases {
+		var pinned *semver.Version
+		for _, chart := range HelmCharts {
+			if chart.ReleaseName != releaseName {
+				continue
+			}
+			version, err := semver.NewVersion(chart.Version)
+			if err != nil {
+				t.Fatalf("invalid %s version %q: %v", releaseName, chart.Version, err)
+			}
+			pinned = version
+		}
+		if pinned == nil {
+			t.Fatalf("%s is not a bundled chart", releaseName)
+		}
+
+		wantMajor := pinned.Major()
+		wantMinor := int64(pinned.Minor()) + minorOffset
+		found := false
+		for _, hook := range ChartHooks[releaseName] {
+			version, err := semver.NewVersion(hook.TargetVersion)
+			if err != nil {
+				t.Fatalf("invalid %s hook version %q: %v", releaseName, hook.TargetVersion, err)
+			}
+			if version.Major() == wantMajor && int64(version.Minor()) == wantMinor {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s is pinned at %s but has no step hook for %d.%d in chart_hooks_builtin.go", releaseName, pinned.Original(), wantMajor, wantMinor)
+		}
+	}
 }
