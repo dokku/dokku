@@ -108,6 +108,14 @@ var (
 
 	// upgradeRestoreTimeout bounds restoring system-upgrade-controller after an error
 	upgradeRestoreTimeout = 2 * time.Minute
+
+	// sucDefaultJobActiveDeadline is the Job deadline the bundled
+	// system-upgrade-controller ConfigMap sets for Plans that do not set one
+	sucDefaultJobActiveDeadline = 900 * time.Second
+
+	// upgradePostSettleMinimum is the least time each wait after the settle
+	// wait is allowed, even when the settle wait used up the run's deadline
+	upgradePostSettleMinimum = 2 * time.Minute
 )
 
 // errWaitTimeout is returned by waitUntil when the deadline passes
@@ -815,6 +823,10 @@ type upgradePlanInput struct {
 	// Prepare is whether the agent Plan waits for the server Plan
 	Prepare bool
 
+	// PrepareTimeout is how long an agent Job waiting for the server Plan may
+	// run, used only with Prepare
+	PrepareTimeout time.Duration
+
 	// Version is the k3s version the Plan upgrades to
 	Version string
 
@@ -851,6 +863,17 @@ func newUpgradePlanInput(props map[string]string, version string, prepare bool) 
 		input.WindowDays = strings.Split(props["upgrade-window-days"], ",")
 	}
 	return input
+}
+
+// prepareJobActiveDeadlineSecs returns the Job deadline of an agent Plan that
+// waits for the server Plan, in seconds: the timeout, rounded up, but at
+// least the controller default, so agent Jobs do not hit the deadline while
+// the server nodes are upgraded
+func prepareJobActiveDeadlineSecs(timeout time.Duration) int64 {
+	if timeout < sucDefaultJobActiveDeadline {
+		timeout = sucDefaultJobActiveDeadline
+	}
+	return int64((timeout + time.Second - 1) / time.Second)
 }
 
 // buildK3sUpgradePlan builds the system-upgrade-controller Plan upgrading the
@@ -915,6 +938,7 @@ func buildK3sUpgradePlan(role string, input upgradePlanInput) *unstructured.Unst
 			"image": upgradeImage,
 			"args":  []interface{}{"prepare", upgradeServerPlanName},
 		}
+		spec["jobActiveDeadlineSecs"] = prepareJobActiveDeadlineSecs(input.PrepareTimeout)
 	}
 
 	if len(input.WindowDays) > 0 {
@@ -2187,11 +2211,11 @@ func (r *k3sUpgradeRun) revalidate(ctx context.Context) (upgradeValidation, erro
 }
 
 // waitForDrainBlockers refuses at once on drain blockers waiting does not
-// resolve, and waits until the step 6 deadline for PodDisruptionBudgets to
+// resolve, and waits until the post-settle deadline for PodDisruptionBudgets to
 // allow disruptions, as pods let back onto uncordoned nodes may still be starting
 func (r *k3sUpgradeRun) waitForDrainBlockers(ctx context.Context, nodeVersions []NodeVersion) error {
 	lastBlockers := []string{}
-	err := waitUntil(ctx, r.deadline, func(ctx context.Context) (bool, error) {
+	err := waitUntil(ctx, r.postSettleDeadline(), func(ctx context.Context) (bool, error) {
 		pdbs, pods, pvs, err := r.listDrainState(ctx)
 		if err != nil {
 			return false, err
@@ -2215,17 +2239,36 @@ func (r *k3sUpgradeRun) applyManifests(ctx context.Context) error {
 	return applyKubernetesManifests(ctx, r.clientset, r.prefetched)
 }
 
+// postSettleDeadline returns the deadline of a wait that follows the settle
+// wait: the run's deadline, but at least upgradePostSettleMinimum from now, so
+// a settle wait ending close to the deadline leaves the cleanup time to finish
+func (r *k3sUpgradeRun) postSettleDeadline() time.Time {
+	minimum := time.Now().Add(upgradePostSettleMinimum)
+	if r.deadline.After(minimum) {
+		return r.deadline
+	}
+	return minimum
+}
+
 // startSUC scales system-upgrade-controller to 1 and waits for it, logging a
 // failure to add its toleration as a warning
 func (r *k3sUpgradeRun) startSUC(ctx context.Context) error {
-	tolerationErr, err := startSUC(ctx, r.deadline, r.clientset, r.prefetched)
+	tolerationErr, err := startSUC(ctx, r.postSettleDeadline(), r.clientset, r.prefetched)
 	if tolerationErr != nil {
 		common.LogWarn(fmt.Sprintf("Unable to add the unschedulable toleration to %s: %v", sucDeploymentName, tolerationErr))
 	}
 	if err != nil {
 		return err
 	}
-	return waitForSUC(ctx, r.deadline, r.clientset)
+	return waitForSUC(ctx, r.postSettleDeadline(), r.clientset)
+}
+
+// stopSUC scales system-upgrade-controller to 0 and waits for its pods to stop
+func (r *k3sUpgradeRun) stopSUC(ctx context.Context) error {
+	if err := scaleSUC(ctx, r.postSettleDeadline(), r.clientset, 0); err != nil {
+		return err
+	}
+	return waitForPodsGone(ctx, r.postSettleDeadline(), r.clientset.Client, upgradeNamespace, sucPodSelector)
 }
 
 // restoreSUC scales system-upgrade-controller back to 1 after an error, on a
@@ -2309,10 +2352,7 @@ func (r *k3sUpgradeRun) settleEarlierWork(ctx context.Context, settle bool, exem
 			return false, err
 		}
 
-		if err := scaleSUC(ctx, r.deadline, r.clientset, 0); err != nil {
-			return false, r.restoreSUC(err)
-		}
-		if err := waitForPodsGone(ctx, r.deadline, r.clientset.Client, upgradeNamespace, sucPodSelector); err != nil {
+		if err := r.stopSUC(ctx); err != nil {
 			return false, r.restoreSUC(err)
 		}
 
@@ -2375,7 +2415,7 @@ func (r *k3sUpgradeRun) checkSUCStopped(ctx context.Context) error {
 // removes the upgrade label, deletes failed Jobs and every dokku Plan, and
 // waits until they are gone, while system-upgrade-controller is stopped. Each
 // cluster call has its own upgradeCallTimeout, while the waits are bounded by
-// the run's deadline.
+// the post-settle deadline.
 func (r *k3sUpgradeRun) cleanUpSettled(ctx context.Context, state upgradeState) error {
 	if err := withUpgradeCallTimeout(ctx, r.checkSUCStopped); err != nil {
 		return err
@@ -2451,10 +2491,10 @@ func (r *k3sUpgradeRun) cleanUpSettled(ctx context.Context, state upgradeState) 
 		}
 	}
 
-	if err := waitForUpgradePlansGone(ctx, r.deadline, r.clientset); err != nil {
+	if err := waitForUpgradePlansGone(ctx, r.postSettleDeadline(), r.clientset); err != nil {
 		return err
 	}
-	return waitForJobsGone(ctx, r.deadline, r.clientset, deleted)
+	return waitForJobsGone(ctx, r.postSettleDeadline(), r.clientset, deleted)
 }
 
 // upgradeSteps upgrades the charts and then the server and agent nodes for
@@ -2488,7 +2528,9 @@ func (r *k3sUpgradeRun) upgradeSteps(ctx context.Context, steps []string) (bool,
 
 			common.LogInfo2Quiet(fmt.Sprintf("Upgrading %s nodes to %s: %s", role, step, strings.Join(names, ", ")))
 			prepare := r.input.NoWait && role == upgradeRoleAgent && serverApplied
-			plan := buildK3sUpgradePlan(role, newUpgradePlanInput(r.props, step, prepare))
+			planInput := newUpgradePlanInput(r.props, step, prepare)
+			planInput.PrepareTimeout = r.timeout
+			plan := buildK3sUpgradePlan(role, planInput)
 			if err := r.clientset.ApplyUpgradePlan(ctx, plan); err != nil {
 				return applied, err
 			}

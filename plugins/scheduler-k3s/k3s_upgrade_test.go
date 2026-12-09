@@ -1001,7 +1001,82 @@ func TestBuildK3sUpgradePlan(t *testing.T) {
 		if spec(server)["prepare"] != nil {
 			t.Errorf("server plan has prepare")
 		}
+		if _, ok := spec(server)["jobActiveDeadlineSecs"]; ok {
+			t.Errorf("server plan has jobActiveDeadlineSecs")
+		}
 	})
+
+	t.Run("a prepared agent plan sets a job deadline covering the server phase", func(t *testing.T) {
+		cases := []struct {
+			timeout time.Duration
+			want    int64
+		}{
+			{timeout: 0, want: 900},
+			{timeout: 5 * time.Minute, want: 900},
+			{timeout: 30 * time.Minute, want: 1800},
+			{timeout: 90*time.Minute + 500*time.Millisecond, want: 5401},
+		}
+		for _, tc := range cases {
+			input := newUpgradePlanInput(map[string]string{}, testTarget, true)
+			input.PrepareTimeout = tc.timeout
+			plan := buildK3sUpgradePlan(upgradeRoleAgent, input)
+			got, found, err := unstructured.NestedInt64(plan.Object, "spec", "jobActiveDeadlineSecs")
+			if err != nil || !found || got != tc.want {
+				t.Errorf("timeout %s: jobActiveDeadlineSecs = %d (found %v, err %v), want %d", tc.timeout, got, found, err, tc.want)
+			}
+		}
+
+		input := newUpgradePlanInput(map[string]string{}, testTarget, false)
+		input.PrepareTimeout = time.Hour
+		plan := buildK3sUpgradePlan(upgradeRoleAgent, input)
+		if _, ok := spec(plan)["jobActiveDeadlineSecs"]; ok {
+			t.Errorf("unprepared agent plan has jobActiveDeadlineSecs")
+		}
+	})
+}
+
+func TestPostSettleDeadline(t *testing.T) {
+	far := time.Now().Add(time.Hour)
+	run := &k3sUpgradeRun{deadline: far}
+	if got := run.postSettleDeadline(); !got.Equal(far) {
+		t.Errorf("postSettleDeadline = %v, want the run deadline %v", got, far)
+	}
+
+	run.deadline = time.Now().Add(-time.Minute)
+	before := time.Now()
+	got := run.postSettleDeadline()
+	if got.Before(before.Add(upgradePostSettleMinimum)) {
+		t.Errorf("postSettleDeadline = %v, want at least %s from now", got, upgradePostSettleMinimum)
+	}
+}
+
+func TestStopSUCPastDeadline(t *testing.T) {
+	fastPolls(t)
+	suc := &fakeSUC{replicas: 1}
+	clientset := suc.clientset()
+	lists := 0
+	clientset.Client.(*fake.Clientset).PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		lists++
+		if lists == 1 {
+			return true, &corev1.PodList{Items: []corev1.Pod{{ObjectMeta: metav1.ObjectMeta{
+				Name:      "suc",
+				Namespace: upgradeNamespace,
+				Labels:    map[string]string{"app.kubernetes.io/name": "system-upgrade-controller", "app.kubernetes.io/component": "controller"},
+			}}}}, nil
+		}
+		return true, &corev1.PodList{}, nil
+	})
+	run := &k3sUpgradeRun{clientset: clientset, deadline: time.Now().Add(-time.Minute)}
+
+	if err := run.stopSUC(context.Background()); err != nil {
+		t.Fatalf("stopping system-upgrade-controller after the settle deadline failed: %v", err)
+	}
+	if lists != 2 {
+		t.Errorf("pod lists = %d, want 2", lists)
+	}
+	if suc.replicas != 0 {
+		t.Errorf("replicas = %d, want 0", suc.replicas)
+	}
 }
 
 func TestNodesToLabel(t *testing.T) {

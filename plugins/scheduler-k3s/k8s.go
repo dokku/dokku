@@ -304,6 +304,8 @@ type ApplyKubernetesManifestInput struct {
 	Manifest string
 }
 
+// ApplyKubernetesManifest applies a manifest with kubectl, stopping kubectl
+// and returning the context error once ctx is done
 func (k KubernetesClient) ApplyKubernetesManifest(ctx context.Context, input ApplyKubernetesManifestInput) error {
 	args := []string{
 		"apply",
@@ -319,11 +321,14 @@ func (k KubernetesClient) ApplyKubernetesManifest(ctx context.Context, input App
 		args = append([]string{"--kubeconfig", kubeconfigPath}, args...)
 	}
 
-	upgradeCmd, err := common.CallExecCommand(common.ExecCommandInput{
+	upgradeCmd, err := common.CallExecCommandWithContext(ctx, common.ExecCommandInput{
 		Command:     "kubectl",
 		Args:        args,
 		StreamStdio: true,
 	})
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("Unable to call kubectl command: %w", ctxErr)
+	}
 	if err != nil {
 		return fmt.Errorf("Unable to call kubectl command: %w", err)
 	}

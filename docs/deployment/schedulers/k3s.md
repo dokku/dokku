@@ -371,7 +371,7 @@ By default, the command waits for every phase of the upgrade to finish, allowing
 dokku scheduler-k3s:upgrade --timeout 1h
 ```
 
-With the `--no-wait` flag, the command returns once the upgrade Plans are applied, and does not upgrade the helm charts at the end. It is only supported when the cluster is at most one minor version behind the selected release. Re-run `scheduler-k3s:upgrade` once the nodes are upgraded to finish the upgrade.
+With the `--no-wait` flag, the command returns once the upgrade Plans are applied, and does not upgrade the helm charts at the end. It is only supported when the cluster is at most one minor version behind the selected release. Re-run `scheduler-k3s:upgrade` once the nodes are upgraded to finish the upgrade. When both server and agent nodes are upgraded, the agent upgrade Jobs wait for the server nodes to finish, so each agent Job is allowed to run for the `--timeout` duration, with a minimum of 15 minutes, the system-upgrade-controller default.
 
 ```shell
 dokku scheduler-k3s:upgrade --no-wait
@@ -408,7 +408,7 @@ dokku scheduler-k3s:set --global upgrade-window-time-zone Europe/Paris
 
 An upgrade that was interrupted, timed out, or stopped because an upgrade Job failed can be resumed by fixing the cause, if any, and re-running `scheduler-k3s:upgrade`, with the same `--k3s-version` if one was given. A failed Job error names the Job, and its log can be read with `kubectl -n system-upgrade logs job/<name>`. A timeout error lists the nodes that are still unschedulable, and the Plans and Jobs can be inspected with `kubectl -n system-upgrade get plans,jobs`.
 
-A re-run first waits for any upgrade Job that is still running. It then briefly scales the system-upgrade-controller to 0 replicas while it cleans up: it uncordons the nodes a failed or deleted Job left cordoned, deletes the failed Jobs and the old upgrade Plans, and scales the controller back to 1. The nodes that are still below the selected release are then upgraded again. A node labelled for an upgrade and cordoned by an operator before its upgrade Job started is uncordoned by a re-run. When the system-upgrade-controller starts again, it can also uncordon a node that an operator cordoned after its upgrade finished.
+A re-run first waits for any upgrade Job that is still running. It then briefly scales the system-upgrade-controller to 0 replicas while it cleans up: it uncordons the nodes a failed or deleted Job left cordoned, deletes the failed Jobs and the old upgrade Plans, and scales the controller back to 1. Waiting for the running upgrade Jobs is bounded by `--timeout`, while each cleanup wait that follows is allowed at least 2 minutes, even when the Jobs used up the rest of the timeout. The nodes that are still below the selected release are then upgraded again. A node labelled for an upgrade and cordoned by an operator before its upgrade Job started is uncordoned by a re-run. When the system-upgrade-controller starts again, it can also uncordon a node that an operator cordoned after its upgrade finished.
 
 If a re-run is interrupted while the system-upgrade-controller is scaled to 0, the next re-run that gets past validation, or the next `scheduler-k3s:ensure-charts` that installs every chart, scales it back to 1. When neither can, such as when a release is left pending or a chart upgrade fails, scale it back by hand:
 
