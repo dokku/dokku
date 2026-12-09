@@ -256,6 +256,7 @@ func planChartInstalls(ctx context.Context, input PlanChartInstallsInput) ([]Cha
 
 	plans := []ChartInstallPlan{}
 	deferred := map[string]bool{}
+	failed := map[string]bool{}
 	errs := []error{}
 	for _, chart := range input.Charts {
 		plan, err := planChartInstall(ctx, input, chart, loadChart)
@@ -267,6 +268,7 @@ func planChartInstalls(ctx context.Context, input PlanChartInstallsInput) ([]Cha
 			continue
 		}
 		if err != nil {
+			failed[chart.ReleaseName] = true
 			errs = append(errs, err)
 			continue
 		}
@@ -286,8 +288,11 @@ func planChartInstalls(ctx context.Context, input PlanChartInstallsInput) ([]Cha
 			continue
 		}
 
-		if err := checkChartRequirements(input, plan.Chart, plans); err != nil {
+		ok, err := checkChartRequirements(input, plan.Chart, plans, failed)
+		if err != nil {
 			errs = append(errs, err)
+		}
+		if !ok {
 			continue
 		}
 		satisfied = append(satisfied, plan)
@@ -408,25 +413,54 @@ func unplannedIngressReplacement(input PlanChartInstallsInput, plans []ChartInst
 }
 
 // checkChartRequirements checks that every chart a planned chart requires is
-// enabled, and is either deployed or planned in the same run
-func checkChartRequirements(input PlanChartInstallsInput, chart HelmChart, plans []ChartInstallPlan) error {
+// enabled, and is either deployed or planned in the same run, returning
+// whether they all are. An unsatisfied required chart whose own plan failed
+// adds no error of its own, as its failure is already reported
+func checkChartRequirements(input PlanChartInstallsInput, chart HelmChart, plans []ChartInstallPlan, failed map[string]bool) (bool, error) {
+	ok := true
 	errs := []error{}
 	for _, required := range chart.Requires {
-		satisfied, err := chartRequirementSatisfied(input, required, plans)
+		status, err := chartRequirementStatus(input, required, plans)
 		if err != nil {
+			ok = false
 			errs = append(errs, err)
 			continue
 		}
-		if !satisfied {
-			errs = append(errs, fmt.Errorf("Chart %s requires chart %s, which is not enabled or will not be installed. Run 'scheduler-k3s:charts:enable %s', or 'scheduler-k3s:charts:disable %s'", chart.ReleaseName, required, required, chart.ReleaseName))
+		if status != requirementSatisfied && failed[required] {
+			ok = false
+			continue
+		}
+		switch status {
+		case requirementNotEnabled:
+			ok = false
+			errs = append(errs, fmt.Errorf("Chart %s requires chart %s, which is not enabled. Run 'scheduler-k3s:charts:enable %s', or 'scheduler-k3s:charts:disable %s'", chart.ReleaseName, required, required, chart.ReleaseName))
+		case requirementNotInstalled:
+			ok = false
+			errs = append(errs, fmt.Errorf("Chart %s requires chart %s, which is enabled but is not deployed and will not be installed in this run. Resolve why %s is not installed, or run 'scheduler-k3s:charts:disable %s'", chart.ReleaseName, required, required, chart.ReleaseName))
 		}
 	}
-	return errors.Join(errs...)
+	return ok, errors.Join(errs...)
 }
 
-// chartRequirementSatisfied reports whether a required chart is enabled and
+// requirementStatus is the state of a chart that another chart requires
+type requirementStatus int
+
+const (
+	// requirementSatisfied is a required chart that is enabled and either
+	// deployed or planned in the same run
+	requirementSatisfied requirementStatus = iota
+
+	// requirementNotEnabled is a required chart that is not enabled
+	requirementNotEnabled
+
+	// requirementNotInstalled is a required chart that is enabled but neither
+	// deployed nor planned in the same run
+	requirementNotInstalled
+)
+
+// chartRequirementStatus returns whether a required chart is enabled and
 // either deployed or in this run's plans
-func chartRequirementSatisfied(input PlanChartInstallsInput, required string, plans []ChartInstallPlan) (bool, error) {
+func chartRequirementStatus(input PlanChartInstallsInput, required string, plans []ChartInstallPlan) (requirementStatus, error) {
 	var requiredChart *HelmChart
 	for i := range input.Charts {
 		if input.Charts[i].ReleaseName == required {
@@ -435,32 +469,32 @@ func chartRequirementSatisfied(input PlanChartInstallsInput, required string, pl
 		}
 	}
 	if requiredChart == nil {
-		return false, fmt.Errorf("Chart %s is required but is not a known chart", required)
+		return requirementNotEnabled, fmt.Errorf("Chart %s is required but is not a known chart", required)
 	}
 
 	state, err := input.ReleaseState(*requiredChart)
 	if err != nil {
-		return false, fmt.Errorf("Unable to get release state for %s: %w", required, err)
+		return requirementNotEnabled, fmt.Errorf("Unable to get release state for %s: %w", required, err)
 	}
 
 	enabledState, err := input.Enabled(*requiredChart, state.Deployed)
 	if err != nil {
-		return false, err
+		return requirementNotEnabled, err
 	}
 	if !enabledState.Enabled {
-		return false, nil
+		return requirementNotEnabled, nil
 	}
 
 	if state.Deployed.Name != "" || state.Deployed.Deployed {
-		return true, nil
+		return requirementSatisfied, nil
 	}
 
 	for _, plan := range plans {
 		if plan.Chart.ReleaseName == required {
-			return true, nil
+			return requirementSatisfied, nil
 		}
 	}
-	return false, nil
+	return requirementNotInstalled, nil
 }
 
 // planChartInstall decides whether and how a single chart is installed,

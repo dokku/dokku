@@ -1587,8 +1587,8 @@ func deleteNodeIgnoringNotFound(ctx context.Context, clientset KubernetesClient,
 
 // CommandEnsureCharts ensures that the required helm charts are installed
 func CommandEnsureCharts(forceInstall bool, forceChartNames []string, allowDowngrade bool) error {
-	if allowDowngrade && !forceInstall && len(forceChartNames) == 0 {
-		return errors.New("The --allow-downgrade flag requires --force or --charts")
+	if err := validateEnsureChartsFlags(forceInstall, forceChartNames, allowDowngrade); err != nil {
+		return err
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -1632,6 +1632,21 @@ func CommandEnsureCharts(forceInstall bool, forceChartNames []string, allowDowng
 
 	common.LogInfo2Quiet("Done")
 
+	return nil
+}
+
+// validateEnsureChartsFlags checks that every chart named with --charts is a
+// known chart, and that --allow-downgrade comes with --force or --charts
+func validateEnsureChartsFlags(forceInstall bool, forceChartNames []string, allowDowngrade bool) error {
+	for _, chartName := range forceChartNames {
+		if _, err := getHelmChart(chartName); err != nil {
+			return err
+		}
+	}
+
+	if allowDowngrade && !forceInstall && len(forceChartNames) == 0 {
+		return errors.New("The --allow-downgrade flag requires --force or --charts")
+	}
 	return nil
 }
 

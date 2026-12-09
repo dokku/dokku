@@ -681,7 +681,7 @@ func TestPlanChartInstallsRequirements(t *testing.T) {
 		if err == nil {
 			t.Fatalf("expected an error, got plans %+v", plans)
 		}
-		if !strings.Contains(err.Error(), "Chart dependent requires chart base") {
+		if !strings.Contains(err.Error(), "Chart dependent requires chart base, which is not enabled") {
 			t.Errorf("unexpected error: %v", err)
 		}
 		if len(plans) != 0 {
@@ -703,6 +703,29 @@ func TestPlanChartInstallsRequirements(t *testing.T) {
 		}
 		if len(plans) != 0 {
 			t.Errorf("expected no plans, got %+v", plans)
+		}
+	})
+
+	t.Run("a required chart whose own plan failed adds no requirement error", func(t *testing.T) {
+		unavailable := base
+		unavailable.KubeVersion = ">=1.40.0-0"
+		input := planFixture([]HelmChart{unavailable, dependent}, "v1.36.7+k3s1", map[string]Release{}, nil)
+
+		plans, err := planChartInstalls(context.Background(), input)
+		if err == nil || strings.Contains(err.Error(), "requires chart base") {
+			t.Fatalf("expected only the error of base, got %v", err)
+		}
+		if len(plans) != 0 {
+			t.Errorf("expected no plans, got %+v", plans)
+		}
+	})
+
+	t.Run("an enabled required chart that is not installed in this run is named as such", func(t *testing.T) {
+		input := planFixture([]HelmChart{base, dependent}, "v1.36.7+k3s1", map[string]Release{}, nil)
+
+		ok, err := checkChartRequirements(input, dependent, nil, map[string]bool{})
+		if ok || err == nil || !strings.Contains(err.Error(), "which is enabled but is not deployed and will not be installed in this run") || strings.Contains(err.Error(), "charts:enable") {
+			t.Errorf("ok = %v, err = %v", ok, err)
 		}
 	})
 
@@ -1241,14 +1264,17 @@ func TestPlanChartInstallsDeferUnavailable(t *testing.T) {
 		}
 	})
 
-	t.Run("without DeferUnavailable the required chart and its dependents are errors", func(t *testing.T) {
+	t.Run("without DeferUnavailable the required chart is an error and its dependents are dropped", func(t *testing.T) {
 		input := planFixture([]HelmChart{keda, addOns}, "v1.36.7+k3s1", map[string]Release{}, nil)
 
-		_, err := planChartInstalls(context.Background(), input)
+		plans, err := planChartInstalls(context.Background(), input)
 		if err == nil {
 			t.Fatalf("expected an error")
 		}
-		if !strings.Contains(err.Error(), "Chart keda requires Kubernetes >=1.40.0-0") || !strings.Contains(err.Error(), "Chart keda-add-ons-http requires chart keda") {
+		if len(plans) != 0 {
+			t.Errorf("expected no plans, got %+v", plans)
+		}
+		if !strings.Contains(err.Error(), "Chart keda requires Kubernetes >=1.40.0-0") || strings.Contains(err.Error(), "Chart keda-add-ons-http requires chart keda") {
 			t.Errorf("unexpected error: %v", err)
 		}
 	})

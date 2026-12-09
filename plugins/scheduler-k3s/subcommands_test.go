@@ -204,3 +204,31 @@ func TestClusterRemove(t *testing.T) {
 		}
 	})
 }
+
+func TestValidateEnsureChartsFlags(t *testing.T) {
+	known := HelmCharts[0].ReleaseName
+	cases := []struct {
+		name           string
+		forceInstall   bool
+		chartNames     []string
+		allowDowngrade bool
+		wantErr        string
+	}{
+		{name: "no flags"},
+		{name: "a known chart", chartNames: []string{known}, allowDowngrade: true},
+		{name: "a misspelled chart", chartNames: []string{known, "not-a-chart"}, allowDowngrade: true, wantErr: `Invalid chart name "not-a-chart"`},
+		{name: "--allow-downgrade alone", allowDowngrade: true, wantErr: "requires --force or --charts"},
+		{name: "--allow-downgrade with --force", forceInstall: true, allowDowngrade: true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := validateEnsureChartsFlags(c.forceInstall, c.chartNames, c.allowDowngrade)
+			if c.wantErr == "" && err != nil {
+				t.Errorf("unexpected error: %v", err)
+			}
+			if c.wantErr != "" && (err == nil || !strings.Contains(err.Error(), c.wantErr)) {
+				t.Errorf("err = %v, want %q", err, c.wantErr)
+			}
+		})
+	}
+}
