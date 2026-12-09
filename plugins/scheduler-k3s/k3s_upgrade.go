@@ -2518,7 +2518,7 @@ func (r *k3sUpgradeRun) checkSUCStopped(ctx context.Context) error {
 		return fmt.Errorf("Unable to read the %s Deployment: %w", sucDeploymentName, err)
 	}
 	if !sucNeedsRestore(deployment) {
-		return fmt.Errorf("%s was restarted while the upgrade was cleaning up, for example by 'dokku scheduler-k3s:ensure-charts'. Re-run 'dokku scheduler-k3s:upgrade'", sucDeploymentName)
+		return fmt.Errorf("%s was restarted while the upgrade was cleaning up, for example by hand or by 'dokku scheduler-k3s:ensure-charts' run from another Dokku server. Re-run 'dokku scheduler-k3s:upgrade'", sucDeploymentName)
 	}
 	return nil
 }

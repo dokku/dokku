@@ -756,6 +756,21 @@ func TestSUCDeploymentChecks(t *testing.T) {
 	}
 }
 
+func TestCheckSUCStopped(t *testing.T) {
+	stopped := &fakeSUC{replicas: 0}
+	run := &k3sUpgradeRun{clientset: stopped.clientset()}
+	if err := run.checkSUCStopped(context.Background()); err != nil {
+		t.Errorf("a stopped controller returned %v", err)
+	}
+
+	restarted := &fakeSUC{replicas: 1}
+	run = &k3sUpgradeRun{clientset: restarted.clientset()}
+	err := run.checkSUCStopped(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "Re-run 'dokku scheduler-k3s:upgrade'") || !strings.Contains(err.Error(), "from another Dokku server") {
+		t.Errorf("unexpected error: %v", err)
+	}
+}
+
 func TestStrandedUpgradeNodes(t *testing.T) {
 	plans := []UpgradePlan{testPlan(upgradeServerPlanName, testTarget), testPlan(upgradeAgentPlanName, testTarget)}
 	old := "v1.35.4+k3s1"
