@@ -595,8 +595,10 @@ func (h *HelmAgent) ListRevisions(input ListRevisionsInput) ([]Release, error) {
 
 	for _, release := range response {
 		appVersion := "MISSING"
+		version := ""
 		if release.Chart != nil && release.Chart.Metadata != nil {
 			appVersion = release.Chart.AppVersion()
+			version = release.Chart.Metadata.Version
 		}
 
 		releases = append(releases, Release{
@@ -605,7 +607,7 @@ func (h *HelmAgent) ListRevisions(input ListRevisionsInput) ([]Release, error) {
 			Namespace:  release.Namespace,
 			Revision:   release.Version,
 			Status:     release.Info.Status,
-			Version:    release.Chart.Metadata.Version,
+			Version:    version,
 		})
 	}
 

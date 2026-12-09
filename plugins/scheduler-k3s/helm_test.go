@@ -699,3 +699,32 @@ func TestRerunPendingReleaseError(t *testing.T) {
 		t.Errorf("rerunPendingReleaseError changed an unrelated error to %v", got)
 	}
 }
+
+func TestListRevisionsWithoutChartMetadata(t *testing.T) {
+	noChart := storedRelease("storage-data", "default", 1, release.StatusSuperseded)
+	noChart.Chart = nil
+	noMetadata := storedRelease("storage-data", "default", 2, release.StatusDeployed)
+	noMetadata.Chart = &chart.Chart{}
+	agent := memoryHelmAgent(t, noChart, noMetadata)
+
+	revisions, err := agent.ListRevisions(ListRevisionsInput{ReleaseName: "storage-data"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(revisions) != 2 {
+		t.Fatalf("revisions = %+v, want 2", revisions)
+	}
+	for _, revision := range revisions {
+		if revision.Version != "" || revision.AppVersion != "MISSING" {
+			t.Errorf("revision %d = %+v, want an empty version and a MISSING app version", revision.Revision, revision)
+		}
+	}
+
+	state, err := agent.ReleaseState("storage-data")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if state.Deployed.Revision != 2 {
+		t.Errorf("deployed = %+v, want revision 2", state.Deployed)
+	}
+}
