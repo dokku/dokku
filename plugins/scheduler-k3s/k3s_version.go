@@ -100,8 +100,9 @@ type versionChecker interface {
 	// tag for the version does not exist or cannot be checked
 	UpgradeImageExists(ctx context.Context, version string) error
 
-	// ListReleases returns every k3s release published on GitHub
-	ListReleases(ctx context.Context) ([]k3sRelease, error)
+	// ListReleases returns the k3s releases published on GitHub, newest
+	// first. Releases of minor versions older than minMinor may be left out.
+	ListReleases(ctx context.Context, minMinor uint64) ([]k3sRelease, error)
 
 	// ReleasePublished returns when the GitHub release of a k3s version was published
 	ReleasePublished(ctx context.Context, version string) (time.Time, error)
@@ -173,6 +174,9 @@ type cachingVersionChecker struct {
 	// listed is whether the release list was fetched
 	listed bool
 
+	// listedMinMinor is the minimum minor version the release list was fetched for
+	listedMinMinor uint64
+
 	// published maps each k3s version to when its release was published
 	published map[string]time.Time
 
@@ -200,20 +204,22 @@ func (c *cachingVersionChecker) UpgradeImageExists(ctx context.Context, version 
 	return c.checker.UpgradeImageExists(ctx, version)
 }
 
-// ListReleases returns every k3s release published on GitHub, fetching the
-// list only once, and records each release's publish date
-func (c *cachingVersionChecker) ListReleases(ctx context.Context) ([]k3sRelease, error) {
-	if c.listed {
+// ListReleases returns the k3s releases published on GitHub, fetching the
+// list again only when an older minimum minor version is asked for than the
+// list was fetched for, and records each release's publish date
+func (c *cachingVersionChecker) ListReleases(ctx context.Context, minMinor uint64) ([]k3sRelease, error) {
+	if c.listed && c.listedMinMinor <= minMinor {
 		return c.releases, nil
 	}
 
-	releases, err := c.checker.ListReleases(ctx)
+	releases, err := c.checker.ListReleases(ctx, minMinor)
 	if err != nil {
 		return nil, err
 	}
 
 	c.releases = releases
 	c.listed = true
+	c.listedMinMinor = minMinor
 	for _, release := range releases {
 		if release.Published.IsZero() {
 			continue
@@ -318,14 +324,37 @@ type githubRelease struct {
 // githubLinkNextPattern matches the next page url in a GitHub Link header
 var githubLinkNextPattern = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
 
-// githubGet requests a GitHub API url, retrying transient failures. It
-// returns the response body, the next page url from the Link header, and
-// whether the url was not found.
-func (c githubVersionChecker) githubGet(ctx context.Context, description string, url string) ([]byte, string, bool, error) {
+// githubResponse is the part of a GitHub API response the version checker reads
+type githubResponse struct {
+	// Body is the response body of a successful response
+	Body []byte
+
+	// Next is the next page url from the Link header of a successful response
+	Next string
+
+	// StatusCode is the status code of a 404 or 422 response, and 0 otherwise
+	StatusCode int
+}
+
+// isRetryableGithubStatus returns whether a failed GitHub API response may
+// succeed when requested again. Rate limits, timeouts and server errors are
+// retried; other client errors, such as the 422 GitHub returns for a page
+// past the first 1000 results, are not.
+func isRetryableGithubStatus(statusCode int) bool {
+	switch statusCode {
+	case http.StatusForbidden, http.StatusRequestTimeout, http.StatusTooManyRequests:
+		return true
+	}
+	return statusCode >= 500
+}
+
+// githubGet requests a GitHub API url, retrying transient failures. A 404 or
+// 422 response is returned with its status code instead of an error, and is
+// not retried.
+func (c githubVersionChecker) githubGet(ctx context.Context, description string, url string) (githubResponse, error) {
 	client := c.httpClient()
-	var body []byte
-	next := ""
-	notFound := false
+	response := githubResponse{}
+	permanentStatus := 0
 	err := retryOperation(ctx, RetryInput{
 		Description:  description,
 		Attempts:     c.Attempts,
@@ -346,45 +375,79 @@ func (c githubVersionChecker) githubGet(ctx context.Context, description string,
 			}
 			defer resp.Body.Close()
 
-			if resp.StatusCode == http.StatusNotFound {
-				notFound = true
+			response = githubResponse{}
+			permanentStatus = 0
+			if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusUnprocessableEntity {
+				response.StatusCode = resp.StatusCode
 				return nil
 			}
 			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+				if !isRetryableGithubStatus(resp.StatusCode) {
+					permanentStatus = resp.StatusCode
+					return nil
+				}
 				return fmt.Errorf("Invalid status code: %d", resp.StatusCode)
 			}
 
-			body, err = io.ReadAll(resp.Body)
+			response.Body, err = io.ReadAll(resp.Body)
 			if err != nil {
 				return err
 			}
 
-			next = ""
 			if matches := githubLinkNextPattern.FindStringSubmatch(resp.Header.Get("Link")); matches != nil {
-				next = matches[1]
+				response.Next = matches[1]
 			}
 			return nil
 		},
 	})
-	return body, next, notFound, err
+	if err != nil {
+		return githubResponse{}, err
+	}
+	if permanentStatus != 0 {
+		return githubResponse{}, fmt.Errorf("Invalid status code: %d", permanentStatus)
+	}
+	return response, nil
 }
 
-// ListReleases returns every k3s release published on GitHub, following the
-// Link header through every page
-func (c githubVersionChecker) ListReleases(ctx context.Context) ([]k3sRelease, error) {
+// githubReleasesOlderThan returns whether every release in a page of the
+// release list whose tag parses is of a minor version older than minMinor,
+// and at least one tag parses
+func githubReleasesOlderThan(page []githubRelease, minMinor uint64) bool {
+	parsedAny := false
+	for _, release := range page {
+		parsed, err := parseK3sVersion(release.TagName)
+		if err != nil {
+			continue
+		}
+		parsedAny = true
+		if parsed.Major() > 1 || (parsed.Major() == 1 && parsed.Minor() >= minMinor) {
+			return false
+		}
+	}
+	return parsedAny
+}
+
+// ListReleases returns the k3s releases published on GitHub, newest first,
+// following the Link header from page to page. Paging stops after a page
+// whose releases are all of minor versions older than minMinor, and at the
+// 422 GitHub returns for a page past the first 1000 results.
+func (c githubVersionChecker) ListReleases(ctx context.Context, minMinor uint64) ([]k3sRelease, error) {
 	releases := []k3sRelease{}
 	url := fmt.Sprintf("%s/repos/k3s-io/k3s/releases?per_page=100", c.apiURL())
-	for page := 1; url != ""; page++ {
-		body, next, notFound, err := c.githubGet(ctx, fmt.Sprintf("list k3s releases (page %d)", page), url)
+	for pageNumber := 1; url != ""; pageNumber++ {
+		response, err := c.githubGet(ctx, fmt.Sprintf("list k3s releases (page %d)", pageNumber), url)
 		if err != nil {
 			return nil, fmt.Errorf("Unable to list k3s releases, pass --skip-version-check to skip this check or set GITHUB_TOKEN when rate limited: %w", err)
 		}
-		if notFound {
-			return nil, fmt.Errorf("Unable to list k3s releases: %s was not found", url)
+		if response.StatusCode == http.StatusUnprocessableEntity && pageNumber > 1 {
+			break
+		}
+		if response.StatusCode != 0 {
+			return nil, fmt.Errorf("Unable to list k3s releases: %s returned status code %d", url, response.StatusCode)
 		}
 
 		page := []githubRelease{}
-		if err := json.Unmarshal(body, &page); err != nil {
+		if err := json.Unmarshal(response.Body, &page); err != nil {
 			return nil, fmt.Errorf("Unable to parse k3s releases: %w", err)
 		}
 		for _, release := range page {
@@ -394,7 +457,10 @@ func (c githubVersionChecker) ListReleases(ctx context.Context) ([]k3sRelease, e
 				Published:  release.PublishedAt,
 			})
 		}
-		url = next
+		if githubReleasesOlderThan(page, minMinor) {
+			break
+		}
+		url = response.Next
 	}
 	return releases, nil
 }
@@ -402,16 +468,19 @@ func (c githubVersionChecker) ListReleases(ctx context.Context) ([]k3sRelease, e
 // ReleasePublished returns when the GitHub release of a k3s version was published
 func (c githubVersionChecker) ReleasePublished(ctx context.Context, version string) (time.Time, error) {
 	url := fmt.Sprintf("%s/repos/k3s-io/k3s/releases/tags/%s", c.apiURL(), neturl.PathEscape(version))
-	body, _, notFound, err := c.githubGet(ctx, fmt.Sprintf("read k3s release %s", version), url)
+	response, err := c.githubGet(ctx, fmt.Sprintf("read k3s release %s", version), url)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("Unable to read the k3s release %s, pass --skip-version-check to skip this check or set GITHUB_TOKEN when rate limited: %w", version, err)
 	}
-	if notFound {
+	if response.StatusCode == http.StatusNotFound {
 		return time.Time{}, fmt.Errorf("k3s version %s has no GitHub release, pass --skip-version-check to skip this check", version)
+	}
+	if response.StatusCode != 0 {
+		return time.Time{}, fmt.Errorf("Unable to read the k3s release %s: status code %d", version, response.StatusCode)
 	}
 
 	release := githubRelease{}
-	if err := json.Unmarshal(body, &release); err != nil {
+	if err := json.Unmarshal(response.Body, &release); err != nil {
 		return time.Time{}, fmt.Errorf("Unable to parse the k3s release %s: %w", version, err)
 	}
 	if release.PublishedAt.IsZero() {

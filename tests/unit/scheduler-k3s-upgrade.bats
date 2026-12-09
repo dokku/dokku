@@ -156,7 +156,8 @@ assert_no_dokku_upgrade_plans() {
 previous_minor_release() {
   declare desc="prints the newest k3s release of the minor before the given version published no later than its month"
   local pinned_version="$1"
-  local pinned_minor previous_minor pinned_month
+  local pinned_minor previous_minor pinned_month page page_releases newer_count
+  local releases="[]"
   local -a auth_header=()
   pinned_minor="$(echo "$pinned_version" | cut -d. -f2)"
   previous_minor="$((pinned_minor - 1))"
@@ -164,9 +165,17 @@ previous_minor_release() {
     auth_header=(-H "Authorization: Bearer $GITHUB_TOKEN")
   fi
 
-  local releases
-  releases="$(curl -fsSL "${auth_header[@]}" "https://api.github.com/repos/k3s-io/k3s/releases?per_page=100")"
-  pinned_month="$(echo "$releases" | jq -r --arg tag "$pinned_version" '.[] | select(.tag_name == $tag) | .published_at[0:7]')"
+  pinned_month="$(curl -fsSL "${auth_header[@]}" "https://api.github.com/repos/k3s-io/k3s/releases/tags/$pinned_version" | jq -r '.published_at[0:7]')"
+
+  for page in $(seq 1 10); do
+    page_releases="$(curl -fsSL "${auth_header[@]}" "https://api.github.com/repos/k3s-io/k3s/releases?per_page=100&page=$page")" || break
+    releases="$(jq -s 'add' <(echo "$releases") <(echo "$page_releases"))"
+    newer_count="$(echo "$page_releases" | jq --argjson minor "$previous_minor" '[.[] | .tag_name | capture("^v1\\.(?<minor>[0-9]+)\\.") | select((.minor | tonumber) >= $minor)] | length')"
+    if [[ "$newer_count" == "0" ]]; then
+      break
+    fi
+  done
+
   echo "$releases" | jq -r --arg month "$pinned_month" --arg pattern "^v1\\.${previous_minor}\\.[0-9]+\\+k3s[0-9]+$" '
     [.[] | select(.prerelease == false) | select(.tag_name | test($pattern)) | select(.published_at[0:7] <= $month)]
     | sort_by(.tag_name | capture("^v1\\.[0-9]+\\.(?<patch>[0-9]+)\\+k3s(?<respin>[0-9]+)$") | [(.patch | tonumber), (.respin | tonumber)])

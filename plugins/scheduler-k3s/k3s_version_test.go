@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -190,7 +191,7 @@ func (f *fakeVersionChecker) UpgradeImageExists(ctx context.Context, version str
 	return f.imageErr
 }
 
-func (f *fakeVersionChecker) ListReleases(ctx context.Context) ([]k3sRelease, error) {
+func (f *fakeVersionChecker) ListReleases(ctx context.Context, minMinor uint64) ([]k3sRelease, error) {
 	f.calls = append(f.calls, "releases")
 	return f.releases, f.releasesErr
 }
@@ -343,7 +344,7 @@ func TestGithubVersionCheckerListReleases(t *testing.T) {
 	defer server.Close()
 
 	checker := githubVersionChecker{APIURL: server.URL, Attempts: 1, InitialDelay: time.Millisecond, Token: "secret"}
-	releases, err := checker.ListReleases(context.Background())
+	releases, err := checker.ListReleases(context.Background(), 0)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -361,6 +362,116 @@ func TestGithubVersionCheckerListReleases(t *testing.T) {
 	}
 	if got := authorization.Load(); got != "Bearer secret" {
 		t.Errorf("authorization = %v", got)
+	}
+}
+
+func TestGithubVersionCheckerListReleasesStopsAtThe1000ResultLimit(t *testing.T) {
+	var pageRequests sync.Map
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page := r.URL.Query().Get("page")
+		count, _ := pageRequests.LoadOrStore(page, new(int32))
+		atomic.AddInt32(count.(*int32), 1)
+		switch page {
+		case "":
+			w.Header().Set("Link", fmt.Sprintf(`<%s/repos/k3s-io/k3s/releases?per_page=100&page=2>; rel="next"`, server.URL))
+			fmt.Fprint(w, `[{"tag_name":"v1.36.7+k3s1","published_at":"2026-11-10T00:00:00Z"}]`)
+		case "2":
+			w.Header().Set("Link", fmt.Sprintf(`<%s/repos/k3s-io/k3s/releases?per_page=100&page=3>; rel="next"`, server.URL))
+			fmt.Fprint(w, `[{"tag_name":"v1.35.9+k3s1","published_at":"2026-10-01T00:00:00Z"}]`)
+		default:
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			fmt.Fprint(w, `{"message":"Only the first 1000 results are available."}`)
+		}
+	}))
+	defer server.Close()
+
+	checker := githubVersionChecker{APIURL: server.URL, Attempts: 3, InitialDelay: time.Millisecond}
+	releases, err := checker.ListReleases(context.Background(), 0)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(releases) != 2 {
+		t.Fatalf("releases = %+v, want the 2 releases before the 422 page", releases)
+	}
+	count, ok := pageRequests.Load("3")
+	if !ok || atomic.LoadInt32(count.(*int32)) != 1 {
+		t.Errorf("the 422 page was not requested exactly once")
+	}
+}
+
+func TestGithubVersionCheckerListReleasesStopsBelowMinMinor(t *testing.T) {
+	var lastPageRequests int32
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("page") {
+		case "":
+			w.Header().Set("Link", fmt.Sprintf(`<%s/repos/k3s-io/k3s/releases?per_page=100&page=2>; rel="next"`, server.URL))
+			fmt.Fprint(w, `[{"tag_name":"v1.36.7+k3s1","published_at":"2026-11-10T00:00:00Z"},{"tag_name":"v1.33.9+k3s1","published_at":"2026-11-09T00:00:00Z"}]`)
+		case "2":
+			w.Header().Set("Link", fmt.Sprintf(`<%s/repos/k3s-io/k3s/releases?per_page=100&page=3>; rel="next"`, server.URL))
+			fmt.Fprint(w, `[{"tag_name":"v1.37.0-rc1+k3s1","prerelease":true,"published_at":"2026-10-02T00:00:00Z"},{"tag_name":"v1.33.8+k3s1","published_at":"2026-10-01T00:00:00Z"},{"tag_name":"v1.32.9+k3s1","published_at":"2026-10-01T00:00:00Z"}]`)
+		default:
+			atomic.AddInt32(&lastPageRequests, 1)
+			fmt.Fprint(w, `[{"tag_name":"v1.32.8+k3s1","published_at":"2026-09-01T00:00:00Z"}]`)
+		}
+	}))
+	defer server.Close()
+
+	checker := githubVersionChecker{APIURL: server.URL, Attempts: 1, InitialDelay: time.Millisecond}
+	releases, err := checker.ListReleases(context.Background(), 34)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(releases) != 5 {
+		t.Errorf("releases = %+v, want the 5 releases of the first two pages", releases)
+	}
+	if got := atomic.LoadInt32(&lastPageRequests); got != 0 {
+		t.Errorf("the page after one older than v1.34 was requested %d times", got)
+	}
+}
+
+func TestGithubVersionCheckerRetriesOnlyTransientStatuses(t *testing.T) {
+	cases := []struct {
+		status   int
+		attempts int32
+	}{
+		{status: http.StatusBadRequest, attempts: 1},
+		{status: http.StatusUnauthorized, attempts: 1},
+		{status: http.StatusForbidden, attempts: 2},
+		{status: http.StatusTooManyRequests, attempts: 2},
+		{status: http.StatusBadGateway, attempts: 2},
+	}
+	for _, tc := range cases {
+		t.Run(fmt.Sprint(tc.status), func(t *testing.T) {
+			var requests int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				atomic.AddInt32(&requests, 1)
+				w.WriteHeader(tc.status)
+			}))
+			defer server.Close()
+
+			checker := githubVersionChecker{APIURL: server.URL, Attempts: 2, InitialDelay: time.Millisecond}
+			if _, err := checker.ListReleases(context.Background(), 0); err == nil || !strings.Contains(err.Error(), fmt.Sprint(tc.status)) {
+				t.Errorf("unexpected error: %v", err)
+			}
+			if got := atomic.LoadInt32(&requests); got != tc.attempts {
+				t.Errorf("requests = %d, want %d", got, tc.attempts)
+			}
+		})
+	}
+}
+
+func TestCachingVersionCheckerListsAgainForAnOlderMinor(t *testing.T) {
+	fake := &fakeVersionChecker{releases: []k3sRelease{{Tag: "v1.36.7+k3s1"}}}
+	checker := newCachingVersionChecker(fake)
+	for _, minMinor := range []uint64{34, 35, 33, 34} {
+		if _, err := checker.ListReleases(context.Background(), minMinor); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+	if !equalStrings(fake.calls, []string{"releases", "releases"}) {
+		t.Errorf("calls = %v, want a list for v1.34 and again for v1.33", fake.calls)
 	}
 }
 

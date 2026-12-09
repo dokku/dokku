@@ -1189,8 +1189,9 @@ func k3sMinor(version string) (uint64, error) {
 // in an earlier month than the running binary. Under skipVersionCheck, the
 // intermediate minors come from the latest release of each k3s channel
 // instead, and the releases are not listed. Neither lookup runs when no
-// intermediate minor is needed.
-func k3sUpgradeSteps(ctx context.Context, lowest string, target string, releases func(ctx context.Context) ([]k3sRelease, error), channels func(ctx context.Context) (map[string]string, error), skipVersionCheck bool) ([]string, error) {
+// intermediate minor is needed. The releases are listed back to the lowest
+// version's minor.
+func k3sUpgradeSteps(ctx context.Context, lowest string, target string, releases func(ctx context.Context, minMinor uint64) ([]k3sRelease, error), channels func(ctx context.Context) (map[string]string, error), skipVersionCheck bool) ([]string, error) {
 	comparison, err := compareK3sVersions(lowest, target)
 	if err != nil {
 		return nil, err
@@ -1232,7 +1233,7 @@ func k3sUpgradeSteps(ctx context.Context, lowest string, target string, releases
 		return append(intermediates, target), nil
 	}
 
-	list, err := releases(ctx)
+	list, err := releases(ctx, lowestMinor)
 	if err != nil {
 		return nil, fmt.Errorf("%w. %s", err, stepHint)
 	}

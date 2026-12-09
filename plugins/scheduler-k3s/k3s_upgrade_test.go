@@ -165,7 +165,7 @@ func TestK3sUpgradeSteps(t *testing.T) {
 	month := func(year int, month time.Month) time.Time {
 		return time.Date(year, month, 15, 0, 0, 0, 0, time.UTC)
 	}
-	noReleases := func(ctx context.Context) ([]k3sRelease, error) {
+	noReleases := func(ctx context.Context, minMinor uint64) ([]k3sRelease, error) {
 		t.Fatalf("the releases list was read")
 		return nil, nil
 	}
@@ -206,7 +206,7 @@ func TestK3sUpgradeSteps(t *testing.T) {
 		{Tag: "v1.34.10+k3s1", Published: month(2026, time.October)},
 		{Tag: "v1.34.9+k3s1", Published: month(2026, time.September)},
 	}
-	listReleases := func(ctx context.Context) ([]k3sRelease, error) {
+	listReleases := func(ctx context.Context, minMinor uint64) ([]k3sRelease, error) {
 		return releases, nil
 	}
 
@@ -218,6 +218,20 @@ func TestK3sUpgradeSteps(t *testing.T) {
 		want := []string{"v1.34.10+k3s2", "v1.35.8+k3s1", testTarget}
 		if !equalStrings(steps, want) {
 			t.Errorf("steps = %v, want %v", steps, want)
+		}
+	})
+
+	t.Run("releases are listed back to the lowest minor", func(t *testing.T) {
+		var gotMinMinor uint64
+		recording := func(ctx context.Context, minMinor uint64) ([]k3sRelease, error) {
+			gotMinMinor = minMinor
+			return releases, nil
+		}
+		if _, err := k3sUpgradeSteps(context.Background(), "v1.33.5+k3s1", testTarget, recording, noChannels, false); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if gotMinMinor != 33 {
+			t.Errorf("minMinor = %d, want 33", gotMinMinor)
 		}
 	})
 
@@ -324,7 +338,7 @@ func TestCheckStepBuildMonthsUsesReleaseList(t *testing.T) {
 	checker := newCachingVersionChecker(fake)
 
 	for i := 0; i < 2; i++ {
-		if _, err := checker.ListReleases(context.Background()); err != nil {
+		if _, err := checker.ListReleases(context.Background(), 0); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		nodeVersions := []NodeVersion{{Name: "a", Version: "v1.34.5+k3s1"}, {Name: "b", Version: "v1.33.1+k3s1"}}
