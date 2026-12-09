@@ -422,11 +422,7 @@ func CommandInitialize(input InitializeInput) error {
 		return fmt.Errorf("Invalid ingress-class: %s", ingressClass)
 	}
 
-	if err := isK3sInstalled(); err == nil {
-		return fmt.Errorf("k3s already installed, cannot re-initialize k3s")
-	}
-
-	releaseLock, err := acquireClusterLock("scheduler-k3s:initialize")
+	releaseLock, err := acquireInitializeLock(isK3sInstalled, acquireClusterLock)
 	if err != nil {
 		return err
 	}
@@ -454,6 +450,14 @@ func CommandInitialize(input InitializeInput) error {
 
 	if err := checkInitializeChartCompatibility(HelmCharts, k3sVersion, ingressClass, func(chart HelmChart) string {
 		return common.PropertyGet("scheduler-k3s", "--global", chartEnabledProperty(chart.ReleaseName))
+	}); err != nil {
+		return err
+	}
+
+	if err := checkInitializeChartConfiguration(HelmCharts, ingressClass, func(chart HelmChart) string {
+		return common.PropertyGet("scheduler-k3s", "--global", chartEnabledProperty(chart.ReleaseName))
+	}, func(chart HelmChart) (map[string]string, error) {
+		return common.PropertyMapGet("scheduler-k3s", "--global", "chart-overrides."+chart.ReleaseName)
 	}); err != nil {
 		return err
 	}
@@ -598,6 +602,12 @@ func CommandInitialize(input InitializeInput) error {
 		}
 	}
 
+	common.LogInfo2Quiet("Installing helper commands")
+	err = installHelperCommands(ctx)
+	if err != nil {
+		return fmt.Errorf("Unable to install helper commands: %w", err)
+	}
+
 	common.LogInfo2Quiet("Installing helm charts")
 	err = installHelmCharts(ctx, clientset, InstallHelmChartsInput{
 		ForceInstall: true,
@@ -605,12 +615,6 @@ func CommandInitialize(input InitializeInput) error {
 	})
 	if err != nil {
 		return fmt.Errorf("Unable to install helm charts: %w", err)
-	}
-
-	common.LogInfo2Quiet("Installing helper commands")
-	err = installHelperCommands(ctx)
-	if err != nil {
-		return fmt.Errorf("Unable to install helper commands: %w", err)
 	}
 
 	common.LogInfo2Quiet("Applying node sysctls")
@@ -651,6 +655,80 @@ func checkInitializeChartCompatibility(charts []HelmChart, k3sVersion string, in
 		return nil
 	}
 	return fmt.Errorf("k3s %s is not supported by every chart to install:\n  %s\nPass a newer release with '--k3s-version', or disable the chart with 'dokku scheduler-k3s:charts:disable' where possible", k3sVersion, strings.Join(problems, "\n  "))
+}
+
+// acquireInitializeLock takes the cluster lock for initialize with acquire,
+// refusing when isInstalled reports k3s as installed, both before taking the
+// lock and again once it is held, as another initialize may have installed
+// k3s and released the lock in between. The lock is released when the second
+// check refuses.
+func acquireInitializeLock(isInstalled func() error, acquire func(commandName string) (func(), error)) (func(), error) {
+	if err := isInstalled(); err == nil {
+		return nil, fmt.Errorf("k3s already installed, cannot re-initialize k3s")
+	}
+
+	release, err := acquire("scheduler-k3s:initialize")
+	if err != nil {
+		return nil, err
+	}
+
+	if err := isInstalled(); err == nil {
+		release()
+		return nil, fmt.Errorf("k3s already installed, cannot re-initialize k3s")
+	}
+	return release, nil
+}
+
+// checkInitializeChartConfiguration returns an error naming every chart that
+// initialize would install, as it is enabled and selected by the ingress
+// class, whose installation would fail on the fresh cluster: a chart that
+// requires a chart that is not enabled or not selected by the ingress class,
+// and a chart whose chart overrides cannot be applied. This lets initialize
+// fail before installing k3s rather than after.
+func checkInitializeChartConfiguration(charts []HelmChart, ingressClass string, enabledProperty func(chart HelmChart) string, overrides func(chart HelmChart) (map[string]string, error)) error {
+	installed := map[string]bool{}
+	for _, chart := range charts {
+		enabledState, err := resolveChartEnabled(chart, enabledProperty(chart), false)
+		if err != nil {
+			return err
+		}
+		installed[chart.ReleaseName] = enabledState.Enabled && chartSelectedByIngressClass(chart, ingressClass)
+	}
+
+	known := map[string]bool{}
+	for _, chart := range charts {
+		known[chart.ReleaseName] = true
+	}
+
+	problems := []string{}
+	for _, chart := range charts {
+		if !installed[chart.ReleaseName] {
+			continue
+		}
+
+		for _, required := range chart.Requires {
+			if !known[required] {
+				problems = append(problems, fmt.Sprintf("Chart %s is required but is not a known chart", required))
+				continue
+			}
+			if !installed[required] {
+				problems = append(problems, fmt.Sprintf("Chart %s requires chart %s, which is not enabled. Run 'scheduler-k3s:charts:enable %s', or 'scheduler-k3s:charts:disable %s'", chart.ReleaseName, required, required, chart.ReleaseName))
+			}
+		}
+
+		chartOverrides, err := overrides(chart)
+		if err != nil {
+			return fmt.Errorf("Unable to read chart overrides for %s: %w", chart.ReleaseName, err)
+		}
+		if err := applyChartOverrides(map[string]interface{}{}, chartOverrides); err != nil {
+			problems = append(problems, fmt.Sprintf("Chart %s has invalid chart overrides, fix them with 'scheduler-k3s:charts:set': %v", chart.ReleaseName, err))
+		}
+	}
+
+	if len(problems) == 0 {
+		return nil
+	}
+	return fmt.Errorf("The charts to install would fail to install:\n  %s", strings.Join(problems, "\n  "))
 }
 
 // ChartsSetInput captures the inputs accepted by charts:set.

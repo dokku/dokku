@@ -246,6 +246,160 @@ func TestClusterRemove(t *testing.T) {
 	})
 }
 
+func TestCheckInitializeChartConfiguration(t *testing.T) {
+	charts := []HelmChart{
+		{ReleaseName: "base", ChartPath: "base", DefaultEnabled: true},
+		{ReleaseName: "dependent", ChartPath: "dependent", DefaultEnabled: true, Requires: []string{"base"}},
+		{ReleaseName: "optional-dependent", ChartPath: "optional-dependent", Requires: []string{"base"}},
+		{ReleaseName: "traefik", ChartPath: "traefik", DefaultEnabled: true},
+	}
+	noOverrides := func(chart HelmChart) (map[string]string, error) {
+		return map[string]string{}, nil
+	}
+
+	t.Run("passes with the default configuration", func(t *testing.T) {
+		if err := checkInitializeChartConfiguration(charts, "nginx", func(chart HelmChart) string { return "" }, noOverrides); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("an enabled chart requiring a disabled chart is an error", func(t *testing.T) {
+		err := checkInitializeChartConfiguration(charts, "nginx", func(chart HelmChart) string {
+			if chart.ReleaseName == "base" {
+				return "false"
+			}
+			return ""
+		}, noOverrides)
+		if err == nil || !strings.Contains(err.Error(), "Chart dependent requires chart base, which is not enabled") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if strings.Contains(err.Error(), "optional-dependent") {
+			t.Errorf("error %q names a chart that is not enabled", err.Error())
+		}
+	})
+
+	t.Run("a disabled chart requiring a disabled chart passes", func(t *testing.T) {
+		err := checkInitializeChartConfiguration(charts, "nginx", func(chart HelmChart) string {
+			if chart.ReleaseName == "base" || chart.ReleaseName == "dependent" {
+				return "false"
+			}
+			return ""
+		}, noOverrides)
+		if err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("the pinned charts pass with the default configuration", func(t *testing.T) {
+		for _, ingressClass := range []string{"nginx", "traefik"} {
+			if err := checkInitializeChartConfiguration(HelmCharts, ingressClass, func(chart HelmChart) string { return "" }, noOverrides); err != nil {
+				t.Errorf("ingress class %s: unexpected error: %v", ingressClass, err)
+			}
+		}
+	})
+
+	t.Run("keda-add-ons-http enabled with keda disabled is an error", func(t *testing.T) {
+		err := checkInitializeChartConfiguration(HelmCharts, "nginx", func(chart HelmChart) string {
+			switch chart.ReleaseName {
+			case "keda":
+				return "false"
+			case "keda-add-ons-http":
+				return "true"
+			}
+			return ""
+		}, noOverrides)
+		if err == nil || !strings.Contains(err.Error(), "Chart keda-add-ons-http requires chart keda") {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("conflicting chart overrides of an installed chart are an error", func(t *testing.T) {
+		overrides := func(chart HelmChart) (map[string]string, error) {
+			if chart.ReleaseName == "base" || chart.ReleaseName == "traefik" {
+				return map[string]string{"controller": "a", "controller.replicas": "2"}, nil
+			}
+			return map[string]string{}, nil
+		}
+		err := checkInitializeChartConfiguration(charts, "nginx", func(chart HelmChart) string { return "" }, overrides)
+		if err == nil || !strings.Contains(err.Error(), "Chart base has invalid chart overrides") || !strings.Contains(err.Error(), "controller.replicas") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if strings.Contains(err.Error(), "Chart traefik") {
+			t.Errorf("error %q names the ingress chart the ingress class does not select", err.Error())
+		}
+	})
+
+	t.Run("an invalid chart override key is an error", func(t *testing.T) {
+		overrides := func(chart HelmChart) (map[string]string, error) {
+			if chart.ReleaseName == "dependent" {
+				return map[string]string{"a..b": "1"}, nil
+			}
+			return map[string]string{}, nil
+		}
+		err := checkInitializeChartConfiguration(charts, "nginx", func(chart HelmChart) string { return "" }, overrides)
+		if err == nil || !strings.Contains(err.Error(), "Chart dependent has invalid chart overrides") {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+}
+
+func TestAcquireInitializeLock(t *testing.T) {
+	installed := func() error { return nil }
+	notInstalled := func() error { return errors.New("k3s binary is not available") }
+
+	t.Run("refuses before taking the lock when k3s is installed", func(t *testing.T) {
+		acquired := false
+		_, err := acquireInitializeLock(installed, func(string) (func(), error) {
+			acquired = true
+			return func() {}, nil
+		})
+		if err == nil || !strings.Contains(err.Error(), "already installed") || acquired {
+			t.Errorf("err = %v, acquired = %v", err, acquired)
+		}
+	})
+
+	t.Run("refuses and releases the lock when k3s was installed while taking it", func(t *testing.T) {
+		calls := 0
+		isInstalled := func() error {
+			calls++
+			if calls == 1 {
+				return notInstalled()
+			}
+			return installed()
+		}
+		released := false
+		_, err := acquireInitializeLock(isInstalled, func(string) (func(), error) {
+			return func() { released = true }, nil
+		})
+		if err == nil || !strings.Contains(err.Error(), "already installed") || !released {
+			t.Errorf("err = %v, released = %v", err, released)
+		}
+	})
+
+	t.Run("returns the lock error", func(t *testing.T) {
+		_, err := acquireInitializeLock(notInstalled, func(string) (func(), error) {
+			return nil, errors.New("lock is held")
+		})
+		if err == nil || !strings.Contains(err.Error(), "lock is held") {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("holds the lock when k3s is not installed", func(t *testing.T) {
+		released := false
+		release, err := acquireInitializeLock(notInstalled, func(string) (func(), error) {
+			return func() { released = true }, nil
+		})
+		if err != nil || released {
+			t.Fatalf("err = %v, released = %v", err, released)
+		}
+		release()
+		if !released {
+			t.Error("release did not release the lock")
+		}
+	})
+}
+
 func TestValidateEnsureChartsFlags(t *testing.T) {
 	known := HelmCharts[0].ReleaseName
 	cases := []struct {
