@@ -213,6 +213,11 @@ type PlanChartInstallsInput struct {
 	// carried forward rather than real
 	SkipLiveChecks bool
 
+	// SkipPendingCheck skips the pending revision check of a chart to be
+	// installed, for callers that already checked every enabled chart with
+	// checkPendingReleases
+	SkipPendingCheck bool
+
 	// Values returns the helm values for a chart before any step transform,
 	// when set
 	Values func(chart HelmChart) (map[string]interface{}, error)
@@ -319,6 +324,77 @@ func warnDeferredIngressChart(input PlanChartInstallsInput, chart HelmChart) err
 		})
 	}
 	return nil
+}
+
+// IngressReplacement is an ingress chart to uninstall because ingress-class
+// selects the other ingress chart
+type IngressReplacement struct {
+	// Replaced is the ingress chart ingress-class does not select
+	Replaced HelmChart
+
+	// Selected is the ingress chart ingress-class selects
+	Selected HelmChart
+}
+
+// unplannedIngressReplacement returns the ingress chart ingress-class does not
+// select when its release exists while the selected ingress chart is enabled
+// and already deployed, but has no plan in this run. A planned selected chart
+// carries the replacement in its plan's ReplacesChart instead, and a selected
+// chart that is not deployed, such as one deferred until the cluster is
+// upgraded, keeps the other chart installed.
+func unplannedIngressReplacement(input PlanChartInstallsInput, plans []ChartInstallPlan) (*IngressReplacement, error) {
+	selectedPath, ok := ingressChartPaths[input.IngressClass]
+	if !ok {
+		return nil, nil
+	}
+
+	var selected *HelmChart
+	for i := range input.Charts {
+		if input.Charts[i].ChartPath == selectedPath {
+			selected = &input.Charts[i]
+			break
+		}
+	}
+	if selected == nil {
+		return nil, nil
+	}
+
+	for _, plan := range plans {
+		if plan.Chart.ReleaseName == selected.ReleaseName {
+			return nil, nil
+		}
+	}
+
+	state, err := input.ReleaseState(*selected)
+	if err != nil {
+		return nil, fmt.Errorf("Unable to get release state for %s: %w", selected.ReleaseName, err)
+	}
+	if state.Deployed.Name == "" {
+		return nil, nil
+	}
+
+	enabledState, err := input.Enabled(*selected, state.Deployed)
+	if err != nil {
+		return nil, err
+	}
+	if !enabledState.Enabled {
+		return nil, nil
+	}
+
+	other, ok := otherIngressChart(*selected, input.IngressClass, input.Charts)
+	if !ok {
+		return nil, nil
+	}
+
+	otherState, err := input.ReleaseState(other)
+	if err != nil {
+		return nil, fmt.Errorf("Unable to get release state for %s: %w", other.ReleaseName, err)
+	}
+	if otherState.Latest.Name == "" {
+		return nil, nil
+	}
+
+	return &IngressReplacement{Replaced: other, Selected: *selected}, nil
 }
 
 // checkChartRequirements checks that every chart a planned chart requires is
@@ -449,7 +525,7 @@ func planChartInstall(ctx context.Context, input PlanChartInstallsInput, chart H
 		return nil, nil
 	}
 
-	if !input.SkipLiveChecks && state.LatestPending() {
+	if !input.SkipLiveChecks && !input.SkipPendingCheck && state.LatestPending() {
 		return nil, errors.New(pendingReleaseHint(state.Latest))
 	}
 
@@ -564,24 +640,60 @@ func validateChartValues(chrt *helmchart.Chart, values map[string]interface{}) e
 	return chartutil.ValidateAgainstSchema(chrt, coalesced)
 }
 
+// checkPendingReleases returns an error for every enabled chart whose newest
+// revision is left pending, whether or not the chart is installed at the
+// current version, as any later step that installs it would fail
+func checkPendingReleases(input PlanChartInstallsInput) error {
+	errs := []error{}
+	for _, chart := range input.Charts {
+		state, err := input.ReleaseState(chart)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("Unable to get release state for %s: %w", chart.ReleaseName, err))
+			continue
+		}
+		if !state.LatestPending() {
+			continue
+		}
+
+		enabledState, err := input.Enabled(chart, state.Deployed)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if enabledState.Enabled {
+			errs = append(errs, errors.New(pendingReleaseHint(state.Latest)))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // planChartPath runs chart planning once per Kubernetes version a k3s
 // upgrade passes through, from the lowest node version to the target, without
 // changing the cluster. Each version starts from the release state the
 // previous version's plans leave, so that a chart the path cannot carry from
 // its installed version to the target is found before any node moves. A chart
 // that is not installed and has no version supporting an intermediate version
-// is deferred, and is only an error when the target cannot install it. Checks
-// that read the live cluster run only at the first version. Every error is
-// prefixed with its Kubernetes version and all are returned together.
+// is deferred, and is only an error when the target cannot install it. Every
+// enabled chart whose live release is left pending is an error once, at the
+// first version, even when the path only installs it at a later version.
+// Other checks that read the live cluster run only at the first version. Every
+// error is prefixed with its Kubernetes version and all are returned together.
 func planChartPath(ctx context.Context, base PlanChartInstallsInput, versions []string) error {
 	carried := map[string]Release{}
 	releaseState := base.ReleaseState
 	errs := []error{}
+	if len(versions) > 0 {
+		if err := checkPendingReleases(base); err != nil {
+			errs = append(errs, fmt.Errorf("Kubernetes %s: %w", versions[0], err))
+		}
+	}
+
 	for i, version := range versions {
 		input := base
 		input.ClusterVersion = version
 		input.DeferUnavailable = i < len(versions)-1
 		input.SkipLiveChecks = i > 0
+		input.SkipPendingCheck = true
 		input.ReleaseState = func(chart HelmChart) (ReleaseState, error) {
 			if carriedRelease, ok := carried[chart.ReleaseName]; ok {
 				return ReleaseState{Deployed: carriedRelease, Latest: carriedRelease}, nil

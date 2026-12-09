@@ -1465,6 +1465,25 @@ func TestSetOverride(t *testing.T) {
 	}
 }
 
+func TestChartTargetCapped(t *testing.T) {
+	chart := HelmChart{ReleaseName: "traefik", Version: "2.0.0"}
+	cases := []struct {
+		target string
+		want   bool
+	}{
+		{target: "2.0.0", want: false},
+		{target: "1.0.0", want: true},
+		{target: "3.0.0", want: false},
+		{target: "not-a-version", want: false},
+	}
+
+	for _, tc := range cases {
+		if got := chartTargetCapped(chart, ChartTarget{Version: tc.target}); got != tc.want {
+			t.Errorf("chartTargetCapped(%q) = %v, want %v", tc.target, got, tc.want)
+		}
+	}
+}
+
 func TestApplyChartOverrides(t *testing.T) {
 	t.Run("applies keys in sorted order", func(t *testing.T) {
 		values := map[string]interface{}{}
@@ -1501,6 +1520,38 @@ func TestApplyChartOverrides(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), `"controller"`) || !strings.Contains(err.Error(), `"controller.replicas"`) {
 			t.Errorf("expected the error to name both keys, got %v", err)
+		}
+	})
+
+	t.Run("a map key and a list index at the same path conflict", func(t *testing.T) {
+		cases := []map[string]string{
+			{"tolerations.key": "x", "tolerations[0]": "y"},
+			{"a[0].x": "1", "a[0][1]": "2"},
+		}
+		for _, overrides := range cases {
+			values := map[string]interface{}{}
+			err := applyChartOverrides(values, overrides)
+			if err == nil {
+				t.Fatalf("expected an error for %v, got %#v", overrides, values)
+			}
+			for key := range overrides {
+				if !strings.Contains(err.Error(), fmt.Sprintf("%q", key)) {
+					t.Errorf("expected the error to name %q, got %v", key, err)
+				}
+			}
+		}
+	})
+
+	t.Run("sibling keys and sibling indexes do not conflict", func(t *testing.T) {
+		values := map[string]interface{}{}
+		err := applyChartOverrides(values, map[string]string{
+			"a[0].x": "1",
+			"a[1].y": "2",
+			"b.x":    "3",
+			"b.y":    "4",
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
 		}
 	})
 

@@ -707,6 +707,86 @@ func TestPlanChartInstallsDetectsOtherIngressRelease(t *testing.T) {
 	})
 }
 
+func TestUnplannedIngressReplacement(t *testing.T) {
+	traefik := HelmChart{ReleaseName: "traefik", ChartPath: "traefik", Version: "1.0.0", DefaultEnabled: true}
+	nginx := HelmChart{ReleaseName: "ingress-nginx", ChartPath: "ingress-nginx", Version: "1.0.0", DefaultEnabled: true}
+	nginxPlan := ChartInstallPlan{Chart: nginx}
+
+	cases := []struct {
+		name         string
+		installed    map[string]Release
+		plans        []ChartInstallPlan
+		wantReplaced string
+	}{
+		{
+			name: "the other chart is replaced when the selected chart is already at its target",
+			installed: map[string]Release{
+				"ingress-nginx": {Name: "ingress-nginx", Version: "1.0.0", Status: release.StatusDeployed},
+				"traefik":       {Name: "traefik", Version: "1.0.0", Status: release.StatusDeployed},
+			},
+			wantReplaced: "traefik",
+		},
+		{
+			name: "a planned selected chart replaces the other chart through its plan",
+			installed: map[string]Release{
+				"ingress-nginx": {Name: "ingress-nginx", Version: "0.9.0", Status: release.StatusDeployed},
+				"traefik":       {Name: "traefik", Version: "1.0.0", Status: release.StatusDeployed},
+			},
+			plans: []ChartInstallPlan{nginxPlan},
+		},
+		{
+			name:      "the other chart is kept while the selected chart is not deployed",
+			installed: map[string]Release{"traefik": {Name: "traefik", Version: "1.0.0", Status: release.StatusDeployed}},
+		},
+		{
+			name:      "nothing is replaced when the other chart is not installed",
+			installed: map[string]Release{"ingress-nginx": {Name: "ingress-nginx", Version: "1.0.0", Status: release.StatusDeployed}},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			input := planFixture([]HelmChart{traefik, nginx}, "v1.36.7+k3s1", tc.installed, nil)
+			input.IngressClass = "nginx"
+
+			replacement, err := unplannedIngressReplacement(input, tc.plans)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			replaced := ""
+			if replacement != nil {
+				replaced = replacement.Replaced.ReleaseName
+				if replacement.Selected.ReleaseName != "ingress-nginx" {
+					t.Errorf("selected = %q, want ingress-nginx", replacement.Selected.ReleaseName)
+				}
+			}
+			if replaced != tc.wantReplaced {
+				t.Errorf("replaced = %q, want %q", replaced, tc.wantReplaced)
+			}
+		})
+	}
+
+	t.Run("a disabled selected chart keeps the other chart", func(t *testing.T) {
+		input := planFixture([]HelmChart{traefik, nginx}, "v1.36.7+k3s1", map[string]Release{
+			"ingress-nginx": {Name: "ingress-nginx", Version: "1.0.0", Status: release.StatusDeployed},
+			"traefik":       {Name: "traefik", Version: "1.0.0", Status: release.StatusDeployed},
+		}, nil)
+		input.IngressClass = "nginx"
+		input.Enabled = func(chart HelmChart, deployedRevision Release) (ChartEnabledState, error) {
+			return ChartEnabledState{Enabled: chart.ReleaseName != "ingress-nginx"}, nil
+		}
+
+		replacement, err := unplannedIngressReplacement(input, nil)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if replacement != nil {
+			t.Errorf("expected no replacement, got %+v", replacement)
+		}
+	})
+}
+
 // decisionLog records the reasons logged for each chart
 type decisionLog struct {
 	reasons map[string][]string
@@ -823,6 +903,40 @@ func TestPlanChartPath(t *testing.T) {
 		reasons := log.reasons["old"]
 		if len(reasons) != 2 || !strings.HasPrefix(reasons[0], "Skipping chart: no version is compatible") || reasons[1] != "Installing chart due to version mismatch: 1.0.0 != 2.0.0" {
 			t.Errorf("reasons = %v", reasons)
+		}
+	})
+
+	t.Run("a pending release installed only at a later version is an error once", func(t *testing.T) {
+		old := HelmChart{ReleaseName: "old", ChartPath: "old", Namespace: "old", Version: "2.0.0", KubeVersion: ">=1.36.0-0", DefaultEnabled: true}
+		input := planFixture([]HelmChart{old}, "", nil, nil)
+		input.ReleaseState = func(chart HelmChart) (ReleaseState, error) {
+			return ReleaseState{
+				Deployed: Release{Name: "old", Namespace: "old", Version: "1.0.0", Status: release.StatusDeployed},
+				Latest:   Release{Name: "old", Namespace: "old", Version: "1.0.0", Status: release.StatusPendingUpgrade},
+			}, nil
+		}
+
+		err := planChartPath(context.Background(), input, []string{"v1.35.1+k3s1", "v1.36.7+k3s1"})
+		if err == nil {
+			t.Fatalf("expected an error")
+		}
+		if !strings.Contains(err.Error(), "Kubernetes v1.35.1+k3s1: Release old in namespace old is pending-upgrade") {
+			t.Errorf("unexpected error: %v", err)
+		}
+		if count := strings.Count(err.Error(), "helm -n old rollback old"); count != 1 {
+			t.Errorf("expected the pending release once, got %d in %v", count, err)
+		}
+	})
+
+	t.Run("a pending release of a disabled chart is not an error", func(t *testing.T) {
+		old := HelmChart{ReleaseName: "old", ChartPath: "old", Namespace: "old", Version: "1.0.0"}
+		input := planFixture([]HelmChart{old}, "", nil, nil)
+		input.ReleaseState = func(chart HelmChart) (ReleaseState, error) {
+			return ReleaseState{Latest: Release{Name: "old", Namespace: "old", Version: "1.0.0", Status: release.StatusPendingInstall}}, nil
+		}
+
+		if err := planChartPath(context.Background(), input, []string{"v1.35.1+k3s1", "v1.36.7+k3s1"}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
 		}
 	})
 

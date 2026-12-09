@@ -775,12 +775,20 @@ func normalizeKedaTrigger(trigger ProcessAutoscalingTrigger) ProcessAutoscalingT
 	return trigger
 }
 
+// kedaDefaultMaxReplicas is the maximum replica count keda uses when a
+// ScaledObject omits it
+const kedaDefaultMaxReplicas = 100
+
 // clampMaxReplicas raises a positive maximum replica count to at least the
 // minimum, as keda 2.20 and later reject a ScaledObject whose maximum is below
-// its minimum. A maximum of zero is left alone, so it is omitted from the
-// ScaledObject and keda uses its default.
+// its minimum. A maximum of zero is omitted from the ScaledObject so that keda
+// uses its default of 100, unless the minimum is above that default, in which
+// case the minimum is used.
 func clampMaxReplicas(minReplicas int, maxReplicas int) int {
 	if maxReplicas <= 0 {
+		if minReplicas > kedaDefaultMaxReplicas {
+			return minReplicas
+		}
 		return 0
 	}
 	if maxReplicas < minReplicas {
@@ -2704,7 +2712,9 @@ func newChartPlanSources(ctx context.Context, cache *chartCache) chartPlanSource
 // Preflight runs against the whole chart list before the cluster is changed,
 // so a chart that cannot be installed stops the run before any chart moves.
 // Post-upgrade hooks left pending by an earlier run are replayed after
-// preflight passes and before any chart is installed.
+// preflight passes and before any chart is installed. The ingress chart that
+// ingress-class does not select is uninstalled once the selected one is
+// deployed, even when the selected chart is already at its target.
 func installHelmCharts(ctx context.Context, clientset KubernetesClient, input InstallHelmChartsInput) error {
 	clusterVersion, err := clientset.GetLowestNodeVersion(ctx, GetLowestNodeVersionInput{})
 	if err != nil {
@@ -2712,7 +2722,7 @@ func installHelmCharts(ctx context.Context, clientset KubernetesClient, input In
 	}
 
 	sources := newChartPlanSources(ctx, input.ChartCache)
-	plans, err := planChartInstalls(ctx, PlanChartInstallsInput{
+	planInput := PlanChartInstallsInput{
 		AllowDowngrade:   input.AllowDowngrade,
 		Charts:           HelmCharts,
 		Clientset:        clientset,
@@ -2738,13 +2748,25 @@ func installHelmCharts(ctx context.Context, clientset KubernetesClient, input In
 				common.LogVerbose(message)
 			}
 		},
-	})
+	}
+	plans, err := planChartInstalls(ctx, planInput)
+	if err != nil {
+		return fmt.Errorf("Chart preflight failed:\n%w", err)
+	}
+
+	replacement, err := unplannedIngressReplacement(planInput, plans)
 	if err != nil {
 		return fmt.Errorf("Chart preflight failed:\n%w", err)
 	}
 
 	if err := replayPendingChartHooks(ctx, clientset, sources.ReleaseState); err != nil {
 		return err
+	}
+
+	if replacement != nil {
+		if err := uninstallReplacedIngressChart(ctx, clientset, replacement.Replaced, replacement.Selected); err != nil {
+			return err
+		}
 	}
 
 	for _, plan := range plans {
@@ -3159,10 +3181,25 @@ func overridePathsOverlap(a []overridePathElement, b []overridePathElement) bool
 	return true
 }
 
+// overridePathsShapesDiffer reports whether two override paths share a prefix
+// and then disagree on whether the next element is a map key or a list
+// index, so that one sets a map where the other sets a list
+func overridePathsShapesDiffer(a []overridePathElement, b []overridePathElement) bool {
+	shortest := min(len(a), len(b))
+	for i := 0; i < shortest; i++ {
+		if a[i] == b[i] {
+			continue
+		}
+		return a[i].IsIndex != b[i].IsIndex
+	}
+	return false
+}
+
 // applyChartOverrides sets every chart override in values, in sorted key
 // order so the result does not depend on map ordering. Two keys where one is
 // the other's parent conflict, as the later one would silently replace or
-// extend the earlier one, and are reported as an error naming both keys.
+// extend the earlier one, as do two keys where one sets a map and the other a
+// list at the same path. Conflicts are reported as an error naming both keys.
 func applyChartOverrides(values map[string]interface{}, overrides map[string]string) error {
 	keys := make([]string, 0, len(overrides))
 	for key := range overrides {
@@ -3182,6 +3219,9 @@ func applyChartOverrides(values map[string]interface{}, overrides map[string]str
 			if overridePathsOverlap(applied[previous], path) {
 				return fmt.Errorf("Chart overrides %q and %q conflict, as one sets a parent of the other", previous, key)
 			}
+			if overridePathsShapesDiffer(applied[previous], path) {
+				return fmt.Errorf("Chart overrides %q and %q conflict, as one sets a map and the other a list at the same path", previous, key)
+			}
 		}
 
 		if err := setOverride(values, key, overrides[key]); err != nil {
@@ -3193,6 +3233,21 @@ func applyChartOverrides(values map[string]interface{}, overrides map[string]str
 	return nil
 }
 
+// chartTargetCapped reports whether a chart's target is below its pinned
+// version, as it is when the cluster's Kubernetes version does not support the
+// pinned version. A forced reinstall at a newer deployed version is not capped.
+func chartTargetCapped(chart HelmChart, target ChartTarget) bool {
+	if target.Version == chart.Version {
+		return false
+	}
+
+	comparison, err := compareChartVersions(target.Version, chart.Version)
+	if err != nil {
+		return false
+	}
+	return comparison < 0
+}
+
 // installHelmChart installs or upgrades a single chart to its planned target,
 // stepping through each upgrade hook on the way. When loadChart is set, each
 // step's chart is loaded with it rather than located by helm.
@@ -3200,7 +3255,7 @@ func installHelmChart(ctx context.Context, clientset KubernetesClient, plan Char
 	chart := plan.Chart
 	target := plan.Target
 	common.LogInfo1(fmt.Sprintf("Installing chart %s@%s", chart.ReleaseName, target.Version))
-	if target.Version != chart.Version {
+	if chartTargetCapped(chart, target) {
 		common.LogWarn(fmt.Sprintf("Capping %s at %s, as %s@%s requires Kubernetes %s and the cluster runs %s. %s to install it", chart.ReleaseName, target.Version, chart.ReleaseName, chart.Version, chart.KubeVersion, target.ClusterVersion, kubernetesUpgradeHint(!isK3sKubernetes())))
 	}
 
