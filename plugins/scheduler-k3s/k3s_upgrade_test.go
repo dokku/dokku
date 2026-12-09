@@ -1189,6 +1189,16 @@ func TestDrainBlockers(t *testing.T) {
 		}
 	})
 
+	t.Run("a pod mounting a shared hostPath PV is ignored", func(t *testing.T) {
+		nodes, pod := drainFixture()
+		pv := hostPathPV(false)
+		pv.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany}
+		_, immediate := drainBlockers(nil, []corev1.Pod{withClaim(pod)}, []corev1.PersistentVolume{pv}, nodes, testTarget)
+		if len(immediate) != 0 {
+			t.Errorf("immediate = %v", immediate)
+		}
+	})
+
 	t.Run("a pending unscheduled pod mounting an unpinned hostPath PV is listed", func(t *testing.T) {
 		nodes, pod := drainFixture()
 		pod.Spec.NodeName = ""

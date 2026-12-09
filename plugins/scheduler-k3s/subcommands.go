@@ -1208,12 +1208,16 @@ func CommandClusterRemove(nodeName string, force bool, allowUnknownHosts bool) e
 		return fmt.Errorf("Node %s is not a remote node managed by Dokku", nodeName)
 	}
 
+	allowUnknownHosts = resolveAllowUnknownHosts(allowUnknownHosts, node, getNodeProfile)
+	if !force {
+		common.LogVerboseQuiet("Checking ssh access to remote host")
+		if err := clusterRemoveSshPreflight(ctx, node.RemoteHost, allowUnknownHosts, common.CallSshCommandWithContext); err != nil {
+			return err
+		}
+	}
+
 	common.LogVerboseQuiet("Cordoning and draining node")
-	err = clientset.DrainNode(ctx, DrainNodeInput{
-		Name:              nodeName,
-		Force:             force,
-		UncordonOnFailure: !force,
-	})
+	err = clientset.DrainNode(ctx, clusterRemoveDrainInput(nodeName, force))
 	if err != nil {
 		if !force {
 			return fmt.Errorf("Unable to drain node, pass --force to remove it anyway: %w", err)
@@ -1235,9 +1239,9 @@ func CommandClusterRemove(nodeName string, force bool, allowUnknownHosts bool) e
 
 	common.LogVerboseQuiet("Uninstalling k3s on remote host")
 	removeCmd, err := common.CallSshCommand(common.SshCommandInput{
-		Command:          "/usr/local/bin/k3s-uninstall.sh",
+		Command:          k3sUninstallScriptPath,
 		Args:             []string{},
-		AllowUknownHosts: resolveAllowUnknownHosts(allowUnknownHosts, node, getNodeProfile),
+		AllowUknownHosts: allowUnknownHosts,
 		RemoteHost:       node.RemoteHost,
 		StreamStdio:      true,
 		Sudo:             true,
@@ -1258,6 +1262,62 @@ func CommandClusterRemove(nodeName string, force bool, allowUnknownHosts bool) e
 	common.LogVerboseQuiet("Done")
 
 	return nil
+}
+
+const (
+	// k3sUninstallScriptPath is the script the k3s installer leaves on a node
+	// to uninstall k3s
+	k3sUninstallScriptPath = "/usr/local/bin/k3s-uninstall.sh"
+
+	// forceDrainSkipWaitForDeleteTimeoutSeconds is how long a pod may have
+	// been terminating before a forced drain stops waiting for it, as pods on
+	// a NotReady node never finish terminating
+	forceDrainSkipWaitForDeleteTimeoutSeconds = 1
+)
+
+// clusterRemoveDrainInput returns the drain cluster:remove runs. A forced drain does not
+// uncordon the node on failure, and stops waiting for pods that have been terminating for
+// longer than forceDrainSkipWaitForDeleteTimeoutSeconds, as pods on a NotReady node never
+// finish terminating.
+func clusterRemoveDrainInput(nodeName string, force bool) DrainNodeInput {
+	input := DrainNodeInput{
+		Name:              nodeName,
+		Force:             force,
+		UncordonOnFailure: !force,
+	}
+	if force {
+		input.SkipWaitForDeleteTimeoutSeconds = forceDrainSkipWaitForDeleteTimeoutSeconds
+	}
+	return input
+}
+
+// clusterRemoveSshPreflight checks, with the same ssh settings the k3s
+// uninstall uses, that the uninstall script can be run with sudo on a node's
+// remote host, so that an ssh failure stops cluster:remove before the node is
+// cordoned, drained or deleted
+func clusterRemoveSshPreflight(ctx context.Context, remoteHost string, allowUnknownHosts bool, run func(ctx context.Context, input common.SshCommandInput) (common.SshResult, error)) error {
+	result, err := run(ctx, common.SshCommandInput{
+		Command:          "test",
+		Args:             []string{"-x", k3sUninstallScriptPath},
+		AllowUknownHosts: allowUnknownHosts,
+		RemoteHost:       remoteHost,
+		Sudo:             true,
+	})
+	if err == nil && result.ExitCode == 0 {
+		return nil
+	}
+
+	detail := fmt.Sprintf("exit code %d", result.ExitCode)
+	if err != nil && strings.TrimSpace(err.Error()) != "" {
+		detail = strings.TrimSpace(err.Error())
+	}
+
+	hint := "Pass --force to remove the node without uninstalling k3s from it"
+	if !allowUnknownHosts {
+		hint = "Pass --insecure-allow-unknown-hosts if the host key is not yet known, or --force to remove the node without uninstalling k3s from it"
+	}
+
+	return fmt.Errorf("Unable to run %s with sudo on %s over ssh, so the node was not changed (%s). %s", k3sUninstallScriptPath, remoteHost, detail, hint)
 }
 
 // deleteNodeIgnoringNotFound deletes a node, treating a node that no longer exists as deleted

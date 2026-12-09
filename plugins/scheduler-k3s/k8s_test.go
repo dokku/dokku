@@ -2,9 +2,11 @@ package scheduler_k3s
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/dokku/dokku/plugins/common"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -271,6 +273,88 @@ func TestDrainNodeUncordonsOnFailure(t *testing.T) {
 		}
 		if !got.Spec.Unschedulable {
 			t.Errorf("node is not cordoned")
+		}
+	})
+}
+
+func TestDrainNodeKeepsPreviouslyCordonedNode(t *testing.T) {
+	node := newNode("node-a", nil, "v1.36.0+k3s1")
+	node.Spec.Unschedulable = true
+	ownerless := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "bare", Namespace: "default"},
+		Spec:       corev1.PodSpec{NodeName: "node-a"},
+	}
+
+	clientset := fake.NewSimpleClientset(node.DeepCopy(), ownerless.DeepCopy())
+	k := KubernetesClient{Client: clientset}
+
+	err := k.DrainNode(context.Background(), DrainNodeInput{Name: "node-a", UncordonOnFailure: true})
+	if err == nil {
+		t.Fatalf("expected the drain to fail on a pod without a controller")
+	}
+
+	got, getErr := clientset.CoreV1().Nodes().Get(context.Background(), "node-a", metav1.GetOptions{})
+	if getErr != nil {
+		t.Fatalf("get node: %v", getErr)
+	}
+	if !got.Spec.Unschedulable {
+		t.Errorf("a node cordoned before the drain was uncordoned after a failed drain")
+	}
+}
+
+func TestClusterRemoveDrainInput(t *testing.T) {
+	input := clusterRemoveDrainInput("node-a", false)
+	if !input.UncordonOnFailure || input.SkipWaitForDeleteTimeoutSeconds != 0 {
+		t.Errorf("unexpected drain input without --force: %+v", input)
+	}
+	if helper := newDrainHelper(context.Background(), nil, input); helper.SkipWaitForDeleteTimeoutSeconds != 0 {
+		t.Errorf("SkipWaitForDeleteTimeoutSeconds = %d, want 0", helper.SkipWaitForDeleteTimeoutSeconds)
+	}
+
+	input = clusterRemoveDrainInput("node-a", true)
+	if input.UncordonOnFailure || !input.Force || input.SkipWaitForDeleteTimeoutSeconds != forceDrainSkipWaitForDeleteTimeoutSeconds {
+		t.Errorf("unexpected drain input with --force: %+v", input)
+	}
+	if helper := newDrainHelper(context.Background(), nil, input); helper.SkipWaitForDeleteTimeoutSeconds != forceDrainSkipWaitForDeleteTimeoutSeconds {
+		t.Errorf("SkipWaitForDeleteTimeoutSeconds = %d, want %d", helper.SkipWaitForDeleteTimeoutSeconds, forceDrainSkipWaitForDeleteTimeoutSeconds)
+	}
+}
+
+func TestClusterRemoveSshPreflight(t *testing.T) {
+	t.Run("runs the uninstall check with the uninstall's ssh settings", func(t *testing.T) {
+		var got common.SshCommandInput
+		run := func(ctx context.Context, input common.SshCommandInput) (common.SshResult, error) {
+			got = input
+			return common.SshResult{}, nil
+		}
+
+		if err := clusterRemoveSshPreflight(context.Background(), "ssh://root@node-a", false, run); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got.Command != "test" || strings.Join(got.Args, " ") != "-x "+k3sUninstallScriptPath || !got.Sudo || got.AllowUknownHosts || got.RemoteHost != "ssh://root@node-a" {
+			t.Errorf("unexpected ssh input: %+v", got)
+		}
+	})
+
+	t.Run("an ssh failure suggests --insecure-allow-unknown-hosts when unknown hosts are refused", func(t *testing.T) {
+		run := func(ctx context.Context, input common.SshCommandInput) (common.SshResult, error) {
+			return common.SshResult{}, errors.New("knownhosts: key is unknown")
+		}
+
+		err := clusterRemoveSshPreflight(context.Background(), "ssh://root@node-a", false, run)
+		if err == nil || !strings.Contains(err.Error(), "knownhosts: key is unknown") || !strings.Contains(err.Error(), "--insecure-allow-unknown-hosts") || !strings.Contains(err.Error(), "--force") {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("a failed check only suggests --force when unknown hosts are allowed", func(t *testing.T) {
+		run := func(ctx context.Context, input common.SshCommandInput) (common.SshResult, error) {
+			return common.SshResult{ExitCode: 1}, errors.New("")
+		}
+
+		err := clusterRemoveSshPreflight(context.Background(), "ssh://root@node-a", true, run)
+		if err == nil || !strings.Contains(err.Error(), "exit code 1") || strings.Contains(err.Error(), "--insecure-allow-unknown-hosts") || !strings.Contains(err.Error(), "--force") {
+			t.Errorf("unexpected error: %v", err)
 		}
 	})
 }

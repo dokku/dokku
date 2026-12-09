@@ -207,12 +207,30 @@ func volumeNodeAffinityValues(affinity *corev1.VolumeNodeAffinity) (map[string]i
 	return values, nil
 }
 
+// hostPathPinnable reports whether a hostPath PersistentVolume is pinned to the node its pods
+// use: one with a claim and no node affinity yet, that is not ReadWriteMany or ReadOnlyMany. A
+// hostPath volume shared between pods on several nodes, such as a network mount present on every
+// node, is never pinned.
+func hostPathPinnable(pv corev1.PersistentVolume) bool {
+	if pv.Spec.HostPath == nil || pv.Spec.NodeAffinity != nil || pv.Spec.ClaimRef == nil {
+		return false
+	}
+
+	for _, mode := range pv.Spec.AccessModes {
+		if mode == corev1.ReadWriteMany || mode == corev1.ReadOnlyMany {
+			return false
+		}
+	}
+	return true
+}
+
 // hostPathPinNode returns the node a hostPath PersistentVolume should be pinned to: the single
 // node running every pod that mounts its claim. It returns an empty name and no error when the
-// volume is not a hostPath volume or is already pinned, and an error when no running pod mounts
-// the claim or the pods span several nodes.
+// volume is not pinnable, such as one that is not a hostPath volume, is already pinned or is
+// shared between nodes, and an error when no running pod mounts the claim or the pods span
+// several nodes.
 func hostPathPinNode(pv corev1.PersistentVolume, pods []corev1.Pod) (string, error) {
-	if pv.Spec.HostPath == nil || pv.Spec.NodeAffinity != nil || pv.Spec.ClaimRef == nil {
+	if !hostPathPinnable(pv) {
 		return "", nil
 	}
 
@@ -268,7 +286,7 @@ func pinAppHostPathVolumes(ctx context.Context, clientset KubernetesClient, appN
 			continue
 		}
 
-		if pv.Spec.HostPath == nil || pv.Spec.NodeAffinity != nil || pv.Spec.ClaimRef == nil {
+		if !hostPathPinnable(pv) {
 			continue
 		}
 

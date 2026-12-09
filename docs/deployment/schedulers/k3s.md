@@ -216,15 +216,16 @@ dokku scheduler-k3s:cluster:remove ip-10-0-0-2-abcdef1234
 
 The node is removed in the following order:
 
-1. The node is cordoned, so no new pods are scheduled on it.
-2. The node is drained: its pods are evicted, ignoring DaemonSet pods and deleting `emptyDir` data. The drain gives up after 5 minutes.
-3. The node is deleted from the cluster.
-4. k3s is uninstalled on the node over ssh.
-5. The node is deleted again, as a running k3s re-registers it until it is stopped.
+1. The command checks over ssh, with the same host key and sudo settings as the uninstall, that `/usr/local/bin/k3s-uninstall.sh` can be run on the node. When the check fails, such as when the host is unreachable, its host key is unknown or sudo asks for a password, the command fails before the node is changed.
+2. The node is cordoned, so no new pods are scheduled on it.
+3. The node is drained: its pods are evicted, ignoring DaemonSet pods and deleting `emptyDir` data. The drain gives up after 5 minutes.
+4. The node is deleted from the cluster.
+5. k3s is uninstalled on the node over ssh.
+6. The node is deleted again, as a running k3s re-registers it until it is stopped.
 
-If the drain fails, such as when a PodDisruptionBudget does not allow a pod to be evicted or a pod has no controller, the node is uncordoned and the command fails, leaving the cluster as it was. If the ssh uninstall fails, the command fails after the node was deleted. Clean up the host by hand, as the node may re-register itself, schedulable, until k3s is stopped there.
+If the drain fails, such as when a PodDisruptionBudget does not allow a pod to be evicted or a pod has no controller, the node is uncordoned and the command fails, leaving the cluster as it was. A node that was already cordoned before the command stays cordoned. If the ssh uninstall fails, the command fails after the node was deleted. Clean up the host by hand, as the node may re-register itself, schedulable, until k3s is stopped there.
 
-A host that is no longer reachable, or whose pods cannot be drained, can be removed with the `--force` flag. This deletes pods without a controller, continues when the drain fails, and skips the ssh uninstall. Stop k3s on the host if it is still running, as the node may otherwise re-register itself.
+A host that is no longer reachable, or whose pods cannot be drained, can be removed with the `--force` flag. This skips the ssh check, deletes pods without a controller, does not wait for pods that are already terminating, such as those on a `NotReady` node, continues when the drain fails, and skips the ssh uninstall. Stop k3s on the host if it is still running, as the node may otherwise re-register itself.
 
 ```shell
 dokku scheduler-k3s:cluster:remove --force ip-10-0-0-2-abcdef1234
@@ -1548,7 +1549,7 @@ git push dokku master
 
 For a hostPath-backed PV (no StorageClass), pass `<path>` as the second positional argument and omit `--storage-class-name`. The plugin renders both the PV and the PVC into the entry's helm release. The `--reclaim-policy` flag (`Retain` or `Delete`) controls whether the underlying PV survives `storage:destroy`. Annotations and labels set via `storage:annotations:set` and `storage:labels:set` propagate to both the PVC and the PV so backup tools (Velero, Longhorn snapshots) can find them.
 
-A hostPath directory only exists on one node, so after a successful deploy Dokku pins each unpinned hostPath PV the app mounts to the node its running pods use, by adding a required node affinity on `kubernetes.io/hostname`. Later pods mounting the PV, such as those moved by a node drain, are then scheduled on that node only. When the pods mounting the PV run on several nodes, the data is already split between them, and when no pod mounting it is running, the PV is left unpinned with a warning. The node affinity of a PV cannot be changed once set: to move the data to another node, copy it there and recreate the storage entry.
+A hostPath directory only exists on one node, so after a successful deploy Dokku pins each unpinned `ReadWriteOnce` or `ReadWriteOncePod` hostPath PV the app mounts to the node its running pods use, by adding a required node affinity on `kubernetes.io/hostname`. Later pods mounting the PV, such as those moved by a node drain, are then scheduled on that node only. When the pods mounting the PV run on several nodes, the data is already split between them, and when no pod mounting it is running, the PV is left unpinned with a warning. The node affinity of a PV cannot be changed once set: to move the data to another node, copy it there and recreate the storage entry. A `ReadWriteMany` or `ReadOnlyMany` hostPath PV is never pinned, as its path is expected to be shared between nodes, such as a network mount present on every node.
 
 `storage:exec` runs its command in a temporary pod that mounts the PVC, and deletes the pod when the command exits or Dokku receives `SIGINT`, `SIGTERM` or `SIGHUP`. Sessions are limited to 24 hours, after which Kubernetes stops the pod, so a pod left behind by a killed Dokku process does not hold the PVC forever.
 

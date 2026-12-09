@@ -546,8 +546,8 @@ func checkNodeVersions(nodeVersions []NodeVersion, plans []UpgradePlan, target s
 // drainBlockers returns the pods that would stop a drain of a node below the
 // target: pods selected by a PodDisruptionBudget allowing no disruptions are
 // returned in pdbBlockers, while pods without a controller and pods mounting
-// a hostPath PersistentVolume without a node affinity are returned in
-// immediate, as waiting does not resolve them
+// a hostPath PersistentVolume that is not yet pinned to a node are returned
+// in immediate, as waiting does not resolve them
 func drainBlockers(pdbs []policyv1.PodDisruptionBudget, pods []corev1.Pod, pvs []corev1.PersistentVolume, nodeVersions []NodeVersion, target string) ([]string, []string) {
 	below := map[string]bool{}
 	for _, node := range nodeVersions {
@@ -561,7 +561,7 @@ func drainBlockers(pdbs []policyv1.PodDisruptionBudget, pods []corev1.Pod, pvs [
 
 	unpinnedClaims := map[string]string{}
 	for _, pv := range pvs {
-		if pv.Spec.HostPath == nil || pv.Spec.NodeAffinity != nil || pv.Spec.ClaimRef == nil {
+		if !hostPathPinnable(pv) {
 			continue
 		}
 		unpinnedClaims[pv.Spec.ClaimRef.Namespace+"/"+pv.Spec.ClaimRef.Name] = pv.Name

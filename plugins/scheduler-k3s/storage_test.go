@@ -340,6 +340,47 @@ func TestHostPathPinNode(t *testing.T) {
 		}
 	})
 
+	t.Run("shared access modes are not pinned", func(t *testing.T) {
+		pods := []corev1.Pod{
+			hostPathTestPod("web-1", "node-a", corev1.PodRunning, "demo-data"),
+		}
+		for _, modes := range [][]corev1.PersistentVolumeAccessMode{
+			{corev1.ReadWriteMany},
+			{corev1.ReadOnlyMany},
+			{corev1.ReadWriteOnce, corev1.ReadWriteMany},
+		} {
+			pv := hostPathTestPV(nil)
+			pv.Spec.AccessModes = modes
+			node, err := hostPathPinNode(pv, pods)
+			if err != nil {
+				t.Fatalf("unexpected error for %v: %v", modes, err)
+			}
+			if node != "" {
+				t.Errorf("expected no node for %v, got %q", modes, node)
+			}
+		}
+	})
+
+	t.Run("single node access modes are pinned", func(t *testing.T) {
+		pods := []corev1.Pod{
+			hostPathTestPod("web-1", "node-a", corev1.PodRunning, "demo-data"),
+		}
+		for _, modes := range [][]corev1.PersistentVolumeAccessMode{
+			{corev1.ReadWriteOnce},
+			{corev1.ReadWriteOncePod},
+		} {
+			pv := hostPathTestPV(nil)
+			pv.Spec.AccessModes = modes
+			node, err := hostPathPinNode(pv, pods)
+			if err != nil {
+				t.Fatalf("unexpected error for %v: %v", modes, err)
+			}
+			if node != "node-a" {
+				t.Errorf("expected node-a for %v, got %q", modes, node)
+			}
+		}
+	})
+
 	t.Run("already pinned", func(t *testing.T) {
 		pods := []corev1.Pod{
 			hostPathTestPod("web-1", "node-a", corev1.PodRunning, "demo-data"),

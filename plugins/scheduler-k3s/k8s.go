@@ -484,37 +484,50 @@ type DrainNodeInput struct {
 	Name string
 	// Force also deletes pods that have no controller
 	Force bool
+	// SkipWaitForDeleteTimeoutSeconds skips waiting for pods whose deletion
+	// timestamp is older than this many seconds, such as pods stuck
+	// terminating on a NotReady node; zero waits for every pod
+	SkipWaitForDeleteTimeoutSeconds int
 	// Timeout bounds the drain; a zero value defaults to five minutes
 	Timeout time.Duration
-	// UncordonOnFailure uncordons the node again when the drain fails
+	// UncordonOnFailure uncordons the node again when the drain fails, unless
+	// the node was already cordoned before the drain
 	UncordonOnFailure bool
 }
 
-// DrainNode cordons a Kubernetes node and evicts its pods, ignoring DaemonSet pods and
-// deleting emptyDir data. A failed drain uncordons the node again when requested.
-func (k KubernetesClient) DrainNode(ctx context.Context, input DrainNodeInput) error {
+// newDrainHelper builds the kubectl drain helper for a drain, ignoring DaemonSet pods and
+// deleting emptyDir data, with a five minute timeout when the input sets none
+func newDrainHelper(ctx context.Context, client kubernetes.Interface, input DrainNodeInput) *drain.Helper {
 	timeout := input.Timeout
 	if timeout == 0 {
 		timeout = 5 * time.Minute
 	}
 
+	return &drain.Helper{
+		Ctx:                             ctx,
+		Client:                          client,
+		Force:                           input.Force,
+		GracePeriodSeconds:              -1,
+		IgnoreAllDaemonSets:             true,
+		DeleteEmptyDirData:              true,
+		SkipWaitForDeleteTimeoutSeconds: input.SkipWaitForDeleteTimeoutSeconds,
+		Timeout:                         timeout,
+		Out:                             os.Stdout,
+		ErrOut:                          os.Stderr,
+	}
+}
+
+// DrainNode cordons a Kubernetes node and evicts its pods, ignoring DaemonSet pods and
+// deleting emptyDir data. A failed drain uncordons the node again when requested,
+// unless the node was already cordoned before the drain.
+func (k KubernetesClient) DrainNode(ctx context.Context, input DrainNodeInput) error {
 	node, err := k.Client.CoreV1().Nodes().Get(ctx, input.Name, metav1.GetOptions{})
 	if err != nil {
 		return fmt.Errorf("failed to get node: %w", err)
 	}
 
-	helper := &drain.Helper{
-		Ctx:                 ctx,
-		Client:              k.Client,
-		Force:               input.Force,
-		GracePeriodSeconds:  -1,
-		IgnoreAllDaemonSets: true,
-		DeleteEmptyDirData:  true,
-		Timeout:             timeout,
-		Out:                 os.Stdout,
-		ErrOut:              os.Stderr,
-	}
-
+	helper := newDrainHelper(ctx, k.Client, input)
+	wasCordoned := node.Spec.Unschedulable
 	if err := drain.RunCordonOrUncordon(helper, node, true); err != nil {
 		return fmt.Errorf("failed to cordon node: %w", err)
 	}
@@ -524,7 +537,7 @@ func (k KubernetesClient) DrainNode(ctx context.Context, input DrainNodeInput) e
 		return nil
 	}
 
-	if input.UncordonOnFailure {
+	if input.UncordonOnFailure && !wasCordoned {
 		if err := k.UncordonNode(context.Background(), UncordonNodeInput{Name: input.Name}); err != nil {
 			return errors.Join(fmt.Errorf("failed to drain node: %w", drainErr), fmt.Errorf("failed to uncordon node: %w", err))
 		}
