@@ -116,23 +116,21 @@ func applyChartPathOptions(options *action.ChartPathOptions, input ChartInput) {
 // hosts that return transient errors. helm looks for a bare chart name in the
 // working directory before using the repository, so a remote chart is located
 // from within directory, the helm scratch directory, and the previous working
-// directory is restored afterwards.
+// directory is restored afterwards. The working directory may not be readable
+// by the dokku user, so failing to read or restore it does not fail the call.
 func locateChart(ctx context.Context, options *action.ChartPathOptions, chartPath string, settings *cli.EnvSettings, directory string) (string, error) {
 	if options.RepoURL == "" {
 		return options.LocateChart(chartPath, settings)
 	}
 
-	previous, err := os.Getwd()
-	if err != nil {
-		return "", fmt.Errorf("Error reading the working directory: %w", err)
-	}
+	previous, _ := os.Getwd()
 	if err := os.Chdir(directory); err != nil {
 		return "", fmt.Errorf("Error changing to the helm scratch directory: %w", err)
 	}
-	defer os.Chdir(previous) // nolint: errcheck
+	defer restoreWorkingDirectory(previous, filepath.Dir(directory))
 
 	var location string
-	err = retryOperation(ctx, RetryInput{
+	err := retryOperation(ctx, RetryInput{
 		Description: fmt.Sprintf("locate chart %s", chartPath),
 		Operation: func(ctx context.Context) error {
 			var err error
@@ -142,6 +140,21 @@ func locateChart(ctx context.Context, options *action.ChartPathOptions, chartPat
 	})
 
 	return location, err
+}
+
+// restoreWorkingDirectory changes back to previous, or to fallback and then to
+// the root directory when previous is empty or can no longer be entered, so
+// the process never stays inside a scratch directory that is about to be
+// removed.
+func restoreWorkingDirectory(previous string, fallback string) {
+	for _, candidate := range []string{previous, fallback, "/"} {
+		if candidate == "" {
+			continue
+		}
+		if err := os.Chdir(candidate); err == nil {
+			return
+		}
+	}
 }
 
 // requestedChart returns input.Chart when it is set, and otherwise locates and
@@ -208,8 +221,9 @@ var helmHomeEnvVars = map[string]string{
 }
 
 // newHelmSettings returns helm settings backed by a private scratch directory,
-// the directory itself, and a function that restores the working directory
-// and the environment and removes the scratch directory.
+// the directory itself, and a function that restores the environment and
+// removes the scratch directory. It never reads the working directory, which
+// the dokku user may not be able to read after dokku drops privileges.
 //
 // helm otherwise resolves its cache, config and data homes from $HOME. Dokku
 // runs scheduler-k3s:initialize as root and every other subcommand as the dokku
@@ -219,11 +233,6 @@ var helmHomeEnvVars = map[string]string{
 // chart carries its own repository url, and helm re-fetches both the repository
 // index and the chart archive on every call.
 func newHelmSettings() (*cli.EnvSettings, string, func(), error) {
-	workingDirectory, err := os.Getwd()
-	if err != nil {
-		return nil, "", nil, fmt.Errorf("Error reading the working directory: %w", err)
-	}
-
 	directory, err := os.MkdirTemp("", "dokku-helm-")
 	if err != nil {
 		return nil, "", nil, fmt.Errorf("Error creating helm scratch directory: %w", err)
@@ -231,8 +240,6 @@ func newHelmSettings() (*cli.EnvSettings, string, func(), error) {
 
 	restore := map[string]*string{}
 	cleanup := func() {
-		os.Chdir(workingDirectory) // nolint: errcheck
-
 		for envVar, previous := range restore {
 			if previous == nil {
 				os.Unsetenv(envVar) // nolint: errcheck

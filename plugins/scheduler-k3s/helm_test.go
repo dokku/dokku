@@ -379,6 +379,7 @@ func TestLocateChartIgnoresWorkingDirectoryNamedLikeChart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newHelmSettings returned an error: %v", err)
 	}
+	defer cleanup()
 
 	options := action.ChartPathOptions{RepoURL: server.URL, Version: "0.1.0"}
 	location, err := locateChart(context.Background(), &options, "retry-test", settings, directory)
@@ -396,18 +397,45 @@ func TestLocateChartIgnoresWorkingDirectoryNamedLikeChart(t *testing.T) {
 	if resolved, _ := filepath.EvalSymlinks(current); resolved != mustEvalSymlinks(t, workingDirectory) {
 		t.Errorf("working directory = %q after locateChart, want %q", current, workingDirectory)
 	}
+}
 
-	if err := os.Chdir(directory); err != nil {
-		t.Fatalf("unable to change to the scratch directory: %v", err)
+func TestHelmChartsLocateFromUnreadableWorkingDirectory(t *testing.T) {
+	useFastRetries(t)
+	server, _ := newChartRepositoryServer(t, 0)
+
+	workingDirectory := filepath.Join(t.TempDir(), "unreadable")
+	if err := os.Mkdir(workingDirectory, 0o755); err != nil {
+		t.Fatalf("unable to create the working directory: %v", err)
 	}
-	cleanup()
+	t.Chdir(workingDirectory)
+	if err := os.Remove(workingDirectory); err != nil {
+		t.Fatalf("unable to remove the working directory: %v", err)
+	}
+	if _, err := os.Getwd(); err == nil {
+		t.Skip("the working directory is still readable after removing it")
+	}
 
-	current, err = os.Getwd()
+	settings, directory, cleanup, err := newHelmSettings()
 	if err != nil {
-		t.Fatalf("unable to read the working directory after cleanup: %v", err)
+		t.Fatalf("newHelmSettings returned an error: %v", err)
 	}
-	if resolved, _ := filepath.EvalSymlinks(current); resolved != mustEvalSymlinks(t, workingDirectory) {
-		t.Errorf("working directory = %q after cleanup, want %q", current, workingDirectory)
+	defer cleanup()
+
+	options := action.ChartPathOptions{RepoURL: server.URL, Version: "0.1.0"}
+	location, err := locateChart(context.Background(), &options, "retry-test", settings, directory)
+	if err != nil {
+		t.Fatalf("locateChart returned an error: %v", err)
+	}
+	if _, err := os.Stat(location); err != nil {
+		t.Errorf("located chart %q does not exist: %v", location, err)
+	}
+
+	current, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("unable to read the working directory after locateChart: %v", err)
+	}
+	if resolved, _ := filepath.EvalSymlinks(current); resolved == mustEvalSymlinks(t, directory) {
+		t.Errorf("working directory = %q after locateChart, want a directory outside the scratch directory", current)
 	}
 }
 
