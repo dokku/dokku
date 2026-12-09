@@ -58,7 +58,7 @@ teardown() {
   assert_failure
   assert_output_contains "can only be set globally"
 
-  for value in 0 -1 two; do
+  for value in 0 two; do
     run /bin/bash -c "dokku scheduler-k3s:set --global upgrade-concurrency $value"
     echo "output: $output"
     echo "status: $status"

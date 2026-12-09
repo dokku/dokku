@@ -545,7 +545,8 @@ func checkNodeVersions(nodeVersions []NodeVersion, plans []UpgradePlan, target s
 
 // drainBlockers returns the pods that would stop a drain of a node below the
 // target: pods selected by a PodDisruptionBudget allowing no disruptions are
-// returned in pdbBlockers, while pods without a controller and pods mounting
+// returned in pdbBlockers, apart from DaemonSet pods, which a drain does not
+// evict, while pods without a controller and pods mounting
 // a hostPath PersistentVolume that is not yet pinned to a node are returned
 // in immediate, as waiting does not resolve them
 func drainBlockers(pdbs []policyv1.PodDisruptionBudget, pods []corev1.Pod, pvs []corev1.PersistentVolume, nodeVersions []NodeVersion, target string) ([]string, []string) {
@@ -596,8 +597,11 @@ func drainBlockers(pdbs []policyv1.PodDisruptionBudget, pods []corev1.Pod, pvs [
 			continue
 		}
 
-		if metav1.GetControllerOf(&pod) == nil {
+		controller := metav1.GetControllerOf(&pod)
+		if controller == nil {
 			immediate = append(immediate, fmt.Sprintf("pod %s on node %s has no controller, so a drain cannot evict it", podName, pod.Spec.NodeName))
+		} else if controller.Kind == "DaemonSet" {
+			continue
 		}
 
 		for _, pdb := range pdbs {

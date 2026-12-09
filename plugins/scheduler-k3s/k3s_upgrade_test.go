@@ -1235,7 +1235,7 @@ func TestDrainBlockers(t *testing.T) {
 	t.Run("a DaemonSet pod is ignored", func(t *testing.T) {
 		nodes, pod := drainFixture()
 		pod.OwnerReferences = []metav1.OwnerReference{{Kind: "DaemonSet", Name: "agent", Controller: ptr.To(true)}}
-		blockers, immediate := drainBlockers(nil, []corev1.Pod{pod}, nil, nodes, testTarget)
+		blockers, immediate := drainBlockers([]policyv1.PodDisruptionBudget{pdb(0)}, []corev1.Pod{pod}, nil, nodes, testTarget)
 		if len(blockers) != 0 || len(immediate) != 0 {
 			t.Errorf("blockers = %v, immediate = %v", blockers, immediate)
 		}

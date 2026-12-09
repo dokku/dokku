@@ -225,7 +225,8 @@ func hostPathPinnable(pv corev1.PersistentVolume) bool {
 }
 
 // hostPathPinNode returns the node a hostPath PersistentVolume should be pinned to: the single
-// node running every pod that mounts its claim. It returns an empty name and no error when the
+// node running every pod that mounts its claim. Pods that are terminating, such as those of the
+// previous deploy, are not counted. It returns an empty name and no error when the
 // volume is not pinnable, such as one that is not a hostPath volume, is already pinned or is
 // shared between nodes, and an error when no running pod mounts the claim or the pods span
 // several nodes.
@@ -236,7 +237,7 @@ func hostPathPinNode(pv corev1.PersistentVolume, pods []corev1.Pod) (string, err
 
 	nodes := map[string]bool{}
 	for _, pod := range pods {
-		if pod.Namespace != pv.Spec.ClaimRef.Namespace || pod.Status.Phase != corev1.PodRunning || pod.Spec.NodeName == "" {
+		if pod.Namespace != pv.Spec.ClaimRef.Namespace || pod.Status.Phase != corev1.PodRunning || pod.Spec.NodeName == "" || pod.DeletionTimestamp != nil {
 			continue
 		}
 

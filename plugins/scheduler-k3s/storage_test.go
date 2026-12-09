@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dokku/dokku/plugins/storage"
 	"helm.sh/helm/v3/pkg/chart/loader"
@@ -328,6 +329,22 @@ func TestHostPathPinNode(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), "node-a, node-b") {
 			t.Fatalf("expected error naming both nodes, got %q", err.Error())
+		}
+	})
+
+	t.Run("terminating pods are not counted", func(t *testing.T) {
+		terminating := hostPathTestPod("web-old", "node-b", corev1.PodRunning, "demo-data")
+		terminating.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+		pods := []corev1.Pod{
+			hostPathTestPod("web-1", "node-a", corev1.PodRunning, "demo-data"),
+			terminating,
+		}
+		node, err := hostPathPinNode(hostPathTestPV(nil), pods)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if node != "node-a" {
+			t.Fatalf("expected node-a, got %q", node)
 		}
 	})
 
