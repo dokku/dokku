@@ -1524,6 +1524,72 @@ func TestDrainBlockers(t *testing.T) {
 			t.Errorf("immediate = %v", immediate)
 		}
 	})
+
+	labelAffinity := func(operator corev1.NodeSelectorOperator) *corev1.VolumeNodeAffinity {
+		return &corev1.VolumeNodeAffinity{Required: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{
+			MatchExpressions: []corev1.NodeSelectorRequirement{{Key: "disk", Operator: operator, Values: []string{"ssd"}}},
+		}}}}
+	}
+	unknownAffinities := map[string]*corev1.VolumeNodeAffinity{
+		"a custom label":  labelAffinity(corev1.NodeSelectorOpIn),
+		"a NotIn":         labelAffinity(corev1.NodeSelectorOpNotIn),
+		"no terms":        {Required: &corev1.NodeSelector{}},
+		"no requirements": {},
+	}
+	for name, affinity := range unknownAffinities {
+		t.Run("a pod mounting a hostPath PV whose affinity has "+name+" is listed as immediate", func(t *testing.T) {
+			nodes, pod := drainFixture()
+			pv := hostPathPV(false)
+			pv.Spec.NodeAffinity = affinity
+			_, immediate := drainBlockers(nil, []corev1.Pod{withClaim(pod)}, []corev1.PersistentVolume{pv}, nodes, testTarget)
+			if len(immediate) != 1 || !strings.Contains(immediate[0], "hostPath PersistentVolume data, whose node affinity does not name a node") || !strings.Contains(immediate[0], "cordon mode") {
+				t.Errorf("immediate = %v", immediate)
+			}
+		})
+	}
+
+	t.Run("a pending unscheduled pod mounting a hostPath PV with a label affinity is listed", func(t *testing.T) {
+		nodes, pod := drainFixture()
+		pod.Spec.NodeName = ""
+		pod.Status.Phase = corev1.PodPending
+		pv := hostPathPV(false)
+		pv.Spec.NodeAffinity = labelAffinity(corev1.NodeSelectorOpIn)
+		_, immediate := drainBlockers(nil, []corev1.Pod{withClaim(pod)}, []corev1.PersistentVolume{pv}, nodes, testTarget)
+		if len(immediate) != 1 {
+			t.Errorf("immediate = %v", immediate)
+		}
+	})
+
+	t.Run("hostPath PVs with a label affinity are ignored when shared or mounted on an upgraded node", func(t *testing.T) {
+		nodes, pod := drainFixture()
+		shared := hostPathPV(false)
+		shared.Spec.NodeAffinity = labelAffinity(corev1.NodeSelectorOpIn)
+		shared.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadOnlyMany}
+		_, immediate := drainBlockers(nil, []corev1.Pod{withClaim(pod)}, []corev1.PersistentVolume{shared}, nodes, testTarget)
+		if len(immediate) != 0 {
+			t.Errorf("shared: immediate = %v", immediate)
+		}
+
+		upgraded := hostPathPV(false)
+		upgraded.Spec.NodeAffinity = labelAffinity(corev1.NodeSelectorOpIn)
+		pod.Spec.NodeName = "new"
+		_, immediate = drainBlockers(nil, []corev1.Pod{withClaim(pod)}, []corev1.PersistentVolume{upgraded}, nodes, testTarget)
+		if len(immediate) != 0 {
+			t.Errorf("upgraded node: immediate = %v", immediate)
+		}
+	})
+
+	t.Run("a pod mounting a hostPath PV pinned by metadata.name is ignored", func(t *testing.T) {
+		nodes, pod := drainFixture()
+		pv := hostPathPV(false)
+		pv.Spec.NodeAffinity = &corev1.VolumeNodeAffinity{Required: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{
+			MatchFields: []corev1.NodeSelectorRequirement{{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{"old"}}},
+		}}}}
+		_, immediate := drainBlockers(nil, []corev1.Pod{withClaim(pod)}, []corev1.PersistentVolume{pv}, nodes, testTarget)
+		if len(immediate) != 0 {
+			t.Errorf("immediate = %v", immediate)
+		}
+	})
 }
 
 func TestStep2Checks(t *testing.T) {
