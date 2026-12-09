@@ -113,6 +113,16 @@ func main() {
 		args.Parse(os.Args[2:])
 		chartName := args.Arg(0)
 		err = scheduler_k3s.CommandChartsClear(chartName)
+	case "charts:disable":
+		args := flag.NewFlagSet("scheduler-k3s:charts:disable", flag.ExitOnError)
+		args.Parse(os.Args[2:])
+		chartName := args.Arg(0)
+		err = scheduler_k3s.CommandChartsDisable(chartName)
+	case "charts:enable":
+		args := flag.NewFlagSet("scheduler-k3s:charts:enable", flag.ExitOnError)
+		args.Parse(os.Args[2:])
+		chartName := args.Arg(0)
+		err = scheduler_k3s.CommandChartsEnable(chartName)
 	case "charts:set":
 		args := flag.NewFlagSet("scheduler-k3s:charts:set", flag.ExitOnError)
 		replace := args.Bool("replace", false, "--replace: replace the entire override map for the chart")
@@ -174,8 +184,15 @@ func main() {
 		serverIP := args.String("server-ip", "", "server-ip: IP address of the dokku server node")
 		ingressClass := args.String("ingress-class", "nginx", "ingress-class: ingress-class to use for all outbound traffic")
 		kubeletArgs := args.StringSlice("kubelet-args", []string{}, "kubelet-args: repeatable key=value kubelet arguments (e.g., --kubelet-args key=value)")
+		k3sVersion := args.String("k3s-version", "", "k3s-version: k3s release to install, defaults to the version pinned by dokku")
 		args.Parse(os.Args[2:])
-		err = scheduler_k3s.CommandInitialize(*ingressClass, *serverIP, *taintScheduling, *kubeletArgs)
+		err = scheduler_k3s.CommandInitialize(scheduler_k3s.InitializeInput{
+			IngressClass:    *ingressClass,
+			K3sVersion:      *k3sVersion,
+			KubeletArgs:     *kubeletArgs,
+			ServerIP:        *serverIP,
+			TaintScheduling: *taintScheduling,
+		})
 	case "labels:clear":
 		args := flag.NewFlagSet("scheduler-k3s:labels:clear", flag.ExitOnError)
 		global := args.Bool("global", false, "--global: clear global labels")

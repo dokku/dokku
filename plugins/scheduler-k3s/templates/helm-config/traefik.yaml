@@ -1,10 +1,6 @@
-logs:
-  access:
-    enabled: true
-    format: json
-podAnnotations:
-  prometheus.io/port: "8082"
-  prometheus.io/scrape: "true"
+accessLog:
+  enabled: true
+  format: json
 providers:
   kubernetesCRD:
     enabled: true
@@ -23,4 +19,5 @@ tolerations:
   operator: "Exists"
   effect: "NoSchedule"
 service:
-  ipFamilyPolicy: "PreferDualStack"
+  spec:
+    ipFamilyPolicy: "PreferDualStack"

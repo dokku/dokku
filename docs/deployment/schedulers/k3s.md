@@ -12,6 +12,8 @@ scheduler-k3s:autoscaling-auth:set <app|--global> <trigger> [<--metadata key=val
 scheduler-k3s:autoscaling-auth:set --replace <app|--global> <trigger> <--metadata key=value> [<--metadata key=value>...] # Replace the entire metadata map for a scheduler-k3s autoscaling keda trigger authentication resource
 scheduler-k3s:autoscaling-auth:report [<app>|--global] [--format stdout|json] [--include-metadata] # Displays a scheduler-k3s autoscaling auth report for one or more apps
 scheduler-k3s:charts:clear <chart> # Clear all chart-specific helm values for a chart
+scheduler-k3s:charts:disable <chart> # Stop installing and upgrading an optional chart
+scheduler-k3s:charts:enable <chart> # Install and upgrade an optional chart
 scheduler-k3s:charts:report [<chart>] [--format stdout|json] # Displays a scheduler-k3s chart override report
 scheduler-k3s:charts:set <chart-name.property> (<value>) # Set or clear a chart-specific helm value
 scheduler-k3s:charts:set --replace <chart> <property=value> [<property=value> ...] # Replace the entire helm value override map for a chart
@@ -19,7 +21,7 @@ scheduler-k3s:cluster:add [--profile PROFILE] [--role ROLE] [--insecure-allow-un
 scheduler-k3s:cluster:list [--format json|stdout] # Lists all nodes in a Dokku-managed cluster
 scheduler-k3s:cluster:remove [node-id] # Removes client node to a Dokku-managed cluster
 scheduler-k3s:ensure-charts [--force] [--charts CHART_NAMES] # Ensures the k3s charts are installed
-scheduler-k3s:initialize [--server-ip SERVER_IP] [--ingress-class INGRESS_CLASS] [--taint-scheduling] [--kubelet-args KUBELET_ARGS] # Initializes a cluster
+scheduler-k3s:initialize [--server-ip SERVER_IP] [--ingress-class INGRESS_CLASS] [--taint-scheduling] [--kubelet-args KUBELET_ARGS] [--k3s-version K3S_VERSION] # Initializes a cluster
 scheduler-k3s:labels:clear <app|--global> [--process-type PROCESS_TYPE] [--resource-type RESOURCE_TYPE] # Clear all labels for an app or a single process-type/resource-type scope
 scheduler-k3s:labels:set <app|--global> <property> (<value>) [--process-type PROCESS_TYPE] <--resource-type RESOURCE_TYPE> # Set or clear a label for a given app/process-type/resource-type combination
 scheduler-k3s:labels:set --replace <app|--global> <key=value> [<key=value> ...] [--process-type PROCESS_TYPE] <--resource-type RESOURCE_TYPE> # Replace the entire label map for a given app/process-type/resource-type combination
@@ -68,6 +70,16 @@ Clusters can be initialized via the `scheduler-k3s:initialize` command. This wil
 ```shell
 dokku scheduler-k3s:initialize
 ```
+
+Dokku pins the k3s release that is installed, so every new cluster starts from a version that the bundled helm charts have been checked against. The pinned version is tracked in [`plugins/scheduler-k3s/dependencies.json`](https://github.com/dokku/dokku/blob/master/plugins/scheduler-k3s/dependencies.json) and is bumped as new k3s releases come out. A different k3s release can be installed by passing its release tag to the `--k3s-version` flag:
+
+```shell
+dokku scheduler-k3s:initialize --k3s-version v1.35.11+k3s1
+```
+
+Nodes added later via `scheduler-k3s:cluster:add` join at the lowest Kubernetes version already running in the cluster, so a cluster stays on a single k3s release until it is upgraded.
+
+Installing an older k3s release may cause some charts to be installed at an older version that supports it. If a chart has no version that supports the requested release, `scheduler-k3s:initialize` fails before installing any charts. See [Customizing Helm Chart Properties](#customizing-helm-chart-properties) for how chart versions are selected.
 
 Initializing a cluster downloads and installs a number of components, many of which are served from GitHub releases. To ride out transient download errors, the apt package installs, the k3s installer download and run, the system manifests, the helm chart downloads, and the helper command downloads are each retried up to 5 times with exponential backoff before the command fails.
 
@@ -386,6 +398,8 @@ A wildcard matches exactly one label, matching DNS itself, so `*.node-js-app.com
 An exact domain always takes precedence over a wildcard, including across apps. If one app serves `*.node-js-app.com` and another serves `api.node-js-app.com`, requests for `api.node-js-app.com` are routed to the second app.
 
 Only the leading label may be wildcarded. A domain such as `api.*.node-js-app.com` is treated as a literal hostname and will not match anything.
+
+Traefik changed the syntax of its wildcard host rules in Traefik v3. Dokku renders the rule for the Traefik version installed on the cluster, using a `{subdomain:[^.]+}` named group on Traefik v2 and a plain regular expression on Traefik v3. Routes added via `proxy:route:set` follow the same rule for wildcard domains.
 
 ### Domain redirects
 
@@ -813,7 +827,7 @@ To enable autoscaling, use the `app.json` `formation.$PROCESS_TYPE.autoscaling` 
 - `cooldown_seconds`: (default: 300) The number of seconds to wait in between each scaling event
 - `triggers`: A list of autoscaling triggers.
 
-Autoscaling triggers are passed as is to Keda, and should match the configuration keda uses for a given [scaler](https://keda.sh/docs/2.19/scalers/). Below is an example for [datadog](https://keda.sh/docs/2.19/scalers/datadog/#example-2---driving-scale-directly):
+Autoscaling triggers are passed as is to Keda, and should match the configuration keda uses for a given [scaler](https://keda.sh/docs/2.21/scalers/). Below is an example for [datadog](https://keda.sh/docs/2.21/scalers/datadog/#example-2---driving-scale-directly):
 
 ```json
 {
@@ -844,6 +858,10 @@ Each value in the `metadata` stanza can use the following interpolated strings:
 - `DOKKU_DEPLOYMENT_NAME`: The name of the deployment being scaled
 - `DOKKU_PROCESS_TYPE`: The name of the process being scaled
 - `DOKKU_APP_NAME`: The name of the app being scaled
+
+For the `cpu` and `memory` scalers, a `type` key in `metadata` is passed to Keda as the trigger's `metricType`, as Keda 2.18 and later no longer read the metric type from `metadata`.
+
+The maximum replica count passed to Keda is raised to the minimum replica count when it is lower, and to `1` when it is `0`, as newer Keda versions reject a `ScaledObject` with a maximum below its minimum. Keda names the `HorizontalPodAutoscaler` it creates `keda-hpa-<app>-<process-type>`. When that name would exceed the 63 character Kubernetes limit, Dokku sets a shorter name that ends in a hash of the full name.
 
 Dokku configures a Keda `fallback` (with a failure threshold of `3` and the configured replica count) on the generated `ScaledObject` so that scaling falls back to the configured replica count when a scaler's metric source becomes unavailable. Keda only allows `fallback` when at least one trigger is something other than `cpu` or `memory`, so Dokku omits the `fallback` block when every configured trigger is a `cpu` or `memory` scaler.
 
@@ -1204,20 +1222,31 @@ The default value for the `kube-context` is an empty string, and will result in 
 Dokku includes a number of helm charts by default with settings that are optimized for Dokku. That said, it may be useful to further customize the charts for a given environment. Chart overrides are managed via the `scheduler-k3s:charts:set` command, which takes a `<chart-name>.<property>` argument and a value. Chart overrides are always global because helm charts are not managed on a per-app basis.
 
 ```shell
-dokku scheduler-k3s:charts:set cert-manager.installCRDs false
+dokku scheduler-k3s:charts:set cert-manager.replicaCount 2
 ```
 
 > [!NOTE]
 > Properties follow dot-notation, and are expanded according to Helm's internal logic. See the [Helm documentation](https://helm.sh/docs/helm/helm_install/#helm-install) for `helm install` for further details.
 
-Chart overrides are values passed to a chart, not the version of the chart itself. Dokku pins the version of every chart it manages, and those versions are not user-configurable. The `scheduler-k3s:ensure-charts` command reconciles each installed release back to the pinned version, upgrading or downgrading a release that has drifted away from it.
+Chart overrides are values passed to a chart, not the version of the chart itself. Dokku pins the version of every chart it manages, and those versions are not user-configurable. The pinned versions are tracked in [`plugins/scheduler-k3s/dependencies.json`](https://github.com/dokku/dokku/blob/master/plugins/scheduler-k3s/dependencies.json), along with the Kubernetes versions each one is installed on.
+
+Each chart is installed at the newest version that supports the lowest Kubernetes version running on any node in the cluster. When the pinned version requires a newer Kubernetes release than the cluster runs, Dokku installs an older version of the chart from the list of fallbacks in `dependencies.json` and logs a warning naming the Kubernetes version the pinned version requires. Upgrading k3s on every node and running `scheduler-k3s:ensure-charts` again moves the chart to the pinned version.
+
+When no known version of a chart supports the cluster's Kubernetes version:
+
+- A chart that is already installed is left at its installed version, and a warning is logged.
+- A chart that is not installed, or that is named via `--force` or `--charts`, fails the command before any chart is installed or upgraded.
+
+Some chart upgrades step through intermediate versions (see [Chart upgrade callbacks](#chart-upgrade-callbacks)). Each intermediate version must also support the cluster's Kubernetes version, and the command fails before changing the cluster when one does not.
+
+The `scheduler-k3s:ensure-charts` command upgrades an installed release that is older than the selected version. A release that is newer than the selected version, such as one installed by hand, is left in place unless the chart is forced with `--force` or `--charts`, in which case it is reinstalled at the selected version.
 
 Property names may contain `/` (e.g. for Kubernetes-style annotation keys such as `service.annotations.prometheus.io/scrape`) and values may span multiple lines; both are preserved verbatim.
 
 To unset a chart property, omit the value from the `scheduler-k3s:charts:set` call:
 
 ```shell
-dokku scheduler-k3s:charts:set cert-manager.installCRDs
+dokku scheduler-k3s:charts:set cert-manager.replicaCount
 ```
 
 Configured chart overrides can be inspected with the `scheduler-k3s:charts:report` command. Without an argument, it lists every chart known to Dokku along with any configured overrides; passing a chart name scopes the report to that chart:
@@ -1245,12 +1274,38 @@ dokku scheduler-k3s:ensure-charts --charts cert-manager
 
 Chart downloads and the system manifests applied by `scheduler-k3s:ensure-charts` are retried up to 5 times with exponential backoff before the command fails.
 
+#### Optional charts
+
+Not every chart Dokku manages is needed by every cluster. Longhorn is only used by storage entries created with `--storage-class-name longhorn`, so it is not installed on new clusters. To install it, enable the chart and then run `scheduler-k3s:ensure-charts`:
+
+```shell
+dokku scheduler-k3s:charts:enable longhorn
+dokku scheduler-k3s:ensure-charts
+```
+
+Any other chart that Dokku manages can be disabled with `scheduler-k3s:charts:disable`, after which `scheduler-k3s:initialize` and `scheduler-k3s:ensure-charts` skip it, even when `--force` or `--charts` is passed:
+
+```shell
+dokku scheduler-k3s:charts:disable longhorn
+```
+
+The `traefik` and `ingress-nginx` charts cannot be enabled or disabled, as the [ingress class](#initializing-a-cluster) decides which of the two is installed.
+
+A chart that has not been explicitly enabled or disabled is managed when it is already installed on the cluster. Clusters created before Longhorn became optional therefore continue to receive Longhorn upgrades. A chart that is neither explicitly configured nor installed uses its default, which is enabled for every chart except `longhorn`.
+
+Disabling a chart does not uninstall it. Dokku stops upgrading the release and leaves it in place. To remove it, uninstall the helm release with `helm uninstall` after disabling the chart.
+
+> [!WARNING]
+> Uninstalling Longhorn deletes the volumes it manages, along with any data stored in them.
+
+The `scheduler-k3s:charts:report` command shows whether each chart is enabled and where that state comes from: `property` when it was explicitly set, `installed` when the release already exists, and `default` otherwise. The explicitly set value is also exposed as the `--scheduler-k3s-global-chart-enabled.<chart-name>` key of `scheduler-k3s:report --global`.
+
 #### Replacing the entire chart override set
 
 The per-property form above changes one chart override at a time, so matching the stored overrides for a chart to a declared set means computing the difference and issuing one command per added, changed and removed property. The `--replace` flag writes the whole override map for a chart in a single call, taking the chart name followed by `property=value` pairs instead of a single `<chart-name>.<property>` argument and value.
 
 ```shell
-dokku scheduler-k3s:charts:set --replace cert-manager installCRDs=false replicaCount=2
+dokku scheduler-k3s:charts:set --replace cert-manager replicaCount=2 webhook.replicaCount=2
 ```
 
 Anything previously stored for that chart and not named in the call is removed. Overrides for other charts are left untouched.
@@ -1260,7 +1315,7 @@ Every pair is parsed before anything is written, so a rejected pair leaves the s
 A pair ending in `=` stores an empty value, which the per-property form cannot express - there, an empty value deletes the property instead.
 
 ```shell
-dokku scheduler-k3s:charts:set --replace cert-manager installCRDs=
+dokku scheduler-k3s:charts:set --replace cert-manager podLabels.team=
 ```
 
 > [!NOTE]
@@ -1279,6 +1334,8 @@ As with any other chart property change, a `scheduler-k3s:ensure-charts --force`
 ### Persistent storage
 
 K3s apps mount persistent volumes through the Dokku storage plugin. A `storage:create --scheduler k3s` call provisions a PersistentVolumeClaim through a small per-entry helm release; `storage:mount <app> <name> --container-dir <path>` then attaches it to an app. Because storage entries are global, the same PVC can be mounted into multiple apps (for `ReadWriteMany` workloads) or into the same app at multiple subpaths.
+
+Longhorn is not installed by default. Enable it with `dokku scheduler-k3s:charts:enable longhorn` followed by `dokku scheduler-k3s:ensure-charts` before creating storage entries that use the `longhorn` storage class. See [Optional charts](#optional-charts) for more details.
 
 ```shell
 # dynamically-provisioned PVC backed by Longhorn
@@ -1299,11 +1356,46 @@ For a hostPath-backed PV (no StorageClass), pass `<path>` as the second position
 
 The legacy `storage:mount <app> <host>:<container>` colon form is rejected on k3s apps; create a named entry instead. See [Persistent Storage](/docs/advanced-usage/persistent-storage.md) for the full command reference.
 
+### Compatibility with installed system charts
+
+App deploys are rendered for the system charts installed on the cluster, so an app deploys correctly on a cluster whose charts were capped to an older version, were installed by hand, or have not yet been upgraded by `scheduler-k3s:ensure-charts`:
+
+- Wildcard domains use the Traefik rule syntax of the installed Traefik version.
+- Traefik resources use the `traefik.io/v1alpha1` API, or `traefik.containo.us/v1alpha1` on Traefik releases older than 2.10 that only serve the older API.
+- Routes added via `proxy:route:set` whose path contains characters that ingress-nginx 1.12 and later reject for `Prefix` paths are rendered with the `ImplementationSpecific` path type, which ingress-nginx also matches as a prefix.
+- Certificates set the private key rotation policy and the number of retained certificate requests explicitly, so they behave the same on every cert-manager version.
+
+Before a deploy installs anything, Dokku checks that the cluster serves every component the app needs, and fails with a message naming each missing component and how to install it:
+
+- Apps with domains on the `traefik` ingress class need the Traefik CRDs.
+- Apps with domains on the `nginx` ingress class need the `nginx` `IngressClass`.
+- Apps with letsencrypt certificates need cert-manager.
+- Apps with Keda autoscaling need Keda, and apps with an `http` autoscaling trigger also need the Keda HTTP add-on.
+- Apps with mounted storage need the storage class of each storage entry. The `longhorn` storage class requires the [optional Longhorn chart](#optional-charts).
+
+These checks look at what the cluster serves rather than at the charts Dokku installed, so components installed by other means also satisfy them.
+
 ### Chart upgrade callbacks
 
 Some chart version transitions require side-effects that a plain `helm upgrade` cannot perform. For example, the upgrade of `keda-add-ons-http` to `0.12.2` introduces breaking changes to deployment selectors, which are immutable in Kubernetes; the chart-managed deployments must be deleted before the upgrade can proceed.
 
 Dokku handles these cases internally by registering version-targeted pre-upgrade and post-upgrade callbacks against affected charts. When `scheduler-k3s:ensure-charts` runs, the installed chart version is compared against the registered callbacks: any whose target version is greater than the currently installed version and at most the configured chart version are executed in ascending semver order, each bracketed around an upgrade to that intermediate version. A final upgrade to the configured chart version then completes the run.
+
+Dokku uses callbacks for the following upgrades:
+
+- `cert-manager` is upgraded one minor release at a time, as cert-manager does not support skipping minor releases. Releases before `v1.15` are installed with the `installCRDs` value in place of `crds.enabled`.
+- `longhorn` is upgraded one minor release at a time, as Longhorn does not support skipping minor releases. After each upgrade, Dokku waits up to 15 minutes for Longhorn to report that it runs the new version. Before the upgrade to `1.10`, which removes the `v1beta1` Longhorn API, Dokku checks that every Longhorn CRD stores `v1beta2` objects only, and stops with a link to the Longhorn migration steps when one does not. After the upgrade to `1.12`, Dokku recreates the Longhorn admission webhooks when their certificate authority uses an elliptic curve key, which Longhorn `1.12` cannot load.
+- `traefik` is upgraded from Traefik v2 to Traefik v3 in a single step. Its CRDs are applied before every upgrade, and the wildcard rules of existing Dokku-managed `IngressRoute` resources are rewritten to the Traefik v3 syntax after the upgrade.
+- `system-upgrade-controller` releases after `v0.13` no longer grant their service account `cluster-admin`. As the role of a `ClusterRoleBinding` cannot be changed, Dokku deletes the `system-upgrade` binding before applying the new manifest when it still grants `cluster-admin`.
+
+A callback may also:
+
+- Mark a version boundary without stopping at that version. Its pre-upgrade callback then runs before the next upgrade, and its post-upgrade callback runs after it.
+- Change the helm values used for its intermediate upgrade only, for charts whose values changed shape between versions.
+
+Helm creates the CRDs shipped with a chart when the chart is first installed, but never updates them. For charts whose CRDs change between versions, Dokku applies the CRDs of each version with server-side apply before upgrading to that version.
+
+The manifests applied by `scheduler-k3s:initialize` and `scheduler-k3s:ensure-charts` may also have callbacks that run before they are applied, for changes `kubectl apply` cannot make, such as replacing a resource whose fields are immutable.
 
 These callbacks are not user-configurable. Failures during a callback or its surrounding upgrade abort the run, and a subsequent `scheduler-k3s:ensure-charts` resumes from the current state.
 
@@ -1431,4 +1523,5 @@ If unspecified for any task, the default reservation will be `.1` CPU and `128Mi
 | `rollback-on-failure` | app + global | `false` | `--scheduler-k3s-rollback-on-failure`, `--scheduler-k3s-global-rollback-on-failure`, `--scheduler-k3s-computed-rollback-on-failure` | When `true`, helm rolls back the release if a deploy fails |
 | `shm-size` | app + global | none | `--scheduler-k3s-shm-size`, `--scheduler-k3s-global-shm-size`, `--scheduler-k3s-computed-shm-size` | `/dev/shm` size override applied to app containers |
 | `token` | global only | none | `--scheduler-k3s-global-token` (masked as `*******` in default stdout output; the raw value is returned when queried via `--format json` or when this flag is requested explicitly) | Cluster join token used by `scheduler-k3s:cluster-add` |
+| `chart-enabled.<chart-name>` | global only | none | `--scheduler-k3s-global-chart-enabled.<chart-name>` (dynamic per chart) | Whether the chart named `<chart-name>` is installed and upgraded. Manage this via the `scheduler-k3s:charts:enable` and `scheduler-k3s:charts:disable` commands. |
 | `chart.<chart-name>.<property>` | global only | none | `--scheduler-k3s-global-chart.<chart-name>.<property>` (dynamic per chart/property) | Override a value injected into the helm chart named `<chart-name>` (one row per chart/property pair). Manage these via the dedicated `scheduler-k3s:charts:set` / `scheduler-k3s:charts:report` commands; the `scheduler-k3s:set`/`scheduler-k3s:report` form is deprecated. |

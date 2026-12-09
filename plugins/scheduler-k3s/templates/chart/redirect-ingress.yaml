@@ -57,7 +57,7 @@ spec:
             path: /
 {{- else if eq $.Values.global.network.ingress_class "traefik" }}
 ---
-apiVersion: traefik.io/v1alpha1
+apiVersion: {{ include "dokku.traefik.apiVersion" $ }}
 kind: Middleware
 metadata:
   annotations:
@@ -80,7 +80,7 @@ spec:
 {{- continue }}
 {{- end }}
 ---
-apiVersion: traefik.io/v1alpha1
+apiVersion: {{ include "dokku.traefik.apiVersion" $ }}
 kind: IngressRoute
 metadata:
   annotations:

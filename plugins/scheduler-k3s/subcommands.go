@@ -386,7 +386,30 @@ func CommandLabelsReport(appName string, format string, processType string, reso
 }
 
 // CommandInitialize initializes a k3s cluster on the local server
-func CommandInitialize(ingressClass string, serverIP string, taintScheduling bool, kubeletArgs []string) error {
+// InitializeInput contains the options for scheduler-k3s:initialize
+type InitializeInput struct {
+	// IngressClass is the ingress class used for all outbound traffic
+	IngressClass string
+
+	// K3sVersion is the k3s release to install, defaulting to DefaultK3sVersion
+	K3sVersion string
+
+	// KubeletArgs is a list of key=value kubelet arguments
+	KubeletArgs []string
+
+	// ServerIP is the IP address of the dokku server node
+	ServerIP string
+
+	// TaintScheduling is whether to taint the node against app workloads
+	TaintScheduling bool
+}
+
+// CommandInitialize initializes a k3s cluster on the dokku server
+func CommandInitialize(input InitializeInput) error {
+	ingressClass := input.IngressClass
+	serverIP := input.ServerIP
+	taintScheduling := input.TaintScheduling
+	kubeletArgs := input.KubeletArgs
 	if ingressClass != "nginx" && ingressClass != "traefik" {
 		return fmt.Errorf("Invalid ingress-class: %s", ingressClass)
 	}
@@ -501,10 +524,16 @@ func CommandInitialize(ingressClass string, serverIP string, taintScheduling boo
 		Token:           token,
 	})
 
-	common.LogInfo2Quiet("Running k3s installer")
+	k3sVersion := input.K3sVersion
+	if k3sVersion == "" {
+		k3sVersion = DefaultK3sVersion
+	}
+
+	common.LogInfo2Quiet(fmt.Sprintf("Running k3s installer for %s", k3sVersion))
 	err = retryExecCommand(ctx, "run k3s installer", common.ExecCommandInput{
 		Command:     f.Name(),
 		Args:        args,
+		Env:         k3sInstallerEnv(k3sVersion),
 		StreamStdio: true,
 	})
 	if err != nil {
@@ -529,19 +558,8 @@ func CommandInitialize(ingressClass string, serverIP string, taintScheduling boo
 		return fmt.Errorf("Unable to find node after initializing cluster, node will not be annotated/labeled appropriately access registry secrets")
 	}
 
-	for _, manifest := range KubernetesManifests {
-		common.LogInfo2Quiet(fmt.Sprintf("Installing %s@%s", manifest.Name, manifest.Version))
-		err = retryOperation(ctx, RetryInput{
-			Description: fmt.Sprintf("install %s@%s", manifest.Name, manifest.Version),
-			Operation: func(ctx context.Context) error {
-				return clientset.ApplyKubernetesManifest(ctx, ApplyKubernetesManifestInput{
-					Manifest: manifest.Path,
-				})
-			},
-		})
-		if err != nil {
-			return fmt.Errorf("Unable to apply kubernetes manifest: %w", err)
-		}
+	if err := applyKubernetesManifests(ctx, clientset); err != nil {
+		return err
 	}
 
 	for key, value := range ServerLabels {
@@ -561,12 +579,9 @@ func CommandInitialize(ingressClass string, serverIP string, taintScheduling boo
 	}
 
 	common.LogInfo2Quiet("Installing helm charts")
-	err = installHelmCharts(ctx, clientset, func(chart HelmChart) bool {
-		return chartInstallDecision(ChartInstallDecisionInput{
-			Chart:        chart,
-			ForceInstall: true,
-			IngressClass: ingressClass,
-		}).Install
+	err = installHelmCharts(ctx, clientset, InstallHelmChartsInput{
+		ForceInstall: true,
+		IngressClass: ingressClass,
 	})
 	if err != nil {
 		return fmt.Errorf("Unable to install helm charts: %w", err)
@@ -758,6 +773,12 @@ func CommandChartsReport(chartName string, format string, infoFlag string) error
 
 	for _, chart := range charts {
 		common.LogInfo2Quiet(fmt.Sprintf("%s chart information", chart.ReleaseName))
+
+		enabledState, err := resolveChartEnabled(chart, common.PropertyGet("scheduler-k3s", "--global", chartEnabledProperty(chart.ReleaseName)), chartInstalledForReport(chart))
+		if err != nil {
+			return err
+		}
+		common.LogVerbose(fmt.Sprintf("%s%t (%s)", common.RightPad("Chart enabled:", length, " "), enabledState.Enabled, enabledState.Source))
 
 		overrideKeys := []string{}
 		for key := range overridesByChart[chart.ReleaseName] {
@@ -1270,58 +1291,19 @@ func CommandEnsureCharts(forceInstall bool, forceChartNames []string) error {
 
 	ingressClass := getComputedIngressClass()
 
-	namespacedHelmAgents := map[string]*HelmAgent{}
-	for _, chart := range HelmCharts {
-		_, ok := namespacedHelmAgents[chart.Namespace]
-		if !ok {
-			helmAgent, err := NewHelmAgent(chart.Namespace, DeployLogPrinter)
-			if err != nil {
-				common.LogWarn(fmt.Sprintf("Unable to create helm agent: %s", err.Error()))
-				return err
-			}
-			namespacedHelmAgents[chart.Namespace] = helmAgent
-		}
-	}
-
 	common.LogInfo2Quiet("Installing helm charts")
-	err = installHelmCharts(ctx, clientset, func(chart HelmChart) bool {
-		common.LogInfo1(fmt.Sprintf("Processing chart %s@%s", chart.ReleaseName, chart.Version))
-
-		helmAgent := namespacedHelmAgents[chart.Namespace]
-		latestRevision, err := helmAgent.InstalledRevision(chart.ReleaseName)
-		if err != nil {
-			common.LogWarn(fmt.Sprintf("Unable to get installed revision: %s", err))
-			return false
-		}
-
-		decision := chartInstallDecision(ChartInstallDecisionInput{
-			Chart:             chart,
-			ForceChartNames:   forceChartNames,
-			ForceInstall:      forceInstall,
-			IngressClass:      ingressClass,
-			InstalledRevision: latestRevision,
-		})
-		common.LogVerbose(decision.Reason)
-
-		return decision.Install
+	err = installHelmCharts(ctx, clientset, InstallHelmChartsInput{
+		ForceChartNames: forceChartNames,
+		ForceInstall:    forceInstall,
+		IngressClass:    ingressClass,
+		LogDecisions:    true,
 	})
 	if err != nil {
 		return fmt.Errorf("Unable to install helm charts: %w", err)
 	}
 
-	for _, manifest := range KubernetesManifests {
-		common.LogInfo2Quiet(fmt.Sprintf("Installing %s@%s", manifest.Name, manifest.Version))
-		err = retryOperation(ctx, RetryInput{
-			Description: fmt.Sprintf("install %s@%s", manifest.Name, manifest.Version),
-			Operation: func(ctx context.Context) error {
-				return clientset.ApplyKubernetesManifest(ctx, ApplyKubernetesManifestInput{
-					Manifest: manifest.Path,
-				})
-			},
-		})
-		if err != nil {
-			return fmt.Errorf("Unable to apply kubernetes manifest: %w", err)
-		}
+	if err := applyKubernetesManifests(ctx, clientset); err != nil {
+		return err
 	}
 
 	common.LogInfo2Quiet("Done")

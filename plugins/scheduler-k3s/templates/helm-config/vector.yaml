@@ -34,7 +34,6 @@ customConfig:
   api:
     enabled: true
     address: 0.0.0.0:8686
-    playground: false
 
   sources:
     kubernetes_logs:

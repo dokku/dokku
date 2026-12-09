@@ -15,6 +15,7 @@ import (
 	"github.com/dokku/dokku/plugins/common"
 	"github.com/fluxcd/pkg/kustomize/filesys"
 	"helm.sh/helm/v3/pkg/action"
+	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/cli"
 	"helm.sh/helm/v3/pkg/helmpath"
@@ -120,6 +121,35 @@ func locateChart(ctx context.Context, options *action.ChartPathOptions, chartPat
 	})
 
 	return location, err
+}
+
+// loadRemoteChart downloads the chart named by input at input.Version and
+// loads it without installing it, so that its metadata and CRDs can be read
+func loadRemoteChart(ctx context.Context, input ChartInput) (*chart.Chart, error) {
+	if input.ChartPath == "" {
+		return nil, fmt.Errorf("Chart path is required")
+	}
+
+	options := action.ChartPathOptions{}
+	applyChartPathOptions(&options, input)
+
+	settings, cleanup, err := newHelmSettings()
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+
+	location, err := locateChart(ctx, &options, input.ChartPath, settings)
+	if err != nil {
+		return nil, fmt.Errorf("Error locating chart: %w", err)
+	}
+
+	loaded, err := loader.Load(location)
+	if err != nil {
+		return nil, fmt.Errorf("Error loading chart: %w", err)
+	}
+
+	return loaded, nil
 }
 
 // helmHomeEnvVars are the environment variables helm resolves its cache, config

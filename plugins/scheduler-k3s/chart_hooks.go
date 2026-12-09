@@ -13,24 +13,52 @@ import (
 // the helm release that was installed before the upgrade started.
 type ChartHookFunc func(ctx context.Context, clientset KubernetesClient, chart HelmChart, installedRevision Release) error
 
+// ChartValuesFunc transforms the helm values used for a single upgrade step.
+// It receives a copy of the values, so it may modify and return them.
+type ChartValuesFunc func(values map[string]interface{}) (map[string]interface{}, error)
+
 // ChartHook attaches version-specific behaviour to a helm chart upgrade. A
 // hook fires when the currently installed release version is below
-// TargetVersion and the chart's configured target version is at or above
-// TargetVersion. PreUpgrade runs before the chart is upgraded to
-// TargetVersion; PostUpgrade runs after that intermediate upgrade succeeds.
+// TargetVersion and the chart's target version is at or above TargetVersion.
+// PreUpgrade runs before the chart is upgraded to TargetVersion; PostUpgrade
+// runs after that intermediate upgrade succeeds.
 type ChartHook struct {
+	// TargetVersion is the chart version the hook is attached to
 	TargetVersion string
-	PreUpgrade    ChartHookFunc
-	PostUpgrade   ChartHookFunc
+
+	// PreUpgrade runs before the upgrade to TargetVersion
+	PreUpgrade ChartHookFunc
+
+	// PostUpgrade runs after the upgrade to TargetVersion
+	PostUpgrade ChartHookFunc
+
+	// SkipIntermediateUpgrade is whether the chart is not upgraded to
+	// TargetVersion itself. PreUpgrade then runs before the next upgrade and
+	// PostUpgrade after it, which marks a version boundary without installing
+	// the version at that boundary.
+	SkipIntermediateUpgrade bool
+
+	// Values transforms the helm values used for the upgrade to TargetVersion.
+	// It is ignored when SkipIntermediateUpgrade is set.
+	Values ChartValuesFunc
 }
 
 // ChartHooks is keyed by HelmChart.ReleaseName. selectChartHooks resorts
 // entries by semver, so authoring order is informative rather than load-bearing.
 var ChartHooks = map[string][]ChartHook{
+	"cert-manager": certManagerStepHooks(),
 	"keda-add-ons-http": {
 		{
 			TargetVersion: "0.12.2",
 			PreUpgrade:    deleteKedaAddOnsHttpDeployments,
+		},
+	},
+	"longhorn": longhornStepHooks(),
+	"traefik": {
+		{
+			TargetVersion:           "28.0.0",
+			PostUpgrade:             rewriteTraefikWildcardRoutes,
+			SkipIntermediateUpgrade: true,
 		},
 	},
 }

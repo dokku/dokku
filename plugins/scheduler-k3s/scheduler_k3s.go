@@ -122,6 +122,7 @@ var LabelResourceTypes = []string{
 // exclude such properties when scanning the property store.
 var reservedAnnotationPrefixes = []string{
 	"chart.",
+	"chart-enabled.",
 	"chart-overrides.",
 	"labels.",
 	"node-profile-",
@@ -137,89 +138,6 @@ var (
 )
 
 var k8sNativeSchemeOnce sync.Once
-
-type Manifest struct {
-	Name    string
-	Version string
-	Path    string
-}
-
-var KubernetesManifests = []Manifest{
-	{
-		Name:    "system-upgrader",
-		Version: "0.13.2",
-		Path:    "https://github.com/rancher/system-upgrade-controller/releases/download/v0.13.2/system-upgrade-controller.yaml",
-	},
-}
-
-type HelmChart struct {
-	ChartPath       string
-	CreateNamespace bool
-	Namespace       string
-	Path            string
-	ReleaseName     string
-	RepoURL         string
-	Version         string
-}
-
-var HelmCharts = []HelmChart{
-	{
-		ChartPath:       "cert-manager",
-		CreateNamespace: true,
-		Namespace:       "cert-manager",
-		ReleaseName:     "cert-manager",
-		RepoURL:         "https://charts.jetstack.io",
-		Version:         "v1.13.3",
-	},
-	{
-		ChartPath:       "longhorn",
-		CreateNamespace: true,
-		Namespace:       "longhorn-system",
-		ReleaseName:     "longhorn",
-		RepoURL:         "https://charts.longhorn.io",
-		Version:         "1.5.3",
-	},
-	{
-		ChartPath:       "traefik",
-		CreateNamespace: true,
-		Namespace:       "traefik",
-		ReleaseName:     "traefik",
-		RepoURL:         "https://helm.traefik.io/traefik",
-		Version:         "26.0.0",
-	},
-	{
-		ChartPath:       "ingress-nginx",
-		CreateNamespace: true,
-		Namespace:       "ingress-nginx",
-		ReleaseName:     "ingress-nginx",
-		RepoURL:         "https://kubernetes.github.io/ingress-nginx",
-		Version:         "4.15.1",
-	},
-	{
-		ChartPath:       "keda",
-		CreateNamespace: true,
-		Namespace:       "keda",
-		ReleaseName:     "keda",
-		RepoURL:         "https://kedacore.github.io/charts",
-		Version:         "2.19.0",
-	},
-	{
-		ChartPath:       "keda-add-ons-http",
-		CreateNamespace: true,
-		Namespace:       "keda",
-		ReleaseName:     "keda-add-ons-http",
-		RepoURL:         "https://kedacore.github.io/charts",
-		Version:         "0.12.2",
-	},
-	{
-		ChartPath:       "vector",
-		CreateNamespace: true,
-		Namespace:       "vector",
-		ReleaseName:     "vector",
-		RepoURL:         "https://helm.vector.dev",
-		Version:         "0.52.0",
-	},
-}
 
 // NodeProfile is a profile for a node in the k3s cluster
 type NodeProfile struct {

@@ -1,3 +1,4 @@
+{{- if .Capabilities.APIVersions.Has "cert-manager.io/v1" -}}
 {{- range $processName, $config := .Values.processes }}
 {{- if not (hasKey $config "web") }}
 # Skip {{ $processName }} as it doesn't have a web section
@@ -24,6 +25,9 @@ spec:
   issuerRef:
     kind: {{ $config.web.tls.issuer_kind | default "ClusterIssuer" }}
     name: {{ $config.web.tls.issuer_name }}
+  privateKey:
+    rotationPolicy: Always
+  revisionHistoryLimit: 1
   secretName: tls-{{ $.Values.global.app_name }}-{{ $processName }}
   secretTemplate:
     annotations:
@@ -40,5 +44,6 @@ spec:
     {{- range $idx, $redirect := $config.web.redirects }}
     - {{ $redirect.source }}
     {{- end }}
+{{- end }}
 {{- end }}
 {{- end }}

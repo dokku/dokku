@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+set -eo pipefail
+
+DEPENDENCIES_JSON="${DEPENDENCIES_JSON:-plugins/scheduler-k3s/dependencies.json}"
+
+matrix() {
+  declare desc="print the github actions matrix of k3s dependencies"
+  jq -c '
+    [
+      {type: "k3s", name: "k3s", version: .k3s.version},
+      (.charts[] | {type: "helm", name: .release_name, version, repo_url, chart_path}),
+      (.manifests[] | {type: "github", name, version, repo})
+    ]
+    | {include: .}
+  ' "$DEPENDENCIES_JSON"
+}
+
+kube-minor() {
+  declare desc="print the minimum kubernetes minor version a kubeVersion constraint allows, or nothing"
+  declare CONSTRAINT="$1"
+  echo "$CONSTRAINT" | grep -oE '>= *v?1\.[0-9]+' | head -n 1 | grep -oE '[0-9]+$' || true
+}
+
+latest-helm() {
+  declare desc="print the newest stable version of a helm chart and its kubeVersion, tab separated"
+  declare REPO_URL="$1" CHART_PATH="$2"
+  local entries version
+  entries="$(curl -fsSL "${REPO_URL%/}/index.yaml" | yq -o=json ".entries[\"$CHART_PATH\"]")"
+  version="$(echo "$entries" | jq -r '.[].version | select(test("-") | not)' | sort -V | tail -n 1)"
+  if [[ -z "$version" ]]; then
+    echo "No stable version found for $CHART_PATH in $REPO_URL" >&2
+    return 1
+  fi
+
+  printf '%s\t%s\n' "$version" "$(echo "$entries" | jq -r --arg version "$version" '.[] | select(.version == $version) | .kubeVersion // ""' | head -n 1)"
+}
+
+latest-k3s() {
+  declare desc="print the newest k3s release on the stable channel"
+  curl -fsSL https://update.k3s.io/v1-release/channels | jq -r '.data[] | select(.name == "stable") | .latest'
+}
+
+latest-github() {
+  declare desc="print the newest release of a github repository without a leading v"
+  declare REPO="$1"
+  local tag
+  tag="$(gh release view --repo "$REPO" --json tagName -q .tagName)"
+  echo "${tag#v}"
+}
+
+is-newer() {
+  declare desc="exit successfully when the first version is newer than the second"
+  declare NEW="$1" OLD="$2"
+  dpkg --compare-versions "${NEW#v}" gt "${OLD#v}"
+}
+
+apply-helm() {
+  declare desc="pin a helm chart to a new version, keeping the old pin as a fallback on a minor or major bump"
+  declare NAME="$1" NEW="$2" DECLARED="$3"
+  local declared_minor tmp
+  declared_minor="$(kube-minor "$DECLARED")"
+  tmp="$(mktemp)"
+  jq --arg name "$NAME" --arg new "$NEW" --arg declared "${declared_minor:-0}" '
+    def minor($constraint): ($constraint | capture(">= *v?1\\.(?<m>[0-9]+)").m | tonumber);
+    def series($version): ($version | ltrimstr("v") | split(".") | .[0:2] | join("."));
+    ($declared | tonumber) as $declaredMinor |
+    .charts |= map(
+      if .release_name == $name then
+        (minor(.kube_version)) as $oldMinor |
+        ([$oldMinor, $declaredMinor] | max) as $newMinor |
+        (">=1.\($newMinor).0-0") as $newKube |
+        if series(.version) == series($new) then
+          .version = $new | .kube_version = $newKube
+        else
+          .fallbacks = ([{version: .version, kube_version: .kube_version}] + .fallbacks)
+          | .version = $new
+          | .kube_version = $newKube
+          | .fallbacks |= map(select(.kube_version != $newKube))
+        end
+      else . end
+    )
+  ' "$DEPENDENCIES_JSON" >"$tmp"
+  mv "$tmp" "$DEPENDENCIES_JSON"
+}
+
+apply-k3s() {
+  declare desc="pin a new k3s release"
+  declare NEW="$1"
+  local tmp
+  tmp="$(mktemp)"
+  jq --arg new "$NEW" '.k3s.version = $new' "$DEPENDENCIES_JSON" >"$tmp"
+  mv "$tmp" "$DEPENDENCIES_JSON"
+}
+
+apply-github() {
+  declare desc="pin a manifest bundle to a new release"
+  declare NAME="$1" OLD="$2" NEW="$3"
+  local tmp
+  tmp="$(mktemp)"
+  jq --arg name "$NAME" --arg old "$OLD" --arg new "$NEW" '
+    .manifests |= map(
+      if .name == $name then
+        .version = $new
+        | .urls |= map(gsub("/v" + $old + "/"; "/v" + $new + "/"))
+      else . end
+    )
+  ' "$DEPENDENCIES_JSON" >"$tmp"
+  mv "$tmp" "$DEPENDENCIES_JSON"
+}
+
+main() {
+  declare desc="dispatch a k3s dependency bump subcommand"
+  declare CMD="$1"
+  shift || true
+  case "$CMD" in
+    matrix | kube-minor | latest-helm | latest-k3s | latest-github | is-newer | apply-helm | apply-k3s | apply-github)
+      "$CMD" "$@"
+      ;;
+    *)
+      echo "Usage: $0 matrix|kube-minor|latest-helm|latest-k3s|latest-github|is-newer|apply-helm|apply-k3s|apply-github" >&2
+      return 1
+      ;;
+  esac
+}
+
+main "$@"

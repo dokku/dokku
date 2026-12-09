@@ -281,7 +281,7 @@ func TestIngressRouteTemplateMultipleDomainsRenderOneRoutePerDomain(t *testing.T
 	}
 }
 
-func TestIngressRouteTemplateWildcardDomainUsesHostRegexp(t *testing.T) {
+func TestIngressRouteTemplateWildcardDomainUsesPlainRegexpOnTraefikV3(t *testing.T) {
 	values := testIngressRouteValues(true)
 	web := values["processes"].(map[string]interface{})["web"].(map[string]interface{})["web"].(map[string]interface{})
 	web["domains"] = []interface{}{
@@ -300,8 +300,8 @@ func TestIngressRouteTemplateWildcardDomainUsesHostRegexp(t *testing.T) {
 		}
 
 		route := routes[0].(map[string]interface{})
-		if got := route["match"]; got != "HostRegexp(`{subdomain:[^.]+}.example.com`)" {
-			t.Fatalf("expected %s match HostRegexp(`{subdomain:[^.]+}.example.com`), got %#v", name, got)
+		if got := route["match"]; got != "HostRegexp(`^[^.]+\\.example\\.com$`)" {
+			t.Fatalf("expected %s match HostRegexp(`^[^.]+\\.example\\.com$`), got %#v", name, got)
 		}
 		if got := route["priority"]; got != 1 {
 			t.Fatalf("expected %s priority 1, got %#v", name, got)
@@ -324,8 +324,8 @@ func TestIngressRouteTemplateWildcardRouteYieldsToExactDomain(t *testing.T) {
 	}
 
 	wildcard := routes[0].(map[string]interface{})
-	if got := wildcard["match"]; got != "HostRegexp(`{subdomain:[^.]+}.example.com`)" {
-		t.Fatalf("expected wildcard match HostRegexp(`{subdomain:[^.]+}.example.com`), got %#v", got)
+	if got := wildcard["match"]; got != "HostRegexp(`^[^.]+\\.example\\.com$`)" {
+		t.Fatalf("expected wildcard match HostRegexp(`^[^.]+\\.example\\.com$`), got %#v", got)
 	}
 	if got := wildcard["priority"]; got != 1 {
 		t.Fatalf("expected wildcard priority 1, got %#v", got)
