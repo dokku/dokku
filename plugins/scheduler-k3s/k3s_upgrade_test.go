@@ -1542,6 +1542,10 @@ func TestDrainBlockers(t *testing.T) {
 			{MatchExpressions: []corev1.NodeSelectorRequirement{{Key: "kubernetes.io/hostname", Operator: corev1.NodeSelectorOpIn, Values: []string{"old"}}}},
 			{MatchExpressions: []corev1.NodeSelectorRequirement{{Key: "disk", Operator: corev1.NodeSelectorOpIn, Values: []string{"ssd"}}}},
 		}}},
+		"a hostname label and a node name with the same value": {Required: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{
+			{MatchExpressions: []corev1.NodeSelectorRequirement{{Key: "kubernetes.io/hostname", Operator: corev1.NodeSelectorOpIn, Values: []string{"new"}}}},
+			{MatchFields: []corev1.NodeSelectorRequirement{{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{"new"}}}},
+		}}},
 	}
 	for name, affinity := range unknownAffinities {
 		t.Run("a pod mounting a hostPath PV whose affinity has "+name+" is listed as immediate", func(t *testing.T) {

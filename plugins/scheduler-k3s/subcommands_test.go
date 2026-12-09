@@ -531,25 +531,35 @@ func fieldTerm(key string, operator corev1.NodeSelectorOperator, values ...strin
 }
 
 func TestNodePinnedHostPathBlockers(t *testing.T) {
+	const pinned = "pinned"
+	const selected = "selected"
+	shared := func(pv *corev1.PersistentVolume) {
+		pv.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany}
+	}
 	cases := []struct {
 		name     string
 		affinity *corev1.VolumeNodeAffinity
 		modify   func(pv *corev1.PersistentVolume)
-		want     bool
+		want     string
 	}{
-		{name: "a hostname expression naming the node", affinity: hostnameNodeAffinity("node-a-host"), want: true},
+		{name: "a hostname expression naming the node", affinity: hostnameNodeAffinity("node-a-host"), want: pinned},
 		{name: "a hostname expression naming another node", affinity: hostnameNodeAffinity("node-b-host")},
 		{name: "a hostname expression naming the node name rather than its hostname label", affinity: hostnameNodeAffinity("node-a")},
 		{name: "a NotIn hostname expression is ignored", affinity: selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpNotIn, "node-a-host"))},
-		{name: "a match in one of two terms naming different nodes is left to the pod check", affinity: selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-b-host"), expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-a-host"))},
-		{name: "an expression with several values is left to the pod check", affinity: selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-b-host", "node-a-host"))},
-		{name: "a hostname term ORed with a custom label term is left to the pod check", affinity: selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-a-host"), expressionTerm("example.com/disk", corev1.NodeSelectorOpIn, "ssd"))},
-		{name: "two terms naming the node", affinity: selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-a-host"), expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-a-host")), want: true},
+		{name: "a match in one of two terms naming different nodes", affinity: selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-b-host"), expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-a-host")), want: selected},
+		{name: "an expression with several values", affinity: selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-b-host", "node-a-host")), want: selected},
+		{name: "an expression with several values not listing the node", affinity: selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-b-host", "node-c-host"))},
+		{name: "a metadata.name field with several values", affinity: selectorAffinity(fieldTerm("metadata.name", corev1.NodeSelectorOpIn, "node-b", "node-a")), want: selected},
+		{name: "a hostname term ORed with a custom label term", affinity: selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-a-host"), expressionTerm("example.com/disk", corev1.NodeSelectorOpIn, "ssd")), want: selected},
+		{name: "a shared volume whose affinity lists several nodes", affinity: selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-b-host", "node-a-host")), modify: shared},
+		{name: "a shared volume pinned to the node", affinity: hostnameNodeAffinity("node-a-host"), modify: shared, want: pinned},
+		{name: "a hostname term and a metadata.name term with the same value naming different nodes", affinity: selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-a-host"), fieldTerm("metadata.name", corev1.NodeSelectorOpIn, "node-a-host")), want: selected},
+		{name: "two terms naming the node", affinity: selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-a-host"), expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-a-host")), want: pinned},
 		{name: "a hostname expression narrowed by a custom label in the same term", affinity: selectorAffinity(corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{
 			{Key: "kubernetes.io/hostname", Operator: corev1.NodeSelectorOpIn, Values: []string{"node-a-host"}},
 			{Key: "example.com/disk", Operator: corev1.NodeSelectorOpIn, Values: []string{"ssd"}},
-		}}), want: true},
-		{name: "a metadata.name field naming the node", affinity: selectorAffinity(fieldTerm("metadata.name", corev1.NodeSelectorOpIn, "node-a")), want: true},
+		}}), want: pinned},
+		{name: "a metadata.name field naming the node", affinity: selectorAffinity(fieldTerm("metadata.name", corev1.NodeSelectorOpIn, "node-a")), want: pinned},
 		{name: "a metadata.name field naming another node", affinity: selectorAffinity(fieldTerm("metadata.name", corev1.NodeSelectorOpIn, "node-b"))},
 		{name: "a NotIn metadata.name field is ignored", affinity: selectorAffinity(fieldTerm("metadata.name", corev1.NodeSelectorOpNotIn, "node-a"))},
 		{name: "a custom node label is left to the pod check", affinity: selectorAffinity(expressionTerm("example.com/disk", corev1.NodeSelectorOpIn, "ssd"))},
@@ -569,14 +579,104 @@ func TestNodePinnedHostPathBlockers(t *testing.T) {
 
 			got := nodePinnedHostPathBlockers("node-a", "node-a-host", []corev1.PersistentVolume{pv})
 			want := []string{}
-			if tc.want {
-				want = []string{"hostPath PersistentVolume demo-data, bound to claim default/demo-data"}
+			switch tc.want {
+			case pinned:
+				want = []string{"hostPath PersistentVolume demo-data, bound to claim default/demo-data, is pinned to the node"}
+			case selected:
+				want = []string{"hostPath PersistentVolume demo-data, bound to claim default/demo-data, may hold data on the node, as its node affinity selects the node among others"}
 			}
 			if !equalStrings(got, want) {
 				t.Errorf("nodePinnedHostPathBlockers = %q, want %q", got, want)
 			}
 		})
 	}
+}
+
+func TestPersistentVolumeAffinityNamesNodeComparesKeys(t *testing.T) {
+	mixed := hostPathTestPV(selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "other"), fieldTerm("metadata.name", corev1.NodeSelectorOpIn, "other")))
+	if persistentVolumeAffinityNamesNode(mixed) {
+		t.Error("an affinity naming a hostname label in one term and a node name in another names a single node")
+	}
+
+	both := hostPathTestPV(selectorAffinity(
+		expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "other"),
+		corev1.NodeSelectorTerm{
+			MatchExpressions: []corev1.NodeSelectorRequirement{{Key: "kubernetes.io/hostname", Operator: corev1.NodeSelectorOpIn, Values: []string{"other"}}},
+			MatchFields:      []corev1.NodeSelectorRequirement{{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{"other"}}},
+		},
+	))
+	if !persistentVolumeAffinityNamesNode(both) {
+		t.Error("an affinity whose terms share a hostname expression does not name a single node")
+	}
+	if !persistentVolumePinnedToNode(both, "old", "other") {
+		t.Error("an affinity whose terms share a hostname expression naming the node is not pinned to it")
+	}
+}
+
+func TestClusterRemoveHostPathAffinitySelectingSeveralNodes(t *testing.T) {
+	nodes := func() []*corev1.Node {
+		old := removeNode("old", "ssh://root@node-a", "10.0.0.2")
+		old.Labels = map[string]string{"kubernetes.io/hostname": "node-a-host"}
+		other := removeNode("other", "ssh://root@node-b", "10.0.0.3")
+		other.Labels = map[string]string{"kubernetes.io/hostname": "node-b-host"}
+		return []*corev1.Node{old, other}
+	}
+	several := hostPathTestPV(selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-a-host", "node-b-host")))
+
+	t.Run("is refused without --force when the app is scaled to 0", func(t *testing.T) {
+		client, commands, left, err := clusterRemoveFixtureWithClient(t, nodes(), clusterRemoveInput{NodeName: "old"}, &several)
+		if err == nil || !strings.Contains(err.Error(), "hostPath PersistentVolume demo-data, bound to claim default/demo-data, may hold data on the node") || !strings.Contains(err.Error(), "--force") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(left) != 2 || len(commands) != 1 || commands[0] == k3sUninstallScriptPath {
+			t.Errorf("commands = %v, left = %v", commands, left)
+		}
+		if clusterRemoveNodeUnschedulable(t, client, "old") {
+			t.Error("node old was cordoned")
+		}
+	})
+
+	t.Run("is reported once when a pod on the node mounts it", func(t *testing.T) {
+		onNode := hostPathTestPod("web-1", "old", corev1.PodRunning, "demo-data")
+		onNode.OwnerReferences = []metav1.OwnerReference{{Kind: "ReplicaSet", Name: "web", Controller: ptr.To(true)}}
+		_, _, _, err := clusterRemoveFixtureWithClient(t, nodes(), clusterRemoveInput{NodeName: "old"}, &several, &onNode)
+		if err == nil || !strings.Contains(err.Error(), "may hold data on the node") || strings.Contains(err.Error(), "does not name a single node") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("is removed with a warning under --force", func(t *testing.T) {
+		_, left, err := clusterRemoveFixture(t, nodes(), clusterRemoveInput{NodeName: "old", Force: true}, &several)
+		if err != nil || !equalStrings(left, []string{"other"}) {
+			t.Errorf("err = %v, left = %v", err, left)
+		}
+	})
+
+	t.Run("a volume whose affinity does not select the node does not block", func(t *testing.T) {
+		elsewhere := hostPathTestPV(selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-b-host", "node-c-host")))
+		_, left, err := clusterRemoveFixture(t, nodes(), clusterRemoveInput{NodeName: "old"}, &elsewhere)
+		if err != nil || !equalStrings(left, []string{"other"}) {
+			t.Errorf("err = %v, left = %v", err, left)
+		}
+	})
+
+	t.Run("a hostname label equal to another node's name is not taken for that node", func(t *testing.T) {
+		contrived := func() []*corev1.Node {
+			old := removeNode("old", "ssh://root@node-a", "10.0.0.2")
+			old.Labels = map[string]string{"kubernetes.io/hostname": "other"}
+			other := removeNode("other", "ssh://root@node-b", "10.0.0.3")
+			other.Labels = map[string]string{"kubernetes.io/hostname": "node-b-host"}
+			return []*corev1.Node{old, other}
+		}
+		mixed := hostPathTestPV(selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "other"), fieldTerm("metadata.name", corev1.NodeSelectorOpIn, "other")))
+		_, _, left, err := clusterRemoveFixtureWithClient(t, contrived(), clusterRemoveInput{NodeName: "old"}, &mixed)
+		if err == nil || !strings.Contains(err.Error(), "may hold data on the node") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(left) != 2 {
+			t.Errorf("left = %v", left)
+		}
+	})
 }
 
 func TestNodeUnknownAffinityHostPathBlockers(t *testing.T) {
