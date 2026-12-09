@@ -486,6 +486,29 @@ func TestChartStepHooksCoverPinnedVersions(t *testing.T) {
 
 		wantMajor := pinned.Major()
 		wantMinor := int64(pinned.Minor()) + minorOffset
+		if wantMinor < 0 {
+			if wantMajor == 0 {
+				t.Errorf("%s is pinned at %s, which has no earlier minor version to require a step hook for", releaseName, pinned.Original())
+				continue
+			}
+
+			previousMajor := wantMajor - 1
+			found := false
+			for _, hook := range ChartHooks[releaseName] {
+				version, err := semver.NewVersion(hook.TargetVersion)
+				if err != nil {
+					t.Fatalf("invalid %s hook version %q: %v", releaseName, hook.TargetVersion, err)
+				}
+				if version.Major() == previousMajor {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("%s is pinned at %s, the first minor of major version %d, but has no step hook for the last minor of major version %d in chart_hooks_builtin.go", releaseName, pinned.Original(), wantMajor, previousMajor)
+			}
+			continue
+		}
+
 		found := false
 		for _, hook := range ChartHooks[releaseName] {
 			version, err := semver.NewVersion(hook.TargetVersion)
