@@ -7,11 +7,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/dokku/dokku/plugins/common"
 	storage "github.com/dokku/dokku/plugins/storage"
 	corev1 "k8s.io/api/core/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -31,6 +33,8 @@ type StorageChartGlobal struct {
 	ReclaimPolicy string            `yaml:"reclaim_policy,omitempty"`
 	Annotations   map[string]string `yaml:"annotations,omitempty"`
 	Labels        map[string]string `yaml:"labels,omitempty"`
+	// NodeAffinity is the node affinity of the existing hostPath PersistentVolume, kept on upgrade
+	NodeAffinity map[string]interface{} `yaml:"node_affinity,omitempty"`
 }
 
 // GetStorageReleaseName returns the helm release name for a storage entry.
@@ -127,6 +131,13 @@ func TriggerStorageCreate(ctx context.Context, entryName string) error {
 			Labels:        entry.Labels,
 		},
 	}
+	if entry.HostPath != "" {
+		nodeAffinity, err := existingPersistentVolumeAffinity(ctx, entry.Name)
+		if err != nil {
+			return err
+		}
+		values.Global.NodeAffinity = nodeAffinity
+	}
 	if err := writeYaml(WriteYamlInput{Object: values, Path: filepath.Join(chartDir, "values.yaml")}); err != nil {
 		return fmt.Errorf("error writing values: %w", err)
 	}
@@ -154,6 +165,144 @@ func TriggerStorageCreate(ctx context.Context, entryName string) error {
 	}); err != nil {
 		return fmt.Errorf("error installing storage chart: %w", err)
 	}
+	return nil
+}
+
+// existingPersistentVolumeAffinity returns the node affinity of an existing PersistentVolume as
+// chart values, or nil when the volume does not exist or has no affinity. The affinity is
+// immutable once set, so the storage chart renders it on every later install.
+func existingPersistentVolumeAffinity(ctx context.Context, name string) (map[string]interface{}, error) {
+	clientset, err := NewKubernetesClient()
+	if err != nil {
+		return nil, fmt.Errorf("error creating kubernetes client: %w", err)
+	}
+
+	pv, err := clientset.GetPersistentVolume(ctx, GetPersistentVolumeInput{Name: name})
+	if err != nil {
+		if k8serrors.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("error reading persistent volume %s: %w", name, err)
+	}
+
+	return volumeNodeAffinityValues(pv.Spec.NodeAffinity)
+}
+
+// volumeNodeAffinityValues converts a volume node affinity into chart values
+func volumeNodeAffinityValues(affinity *corev1.VolumeNodeAffinity) (map[string]interface{}, error) {
+	if affinity == nil || affinity.Required == nil {
+		return nil, nil
+	}
+
+	data, err := json.Marshal(affinity)
+	if err != nil {
+		return nil, fmt.Errorf("error encoding persistent volume node affinity: %w", err)
+	}
+
+	values := map[string]interface{}{}
+	if err := json.Unmarshal(data, &values); err != nil {
+		return nil, fmt.Errorf("error decoding persistent volume node affinity: %w", err)
+	}
+
+	return values, nil
+}
+
+// hostPathPinNode returns the node a hostPath PersistentVolume should be pinned to: the single
+// node running every pod that mounts its claim. It returns an empty name and no error when the
+// volume is not a hostPath volume or is already pinned, and an error when no running pod mounts
+// the claim or the pods span several nodes.
+func hostPathPinNode(pv corev1.PersistentVolume, pods []corev1.Pod) (string, error) {
+	if pv.Spec.HostPath == nil || pv.Spec.NodeAffinity != nil || pv.Spec.ClaimRef == nil {
+		return "", nil
+	}
+
+	nodes := map[string]bool{}
+	for _, pod := range pods {
+		if pod.Namespace != pv.Spec.ClaimRef.Namespace || pod.Status.Phase != corev1.PodRunning || pod.Spec.NodeName == "" {
+			continue
+		}
+
+		for _, volume := range pod.Spec.Volumes {
+			if volume.PersistentVolumeClaim != nil && volume.PersistentVolumeClaim.ClaimName == pv.Spec.ClaimRef.Name {
+				nodes[pod.Spec.NodeName] = true
+				break
+			}
+		}
+	}
+
+	if len(nodes) == 0 {
+		return "", fmt.Errorf("no running pod mounts claim %s/%s", pv.Spec.ClaimRef.Namespace, pv.Spec.ClaimRef.Name)
+	}
+
+	names := make([]string, 0, len(nodes))
+	for name := range nodes {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	if len(names) > 1 {
+		return "", fmt.Errorf("pods mounting claim %s/%s run on several nodes: %s", pv.Spec.ClaimRef.Namespace, pv.Spec.ClaimRef.Name, strings.Join(names, ", "))
+	}
+
+	return names[0], nil
+}
+
+// pinAppHostPathVolumes pins each of an app's unpinned hostPath PersistentVolumes to the node its
+// running pods use. Volumes that cannot be pinned are left unpinned with a warning.
+func pinAppHostPathVolumes(ctx context.Context, clientset KubernetesClient, appName string) error {
+	pairs, err := LoadAppMounts(appName, "deploy")
+	if err != nil {
+		return fmt.Errorf("Error loading app mounts: %w", err)
+	}
+
+	seen := map[string]bool{}
+	for _, pair := range pairs {
+		if pair.Entry == nil || pair.Entry.Scheduler != storage.SchedulerK3s || pair.Entry.HostPath == "" || seen[pair.Entry.Name] {
+			continue
+		}
+		seen[pair.Entry.Name] = true
+
+		pv, err := clientset.GetPersistentVolume(ctx, GetPersistentVolumeInput{Name: pair.Entry.Name})
+		if err != nil {
+			common.LogWarn(fmt.Sprintf("Unable to read persistent volume %s, leaving it unpinned: %v", pair.Entry.Name, err))
+			continue
+		}
+
+		if pv.Spec.HostPath == nil || pv.Spec.NodeAffinity != nil || pv.Spec.ClaimRef == nil {
+			continue
+		}
+
+		pods, err := clientset.ListPods(ctx, ListPodsInput{Namespace: pv.Spec.ClaimRef.Namespace})
+		if err != nil {
+			common.LogWarn(fmt.Sprintf("Unable to list pods for persistent volume %s, leaving it unpinned: %v", pv.Name, err))
+			continue
+		}
+
+		nodeName, err := hostPathPinNode(pv, pods)
+		if err != nil {
+			common.LogWarn(fmt.Sprintf("Leaving hostPath persistent volume %s unpinned: %v", pv.Name, err))
+			continue
+		}
+		if nodeName == "" {
+			continue
+		}
+
+		hostname := nodeName
+		node, err := clientset.GetNode(ctx, GetNodeInput{Name: nodeName})
+		if err != nil {
+			common.LogWarn(fmt.Sprintf("Unable to read node %s, leaving persistent volume %s unpinned: %v", nodeName, pv.Name, err))
+			continue
+		}
+		if value := node.Labels["kubernetes.io/hostname"]; value != "" {
+			hostname = value
+		}
+
+		common.LogVerboseQuiet(fmt.Sprintf("Pinning hostPath persistent volume %s to node %s", pv.Name, nodeName))
+		if err := clientset.PinPersistentVolume(ctx, PinPersistentVolumeInput{Name: pv.Name, Hostname: hostname}); err != nil {
+			common.LogWarn(fmt.Sprintf("Unable to pin persistent volume %s to node %s: %v", pv.Name, nodeName, err))
+		}
+	}
+
 	return nil
 }
 

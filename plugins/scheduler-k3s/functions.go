@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -83,6 +84,12 @@ type Node struct {
 
 	// Version is the version of the node
 	Version string
+
+	// Labels are the labels on the node
+	Labels map[string]string `json:"-"`
+
+	// Annotations are the annotations on the node
+	Annotations map[string]string `json:"-"`
 }
 
 // String returns a string representation of the node
@@ -110,11 +117,13 @@ type StartCommandOutput struct {
 	Command []string
 }
 
+// WaitForNodeToExistInput contains the inputs to waitForNodeToExist
 type WaitForNodeToExistInput struct {
-	Clientset  KubernetesClient
-	Namespace  string
-	RetryCount int
-	NodeName   string
+	Clientset     KubernetesClient
+	Namespace     string
+	RetryCount    int
+	RetryInterval time.Duration
+	NodeName      string
 }
 
 type WaitForPodBySelectorRunningInput struct {
@@ -1704,14 +1713,80 @@ func initializeInstallerArgs(input InitializeInstallerArgsInput) []string {
 	args := []string{
 		// initialize the cluster
 		"--cluster-init",
+	}
+	args = append(args, sharedInstallerArgs(input.NodeName, input.Token)...)
+	args = append(args, serverInstallerArgs()...)
+	return append(args, nodeInstallerArgs(input.TaintScheduling, input.KubeletArgs)...)
+}
+
+// JoinInstallerArgsInput contains the inputs to joinInstallerArgs
+type JoinInstallerArgsInput struct {
+	// KubeletArgs is a list of key=value kubelet arguments for the joining node
+	KubeletArgs []string
+	// NodeName is the generated name of the joining node
+	NodeName string
+	// Role is the role of the joining node, either server or worker
+	Role string
+	// ServerIP is the ip address of the server the node joins through
+	ServerIP string
+	// TaintScheduling is whether to taint the node against app workloads
+	TaintScheduling bool
+	// Token is the cluster join token
+	Token string
+}
+
+// joinInstallerArgs builds the argument list handed to the k3s installer
+// when joining a node to an existing cluster
+func joinInstallerArgs(input JoinInstallerArgsInput) []string {
+	args := sharedInstallerArgs(input.NodeName, input.Token)
+	args = append(args,
+		// server to connect to as the main
+		"--server", fmt.Sprintf("https://%s:6443", input.ServerIP),
+	)
+
+	if input.Role == "server" {
+		args = append([]string{"server"}, args...)
+		args = append(args, serverInstallerArgs()...)
+	} else {
+		args = append(args,
+			// disable etcd on workers
+			"--disable-etcd",
+			// disable apiserver on workers
+			"--disable-apiserver",
+			// disable controller-manager on workers
+			"--disable-controller-manager",
+			// disable scheduler on workers
+			"--disable-scheduler",
+			// bind proxy metrics to all interfaces
+			"--kube-proxy-arg", "metrics-bind-address=0.0.0.0",
+		)
+	}
+
+	return append(args, nodeInstallerArgs(input.TaintScheduling, input.KubeletArgs)...)
+}
+
+// sharedInstallerArgs returns the installer arguments used by every node,
+// whether it initializes the cluster or joins it
+func sharedInstallerArgs(nodeName string, token string) []string {
+	return []string{
 		// disable local-storage
 		"--disable", "local-storage",
 		// disable traefik so it can be installed separately
 		"--disable", "traefik",
-		// expose etcd metrics
-		"--etcd-expose-metrics",
 		// use wireguard for flannel
 		"--flannel-backend=wireguard-native",
+		// specify the node name
+		"--node-name", nodeName,
+		// specify a token
+		"--token", token,
+	}
+}
+
+// serverInstallerArgs returns the installer arguments used by every server node
+func serverInstallerArgs() []string {
+	return []string{
+		// expose etcd metrics
+		"--etcd-expose-metrics",
 		// bind controller-manager to all interfaces
 		"--kube-controller-manager-arg", "bind-address=0.0.0.0",
 		// bind proxy metrics to all interfaces
@@ -1720,24 +1795,20 @@ func initializeInstallerArgs(input InitializeInstallerArgsInput) []string {
 		"--kube-scheduler-arg", "bind-address=0.0.0.0",
 		// gc terminated pods
 		"--kube-controller-manager-arg", "terminated-pod-gc-threshold=10",
-		// specify the node name
-		"--node-name", input.NodeName,
 		// allow access for the dokku user
 		"--write-kubeconfig-mode", "0644",
-		// specify a token
-		"--token", input.Token,
 	}
+}
 
-	if input.TaintScheduling {
+// nodeInstallerArgs returns the per-node taint and kubelet installer arguments
+func nodeInstallerArgs(taintScheduling bool, kubeletArgs []string) []string {
+	args := []string{}
+	if taintScheduling {
 		args = append(args, "--node-taint", "CriticalAddonsOnly=true:NoSchedule")
 	}
 
-	for _, kubeletArg := range input.KubeletArgs {
+	for _, kubeletArg := range kubeletArgs {
 		args = append(args, "--kubelet-arg", kubeletArg)
-	}
-
-	if input.IngressClass == "nginx" {
-		args = append(args, "--disable", "traefik")
 	}
 
 	return args
@@ -2518,7 +2589,7 @@ func newChartPlanSources(ctx context.Context) chartPlanSources {
 // Post-upgrade hooks left pending by an earlier run are replayed after
 // preflight passes and before any chart is installed.
 func installHelmCharts(ctx context.Context, clientset KubernetesClient, input InstallHelmChartsInput) error {
-	clusterVersion, err := clientset.GetLowestNodeVersion(ctx, ListNodesInput{})
+	clusterVersion, err := clientset.GetLowestNodeVersion(ctx, GetLowestNodeVersionInput{})
 	if err != nil {
 		return fmt.Errorf("Unable to get the cluster's Kubernetes version: %w", err)
 	}
@@ -3418,7 +3489,7 @@ func kubernetesNodeToNode(node v1.Node) Node {
 		roles = append(roles, node.Labels["kubernetes.io/role"])
 	} else {
 		for k, v := range node.Labels {
-			if strings.HasPrefix(k, "node-role.kubernetes.io/") && v == "true" {
+			if strings.HasPrefix(k, "node-role.kubernetes.io/") && v != "" {
 				roles = append(roles, strings.TrimPrefix(k, "node-role.kubernetes.io/"))
 			}
 		}
@@ -3440,12 +3511,53 @@ func kubernetesNodeToNode(node v1.Node) Node {
 	}
 
 	return Node{
-		Name:       node.Name,
-		Roles:      roles,
-		Ready:      ready,
-		RemoteHost: remoteHost,
-		Version:    node.Status.NodeInfo.KubeletVersion,
+		Name:        node.Name,
+		Roles:       roles,
+		Ready:       ready,
+		RemoteHost:  remoteHost,
+		Version:     node.Status.NodeInfo.KubeletVersion,
+		Labels:      node.Labels,
+		Annotations: node.Annotations,
 	}
+}
+
+// resolveAllowUnknownHosts decides whether ssh connections to a node may skip host key
+// checking. The flag wins, then the annotation cluster:add records on the node, then
+// the setting of the node profile the node was added with. Nodes added before the
+// annotation existed and without a known profile keep skipping host key checking.
+func resolveAllowUnknownHosts(flag bool, node Node, getProfile func(name string) (NodeProfile, bool)) bool {
+	if flag {
+		return true
+	}
+
+	if value, ok := node.Annotations[InsecureAllowUnknownHostsAnnotation]; ok {
+		if parsed, err := strconv.ParseBool(value); err == nil {
+			return parsed
+		}
+	}
+
+	if profileName := node.Labels[NodeProfileLabel]; profileName != "" && getProfile != nil {
+		if profile, ok := getProfile(profileName); ok {
+			return profile.AllowUknownHosts
+		}
+	}
+
+	return true
+}
+
+// getNodeProfile reads a stored node profile, returning false when it does not exist
+func getNodeProfile(profileName string) (NodeProfile, bool) {
+	properties := common.PropertyGetDefault("scheduler-k3s", "--global", fmt.Sprintf("node-profile-%s.json", profileName), "")
+	if properties == "" {
+		return NodeProfile{}, false
+	}
+
+	profile := NodeProfile{}
+	if err := json.Unmarshal([]byte(properties), &profile); err != nil {
+		return NodeProfile{}, false
+	}
+
+	return profile, true
 }
 
 // cronIDLabelValue returns the sha1 hex digest of the supplied cron ID,
@@ -3514,18 +3626,35 @@ func waitForPodBySelectorRunning(ctx context.Context, input WaitForPodBySelector
 	return nil
 }
 
+// waitForNodeToExist polls the node list until the named node appears, the retry count is
+// exhausted or the context is done. Each retry waits input.RetryInterval (one second when
+// unset), and the last list error is returned when no matching node was ever found.
 func waitForNodeToExist(ctx context.Context, input WaitForNodeToExistInput) ([]v1.Node, error) {
+	interval := input.RetryInterval
+	if interval == 0 {
+		interval = 1 * time.Second
+	}
+
 	var matchingNodes []v1.Node
-	var err error
+	var listErr error
 	for i := 0; i < input.RetryCount; i++ {
-		nodes, err := input.Clientset.ListNodes(ctx, ListNodesInput{})
-		if err != nil {
-			time.Sleep(1 * time.Second)
+		if i > 0 {
+			select {
+			case <-ctx.Done():
+				return matchingNodes, ctx.Err()
+			case <-time.After(interval):
+			}
 		}
 
+		nodes, err := input.Clientset.ListNodes(ctx, ListNodesInput{})
+		if err != nil {
+			listErr = err
+			continue
+		}
+		listErr = nil
+
 		if input.NodeName == "" {
-			matchingNodes = nodes
-			break
+			return nodes, nil
 		}
 
 		for _, node := range nodes {
@@ -3535,12 +3664,12 @@ func waitForNodeToExist(ctx context.Context, input WaitForNodeToExistInput) ([]v
 			}
 		}
 		if len(matchingNodes) > 0 {
-			break
+			return matchingNodes, nil
 		}
-		time.Sleep(1 * time.Second)
 	}
-	if err != nil {
-		return matchingNodes, fmt.Errorf("Error listing nodes: %w", err)
+
+	if listErr != nil {
+		return matchingNodes, fmt.Errorf("Error listing nodes: %w", listErr)
 	}
 	return matchingNodes, nil
 }

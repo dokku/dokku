@@ -169,9 +169,11 @@ func main() {
 		err = scheduler_k3s.CommandClusterList(*format)
 	case "cluster:remove":
 		args := flag.NewFlagSet("scheduler-k3s:cluster:remove", flag.ExitOnError)
+		force := args.Bool("force", false, "--force: remove the node even when it cannot be drained, skipping the k3s uninstall over ssh")
+		allowUnknownHosts := args.Bool("insecure-allow-unknown-hosts", false, "insecure-allow-unknown-hosts: allow unknown hosts")
 		args.Parse(os.Args[2:])
 		nodeName := args.Arg(0)
-		err = scheduler_k3s.CommandClusterRemove(nodeName)
+		err = scheduler_k3s.CommandClusterRemove(nodeName, *force, *allowUnknownHosts)
 	case "ensure-charts":
 		args := flag.NewFlagSet("scheduler-k3s:ensure-charts", flag.ExitOnError)
 		forceInstall := args.Bool("force", false, "--force: force install all charts")

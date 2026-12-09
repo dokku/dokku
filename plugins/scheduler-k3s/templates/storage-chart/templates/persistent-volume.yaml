@@ -23,6 +23,10 @@ spec:
   hostPath:
     path: {{ .Values.global.host_path }}
   storageClassName: ""
+  {{- with .Values.global.node_affinity }}
+  nodeAffinity:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   claimRef:
     namespace: {{ .Values.global.namespace }}
     name: {{ .Values.global.entry_name }}

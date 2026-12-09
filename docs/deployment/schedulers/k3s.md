@@ -19,7 +19,7 @@ scheduler-k3s:charts:set <chart-name.property> (<value>) # Set or clear a chart-
 scheduler-k3s:charts:set --replace <chart> <property=value> [<property=value> ...] # Replace the entire helm value override map for a chart
 scheduler-k3s:cluster:add [--profile PROFILE] [--role ROLE] [--insecure-allow-unknown-hosts] [--server-ip SERVER_IP] [--taint-scheduling] [--kubelet-args KUBELET_ARGS] <ssh://user@host:port> # Adds a server node to a Dokku-managed cluster
 scheduler-k3s:cluster:list [--format json|stdout] # Lists all nodes in a Dokku-managed cluster
-scheduler-k3s:cluster:remove [node-id] # Removes client node to a Dokku-managed cluster
+scheduler-k3s:cluster:remove [--force] [--insecure-allow-unknown-hosts] [node-id] # Removes client node to a Dokku-managed cluster
 scheduler-k3s:ensure-charts [--force] [--charts CHART_NAMES] [--allow-downgrade] # Ensures the k3s charts are installed
 scheduler-k3s:initialize [--server-ip SERVER_IP] [--ingress-class INGRESS_CLASS] [--taint-scheduling] [--kubelet-args KUBELET_ARGS] [--k3s-version K3S_VERSION] # Initializes a cluster
 scheduler-k3s:labels:clear <app|--global> [--process-type PROCESS_TYPE] [--resource-type RESOURCE_TYPE] # Clear all labels for an app or a single process-type/resource-type scope
@@ -199,6 +199,75 @@ When attaching an worker or server node, the K3s plugin will look at the IP asso
 dokku scheduler-k3s:set --global network-interface eth1
 ```
 
+#### Removing a node
+
+Nodes added via `scheduler-k3s:cluster:add` can be removed with the `scheduler-k3s:cluster:remove` command, which takes the node name shown by `scheduler-k3s:cluster:list`.
+
+```shell
+dokku scheduler-k3s:cluster:remove ip-10-0-0-2-abcdef1234
+```
+
+The node is removed in the following order:
+
+1. The node is cordoned, so no new pods are scheduled on it.
+2. The node is drained: its pods are evicted, ignoring DaemonSet pods and deleting `emptyDir` data. The drain gives up after 5 minutes.
+3. The node is deleted from the cluster.
+4. k3s is uninstalled on the node over ssh.
+5. The node is deleted again, as a running k3s re-registers it until it is stopped.
+
+If the drain fails, such as when a PodDisruptionBudget does not allow a pod to be evicted or a pod has no controller, the node is uncordoned and the command fails, leaving the cluster as it was. If the ssh uninstall fails, the command fails after the node was deleted. Clean up the host by hand, as the node may re-register itself, schedulable, until k3s is stopped there.
+
+A host that is no longer reachable, or whose pods cannot be drained, can be removed with the `--force` flag. This deletes pods without a controller, continues when the drain fails, and skips the ssh uninstall. Stop k3s on the host if it is still running, as the node may otherwise re-register itself.
+
+```shell
+dokku scheduler-k3s:cluster:remove --force ip-10-0-0-2-abcdef1234
+```
+
+The ssh connection checks the host key of the node in the following order:
+
+1. When the `--insecure-allow-unknown-hosts` flag is passed, host key checking is skipped.
+2. Otherwise, the `dokku.com/insecure-allow-unknown-hosts` annotation that `scheduler-k3s:cluster:add` records on the node decides, based on whether the node was added with `--insecure-allow-unknown-hosts` (directly or via its profile).
+3. Otherwise, the `--insecure-allow-unknown-hosts` setting of the node profile in the node's `dokku.com/node-profile` label is used.
+4. Otherwise, host key checking is skipped, so nodes added before the annotation existed can still be removed.
+
+```shell
+dokku scheduler-k3s:cluster:remove --insecure-allow-unknown-hosts ip-10-0-0-2-abcdef1234
+```
+
+A node holding the data of a [hostPath-backed storage entry](#persistent-storage) pinned to it cannot be replaced by another node. Move the data to another node and recreate the storage entry before removing the node.
+
+#### Removing the bundled traefik from server nodes
+
+Server nodes added via `scheduler-k3s:cluster:add --role server` before Dokku 0.39.0 were joined without disabling the traefik bundled with k3s. Each such server re-applies the bundled `traefik` and `traefik-crd` HelmCharts in the `kube-system` namespace every time k3s starts. When the `ingress-class` is `traefik`, the bundled charts fail to install, and when it is `nginx`, the bundled traefik is installed and contends with ingress-nginx for ports 80 and 443. Check whether the cluster has them with:
+
+```shell
+kubectl -n kube-system get helmcharts.helm.cattle.io traefik traefik-crd
+```
+
+First, check which helm release owns the `traefik.io` CRDs:
+
+```shell
+kubectl get crd ingressroutes.traefik.io -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}'
+```
+
+If the output is `traefik-crd` and IngressRoutes or Middlewares are in use, detach the CRDs from the bundled release first, as deleting that release would otherwise delete the CRDs along with every IngressRoute and Middleware:
+
+```shell
+kubectl -n kube-system annotate helmcharts.helm.cattle.io traefik-crd helmcharts.helm.cattle.io/unmanaged=true
+kubectl -n kube-system delete helmcharts.helm.cattle.io traefik-crd --wait=false
+kubectl -n kube-system patch helmcharts.helm.cattle.io traefik-crd --type=merge -p '{"metadata":{"finalizers":null}}'
+kubectl -n kube-system delete secret -l owner=helm,name=traefik-crd
+```
+
+Then, on each server node added via `scheduler-k3s:cluster:add`, one at a time, add `'--disable' 'traefik'` to the `ExecStart` arguments in `/etc/systemd/system/k3s.service` and restart k3s. k3s deletes the bundled charts once no server applies them.
+
+```shell
+systemctl daemon-reload
+systemctl restart k3s
+```
+
+Server nodes added by this release of Dokku or later are joined with `--disable traefik` and need no cleanup.
+
 ### Node Profiles
 
 Node profiles capture repeatable `scheduler-k3s:cluster:add` options so you can join multiple nodes with identical settings. A profile name can be specified for the `scheduler-k3s:cluster:add` command via the  `--profile <name>` flag. Any flags passed directly to `scheduler-k3s:cluster:add` override the stored values for that run.
@@ -239,7 +308,7 @@ Delete a profile once it’s no longer required.
 dokku scheduler-k3s:profiles:remove edge-workers
 ```
 
-Removal only deletes the stored definition; nodes that already joined the cluster keep their existing configuration.
+Removal only deletes the stored definition. The command refuses to remove a profile while any node carries its `dokku.com/node-profile` label, listing those nodes, as they would otherwise be excluded from the global [non-namespaced sysctls](#non-namespaced-sysctls) without being covered by any profile. Remove those nodes with `scheduler-k3s:cluster:remove` first. The check is skipped when the Kubernetes API is not available.
 
 #### The node profile label
 
@@ -1026,7 +1095,7 @@ Dokku does not enforce the safe list itself, as its membership changes between K
 
 #### Non-namespaced sysctls
 
-Non-namespaced sysctls are a property of the node, not of any app, and are managed with the `node-sysctls:set` command. Dokku applies them via a privileged DaemonSet, so they reach every node without being told which nodes exist, cover nodes joined later, and are reapplied after a node reboots.
+Non-namespaced sysctls are a property of the node, not of any app, and are managed with the `node-sysctls:set` command. Dokku applies them via a privileged DaemonSet, so they reach every node without being told which nodes exist, cover nodes joined later, and are reapplied after a node reboots. The DaemonSet also re-applies them every 60 seconds, as the kubelet and kube-proxy reset some sysctls, such as `vm.overcommit_memory` or the conntrack limits, whenever k3s restarts. `scheduler-k3s:ensure-charts` re-renders the DaemonSets, so existing clusters pick up changes to them.
 
 ```shell
 dokku scheduler-k3s:node-sysctls:set --global vm.max_map_count 262144
@@ -1112,15 +1181,13 @@ dokku scheduler-k3s:node-sysctls:report --stored --profile edge-workers --format
 {"edge-workers":{"vm.swappiness":"60"}}
 ```
 
-The DaemonSet pulls `busybox` and `registry.k8s.io/pause` by default. On an air-gapped cluster or one behind a registry mirror, point them elsewhere:
+The DaemonSet pulls `busybox` by default. On an air-gapped cluster or one behind a registry mirror, point it elsewhere:
 
 ```shell
 dokku scheduler-k3s:set --global node-sysctls-image registry.internal/busybox:1.36
 ```
 
-```shell
-dokku scheduler-k3s:set --global node-sysctls-pause-image registry.internal/pause:3.9
-```
+The `node-sysctls-pause-image` property is deprecated and ignored, as the DaemonSet no longer runs a pause container.
 
 ### Integrating Kustomize
 
@@ -1364,6 +1431,10 @@ git push dokku master
 
 For a hostPath-backed PV (no StorageClass), pass `<path>` as the second positional argument and omit `--storage-class-name`. The plugin renders both the PV and the PVC into the entry's helm release. The `--reclaim-policy` flag (`Retain` or `Delete`) controls whether the underlying PV survives `storage:destroy`. Annotations and labels set via `storage:annotations:set` and `storage:labels:set` propagate to both the PVC and the PV so backup tools (Velero, Longhorn snapshots) can find them.
 
+A hostPath directory only exists on one node, so after a successful deploy Dokku pins each unpinned hostPath PV the app mounts to the node its running pods use, by adding a required node affinity on `kubernetes.io/hostname`. Later pods mounting the PV, such as those moved by a node drain, are then scheduled on that node only. When the pods mounting the PV run on several nodes, the data is already split between them, and when no pod mounting it is running, the PV is left unpinned with a warning. The node affinity of a PV cannot be changed once set: to move the data to another node, copy it there and recreate the storage entry.
+
+`storage:exec` runs its command in a temporary pod that mounts the PVC, and deletes the pod when the command exits or Dokku receives `SIGINT`, `SIGTERM` or `SIGHUP`. Sessions are limited to 24 hours, after which Kubernetes stops the pod, so a pod left behind by a killed Dokku process does not hold the PVC forever.
+
 `storage:mount --process-type <proc>` scopes a volume to a single process type, so only that deployment's pods mount the PVC; a mount left in the default `_default_` scope is mounted by every deployment. Cron jobs are keyed by a generated cron ID rather than a Procfile process type, so they mount default-scoped volumes only. Only deploy-phase attachments are mounted on k3s - `--phase run` has no effect here.
 
 The legacy `storage:mount <app> <host>:<container>` colon form is rejected on k3s apps; create a named entry instead. See [Persistent Storage](/docs/advanced-usage/persistent-storage.md) for the full command reference.
@@ -1431,6 +1502,7 @@ This plugin implements various functionality through `plugn` triggers to integra
         - `--privileged`
         - `--sysctl` (namespaced sysctls only, see [Setting kernel sysctls](#setting-kernel-sysctls))
 - `cron`
+    - A cron task pod evicted or preempted, such as during a node drain, is replaced instead of failing the run. A run that cannot start within 5 minutes of its schedule, such as while the controller manager restarts, is skipped.
 - `enter`
 - `deploy`
 - healthchecks
@@ -1448,6 +1520,7 @@ This plugin implements various functionality through `plugn` triggers to integra
 - `run`
     - The `scheduler-post-run` trigger is not always triggered
 - `run:detached`
+    - A pod evicted or preempted, such as during a node drain, is replaced, running the command again. Attached runs are not retried.
 - `run:list`
 
 ### Unimplemented command functionality
@@ -1533,7 +1606,7 @@ If unspecified for any task, the default reservation will be `.1` CPU and `128Mi
 | `namespace` | app + global | `default` | `--scheduler-k3s-namespace`, `--scheduler-k3s-global-namespace`, `--scheduler-k3s-computed-namespace` | Kubernetes namespace into which the app's resources are installed. See the warning in [Changing deployment settings](#changing-deployment-settings) before changing it |
 | `network-interface` | global only | `eth0` | `--scheduler-k3s-global-network-interface`, `--scheduler-k3s-computed-network-interface` | Host network interface used by k3s |
 | `node-sysctls-image` | global only | `busybox:1.36` | `--scheduler-k3s-global-node-sysctls-image`, `--scheduler-k3s-computed-node-sysctls-image` | Image used to apply node-level sysctls, override for air-gapped clusters |
-| `node-sysctls-pause-image` | global only | `registry.k8s.io/pause:3.9` | `--scheduler-k3s-global-node-sysctls-pause-image`, `--scheduler-k3s-computed-node-sysctls-pause-image` | Image keeping the node sysctls daemonset pods running |
+| `node-sysctls-pause-image` | global only | `registry.k8s.io/pause:3.9` | `--scheduler-k3s-global-node-sysctls-pause-image`, `--scheduler-k3s-computed-node-sysctls-pause-image` | Deprecated and ignored, the node sysctls daemonset no longer runs a pause container |
 | `rollback-on-failure` | app + global | `false` | `--scheduler-k3s-rollback-on-failure`, `--scheduler-k3s-global-rollback-on-failure`, `--scheduler-k3s-computed-rollback-on-failure` | When `true`, helm rolls back the release if a deploy fails |
 | `shm-size` | app + global | none | `--scheduler-k3s-shm-size`, `--scheduler-k3s-global-shm-size`, `--scheduler-k3s-computed-shm-size` | `/dev/shm` size override applied to app containers |
 | `token` | global only | none | `--scheduler-k3s-global-token` (masked as `*******` in default stdout output; the raw value is returned when queried via `--format json` or when this flag is requested explicitly) | Cluster join token used by `scheduler-k3s:cluster-add` |

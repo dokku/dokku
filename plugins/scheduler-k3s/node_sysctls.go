@@ -20,7 +20,8 @@ type NodeSysctlsValues struct {
 
 // NodeSysctlsGlobalValues contains the global values for the node sysctls chart
 type NodeSysctlsGlobalValues struct {
-	Image       string   `yaml:"image"`
+	Image string `yaml:"image"`
+	// PauseImage is deprecated and ignored by the chart
 	PauseImage  string   `yaml:"pause_image"`
 	ProfileName string   `yaml:"profile_name,omitempty"`
 	ReleaseName string   `yaml:"release_name"`

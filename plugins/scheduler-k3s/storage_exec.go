@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/dokku/dokku/plugins/common"
@@ -14,7 +16,12 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	utilexec "k8s.io/client-go/util/exec"
+	"k8s.io/utils/ptr"
 )
+
+// StorageExecActiveDeadlineSeconds bounds a storage:exec session to 24 hours, so the pod is
+// removed even when the dokku process is killed before it can delete it
+const StorageExecActiveDeadlineSeconds = int64(86400)
 
 // StorageExecInput captures the inputs forwarded by the storage plugin
 // over the scheduler-storage-exec trigger.
@@ -75,16 +82,32 @@ func TriggerSchedulerStorageExec(ctx context.Context, scheduler string, input St
 		return err
 	}
 
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	deletePod := func() {
+		gracePeriod := int64(0)
+		_ = clientset.Client.CoreV1().Pods(namespace).Delete(context.Background(), podName, metav1.DeleteOptions{GracePeriodSeconds: &gracePeriod})
+	}
+
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(signals)
+	go func() {
+		select {
+		case <-signals:
+			deletePod()
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+
 	common.LogVerboseQuiet(fmt.Sprintf("Creating exec pod %s/%s", namespace, podName))
 	if _, err := clientset.Client.CoreV1().Pods(namespace).Create(ctx, pod, metav1.CreateOptions{}); err != nil {
 		return fmt.Errorf("error creating exec pod %s/%s: %w", namespace, podName, err)
 	}
 
-	defer func() {
-		bg := context.Background()
-		gracePeriod := int64(0)
-		_ = clientset.Client.CoreV1().Pods(namespace).Delete(bg, podName, metav1.DeleteOptions{GracePeriodSeconds: &gracePeriod})
-	}()
+	defer deletePod()
 
 	if err := waitForPodRunning(ctx, clientset, namespace, podName, 60*time.Second); err != nil {
 		return err
@@ -107,7 +130,7 @@ func TriggerSchedulerStorageExec(ctx context.Context, scheduler string, input St
 
 	var coded utilexec.CodeExitError
 	if errors.As(execErr, &coded) {
-		os.Exit(coded.Code)
+		return &common.ExitCodeError{Code: coded.Code}
 	}
 	return execErr
 }
@@ -132,7 +155,8 @@ func buildStoragePodSpec(name string, namespace string, entry *storage.Entry, in
 			},
 		},
 		Spec: corev1.PodSpec{
-			RestartPolicy: corev1.RestartPolicyNever,
+			ActiveDeadlineSeconds: ptr.To(StorageExecActiveDeadlineSeconds),
+			RestartPolicy:         corev1.RestartPolicyNever,
 			Volumes: []corev1.Volume{
 				{
 					Name: "data",

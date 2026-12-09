@@ -39,6 +39,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	"k8s.io/client-go/tools/remotecommand"
+	"k8s.io/kubectl/pkg/drain"
 	"k8s.io/kubectl/pkg/util/term"
 	"k8s.io/utils/ptr"
 )
@@ -162,10 +163,69 @@ func (k KubernetesClient) Ping() error {
 	return err
 }
 
-func (k KubernetesClient) GetLowestNodeVersion(ctx context.Context, input ListNodesInput) (string, error) {
+// NodeVersion contains a node's kubelet version and health
+type NodeVersion struct {
+	// Name is the Kubernetes node name
+	Name string
+	// Version is the kubelet version reported by the node
+	Version string
+	// Ready is whether the node's Ready condition is True
+	Ready bool
+	// Deleting is whether the node has a deletion timestamp
+	Deleting bool
+}
+
+// GetNodeVersions returns the kubelet version, Ready condition and deletion state of every matching node
+func (k KubernetesClient) GetNodeVersions(ctx context.Context, input ListNodesInput) ([]NodeVersion, error) {
 	nodes, err := k.ListNodes(ctx, input)
 	if err != nil {
-		return "", fmt.Errorf("failed to list nodes: %w", err)
+		return nil, fmt.Errorf("failed to list nodes: %w", err)
+	}
+
+	versions := make([]NodeVersion, 0, len(nodes))
+	for _, node := range nodes {
+		ready := false
+		for _, condition := range node.Status.Conditions {
+			if condition.Type == corev1.NodeReady {
+				ready = condition.Status == corev1.ConditionTrue
+				break
+			}
+		}
+
+		versions = append(versions, NodeVersion{
+			Name:     node.Name,
+			Version:  node.Status.NodeInfo.KubeletVersion,
+			Ready:    ready,
+			Deleting: node.DeletionTimestamp != nil,
+		})
+	}
+
+	return versions, nil
+}
+
+// GetLowestNodeVersionInput contains all the information needed to get the lowest node version
+type GetLowestNodeVersionInput struct {
+	// LabelSelector is the Kubernetes label selector
+	LabelSelector string
+	// OnlyReady skips nodes whose Ready condition is not True or that are being deleted
+	OnlyReady bool
+}
+
+// GetLowestNodeVersion returns the lowest kubelet version of the matching nodes
+func (k KubernetesClient) GetLowestNodeVersion(ctx context.Context, input GetLowestNodeVersionInput) (string, error) {
+	nodes, err := k.GetNodeVersions(ctx, ListNodesInput{LabelSelector: input.LabelSelector})
+	if err != nil {
+		return "", err
+	}
+
+	if input.OnlyReady {
+		readyNodes := []NodeVersion{}
+		for _, node := range nodes {
+			if node.Ready && !node.Deleting {
+				readyNodes = append(readyNodes, node)
+			}
+		}
+		nodes = readyNodes
 	}
 
 	if len(nodes) == 0 {
@@ -174,15 +234,14 @@ func (k KubernetesClient) GetLowestNodeVersion(ctx context.Context, input ListNo
 
 	var lowestVersion *semver.Version
 	for _, node := range nodes {
-		kubeletVersion := node.Status.NodeInfo.KubeletVersion
-		if kubeletVersion == "" {
+		if node.Version == "" {
 			continue
 		}
 
-		versionStr := strings.TrimPrefix(kubeletVersion, "v")
+		versionStr := strings.TrimPrefix(node.Version, "v")
 		version, err := semver.NewVersion(versionStr)
 		if err != nil {
-			common.LogWarn(fmt.Sprintf("Failed to parse version %s for node %s: %v", kubeletVersion, node.Name, err))
+			common.LogWarn(fmt.Sprintf("Failed to parse version %s for node %s: %v", node.Version, node.Name, err))
 			continue
 		}
 
@@ -406,6 +465,166 @@ type DeleteNodeInput struct {
 // DeleteNode deletes a Kubernetes node
 func (k KubernetesClient) DeleteNode(ctx context.Context, input DeleteNodeInput) error {
 	return k.Client.CoreV1().Nodes().Delete(ctx, input.Name, metav1.DeleteOptions{})
+}
+
+// DrainNodeInput contains all the information needed to cordon and drain a Kubernetes node
+type DrainNodeInput struct {
+	// Name is the Kubernetes node name
+	Name string
+	// Force also deletes pods that have no controller
+	Force bool
+	// Timeout bounds the drain; a zero value defaults to five minutes
+	Timeout time.Duration
+	// UncordonOnFailure uncordons the node again when the drain fails
+	UncordonOnFailure bool
+}
+
+// DrainNode cordons a Kubernetes node and evicts its pods, ignoring DaemonSet pods and
+// deleting emptyDir data. A failed drain uncordons the node again when requested.
+func (k KubernetesClient) DrainNode(ctx context.Context, input DrainNodeInput) error {
+	timeout := input.Timeout
+	if timeout == 0 {
+		timeout = 5 * time.Minute
+	}
+
+	node, err := k.Client.CoreV1().Nodes().Get(ctx, input.Name, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("failed to get node: %w", err)
+	}
+
+	helper := &drain.Helper{
+		Ctx:                 ctx,
+		Client:              k.Client,
+		Force:               input.Force,
+		GracePeriodSeconds:  -1,
+		IgnoreAllDaemonSets: true,
+		DeleteEmptyDirData:  true,
+		Timeout:             timeout,
+		Out:                 os.Stdout,
+		ErrOut:              os.Stderr,
+	}
+
+	if err := drain.RunCordonOrUncordon(helper, node, true); err != nil {
+		return fmt.Errorf("failed to cordon node: %w", err)
+	}
+
+	drainErr := drain.RunNodeDrain(helper, input.Name)
+	if drainErr == nil {
+		return nil
+	}
+
+	if input.UncordonOnFailure {
+		if err := k.UncordonNode(context.Background(), UncordonNodeInput{Name: input.Name}); err != nil {
+			return errors.Join(fmt.Errorf("failed to drain node: %w", drainErr), fmt.Errorf("failed to uncordon node: %w", err))
+		}
+	}
+
+	return fmt.Errorf("failed to drain node: %w", drainErr)
+}
+
+// UncordonNodeInput contains all the information needed to uncordon a Kubernetes node
+type UncordonNodeInput struct {
+	// Name is the Kubernetes node name
+	Name string
+	// ClearAnnotation is an optional annotation key removed in the same patch
+	ClearAnnotation string
+}
+
+// UncordonNode marks a Kubernetes node schedulable, optionally removing an annotation in the same patch
+func (k KubernetesClient) UncordonNode(ctx context.Context, input UncordonNodeInput) error {
+	patch := map[string]interface{}{
+		"spec": map[string]interface{}{
+			"unschedulable": nil,
+		},
+	}
+	if input.ClearAnnotation != "" {
+		patch["metadata"] = map[string]interface{}{
+			"annotations": map[string]interface{}{
+				input.ClearAnnotation: nil,
+			},
+		}
+	}
+
+	data, err := json.Marshal(patch)
+	if err != nil {
+		return fmt.Errorf("failed to marshal uncordon patch: %w", err)
+	}
+
+	_, err = k.Client.CoreV1().Nodes().Patch(ctx, input.Name, types.MergePatchType, data, metav1.PatchOptions{})
+	if err != nil {
+		return fmt.Errorf("failed to uncordon node: %w", err)
+	}
+
+	return nil
+}
+
+// GetPersistentVolumeInput contains all the information needed to get a Kubernetes persistent volume
+type GetPersistentVolumeInput struct {
+	// Name is the Kubernetes persistent volume name
+	Name string
+}
+
+// GetPersistentVolume gets a Kubernetes persistent volume
+func (k KubernetesClient) GetPersistentVolume(ctx context.Context, input GetPersistentVolumeInput) (corev1.PersistentVolume, error) {
+	pv, err := k.Client.CoreV1().PersistentVolumes().Get(ctx, input.Name, metav1.GetOptions{})
+	if err != nil {
+		return corev1.PersistentVolume{}, err
+	}
+
+	if pv == nil {
+		return corev1.PersistentVolume{}, &NotFoundError{"persistent volume is nil"}
+	}
+
+	return *pv, nil
+}
+
+// PinPersistentVolumeInput contains all the information needed to pin a persistent volume to a node
+type PinPersistentVolumeInput struct {
+	// Name is the Kubernetes persistent volume name
+	Name string
+	// Hostname is the kubernetes.io/hostname label value of the node
+	Hostname string
+}
+
+// PinPersistentVolume sets a required node affinity on kubernetes.io/hostname on a persistent volume
+// that has none. An existing affinity is immutable, so the API server rejects a change to it.
+func (k KubernetesClient) PinPersistentVolume(ctx context.Context, input PinPersistentVolumeInput) error {
+	patch := map[string]interface{}{
+		"spec": map[string]interface{}{
+			"nodeAffinity": hostnameNodeAffinity(input.Hostname),
+		},
+	}
+
+	data, err := json.Marshal(patch)
+	if err != nil {
+		return fmt.Errorf("failed to marshal persistent volume patch: %w", err)
+	}
+
+	_, err = k.Client.CoreV1().PersistentVolumes().Patch(ctx, input.Name, types.MergePatchType, data, metav1.PatchOptions{})
+	if err != nil {
+		return fmt.Errorf("failed to pin persistent volume: %w", err)
+	}
+
+	return nil
+}
+
+// hostnameNodeAffinity returns a volume node affinity requiring the given kubernetes.io/hostname
+func hostnameNodeAffinity(hostname string) *corev1.VolumeNodeAffinity {
+	return &corev1.VolumeNodeAffinity{
+		Required: &corev1.NodeSelector{
+			NodeSelectorTerms: []corev1.NodeSelectorTerm{
+				{
+					MatchExpressions: []corev1.NodeSelectorRequirement{
+						{
+							Key:      "kubernetes.io/hostname",
+							Operator: corev1.NodeSelectorOpIn,
+							Values:   []string{hostname},
+						},
+					},
+				},
+			},
+		},
+	}
 }
 
 // DeletePodInput contains all the information needed to delete a Kubernetes pod

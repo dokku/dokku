@@ -47,8 +47,22 @@ spec:
           sysctl -w {{ printf "%s=%s" .name .value | quote }}
           {{- end }}
       containers:
-      - name: pause
-        image: {{ .Values.global.pause_image | quote }}
+      - name: reapply-sysctls
+        image: {{ .Values.global.image | quote }}
+        securityContext:
+          privileged: true
+        command:
+        - sh
+        - -c
+        - |
+          trap 'exit 0' TERM INT
+          while true; do
+            sleep 60 &
+            wait $!
+            {{- range .Values.global.sysctls }}
+            sysctl -w {{ printf "%s=%s" .name .value | quote }} > /dev/null
+            {{- end }}
+          done
         resources:
           requests:
             cpu: 1m

@@ -219,11 +219,38 @@ func TestNodeSysctlsDaemonSetRendering(t *testing.T) {
 		values.PauseImage = "registry.internal/pause:3.9"
 		manifest := renderNodeSysctlsTemplate(t, values)
 
-		if !strings.Contains(manifest, `image: "registry.internal/busybox:1.36"`) {
-			t.Errorf("daemonset did not use the sysctl image override:\n%s", manifest)
+		if count := strings.Count(manifest, `image: "registry.internal/busybox:1.36"`); count != 2 {
+			t.Errorf("daemonset used the sysctl image override %d times, want 2 (init and main containers):\n%s", count, manifest)
 		}
-		if !strings.Contains(manifest, `image: "registry.internal/pause:3.9"`) {
-			t.Errorf("daemonset did not use the pause image override:\n%s", manifest)
+		if strings.Contains(manifest, "registry.internal/pause:3.9") {
+			t.Errorf("daemonset used the deprecated pause image override:\n%s", manifest)
+		}
+	})
+
+	t.Run("main container re-applies each sysctl", func(t *testing.T) {
+		values := base
+		values.ReleaseName = "dokku-node-sysctls-global"
+		values.Sysctls = []Sysctl{
+			{Name: "vm.max_map_count", Value: "262144"},
+			{Name: "vm.swappiness", Value: "10"},
+		}
+		manifest := renderNodeSysctlsTemplate(t, values)
+
+		index := strings.Index(manifest, "- name: reapply-sysctls")
+		if index == -1 {
+			t.Fatalf("daemonset missing the reapply-sysctls container:\n%s", manifest)
+		}
+		mainContainer := manifest[index:]
+		if !strings.Contains(mainContainer, "sleep 60") {
+			t.Errorf("main container does not loop:\n%s", manifest)
+		}
+		if !strings.Contains(mainContainer, "privileged: true") {
+			t.Errorf("main container is not privileged:\n%s", manifest)
+		}
+		for _, write := range []string{`sysctl -w "vm.max_map_count=262144"`, `sysctl -w "vm.swappiness=10"`} {
+			if !strings.Contains(mainContainer, write) {
+				t.Errorf("main container missing %s:\n%s", write, manifest)
+			}
 		}
 	})
 }

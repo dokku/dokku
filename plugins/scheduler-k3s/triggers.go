@@ -639,6 +639,10 @@ func TriggerSchedulerDeploy(scheduler string, appName string, imageTag string, p
 		return err
 	}
 
+	if err := pinAppHostPathVolumes(ctx, clientset, appName); err != nil {
+		common.LogWarn(err.Error())
+	}
+
 	common.LogInfo1("Running post-deploy")
 	_, err = common.CallPlugnTrigger(common.PlugnTriggerInput{
 		Args:        []string{appName, "", "", imageTag},
@@ -1225,6 +1229,7 @@ func TriggerSchedulerRun(scheduler string, appName string, envCount int, args []
 		Namespace:             namespace,
 		ProcessType:           processType,
 		RemoveContainer:       rmContainer,
+		RetryOnDisruption:     !attachToPod,
 		SecurityContext:       securityContext,
 		WorkingDir:            workingDir,
 	})

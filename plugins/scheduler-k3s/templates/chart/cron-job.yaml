@@ -50,6 +50,12 @@ spec:
         dokku.com/cron-hash: {{ $config.cron.hash | quote }}
     spec:
       backoffLimit: 0
+      podFailurePolicy:
+        rules:
+        - action: Ignore
+          onPodConditions:
+          - type: DisruptionTarget
+            status: "True"
       podReplacementPolicy: Failed
       ttlSecondsAfterFinished: 60
       activeDeadlineSeconds: {{ $config.cron.active_deadline_seconds | default 86400 }}
@@ -185,7 +191,7 @@ spec:
             {{- end }}
           {{- end }}
   schedule: {{ $config.cron.schedule | quote }}
-  startingDeadlineSeconds: 60
+  startingDeadlineSeconds: 300
   successfulJobsHistoryLimit: 10
   suspend: {{ $config.cron.suspend }}
   timeZone: Etc/UTC

@@ -183,6 +183,252 @@ func TestInitializeInstallerArgs(t *testing.T) {
 	}
 }
 
+func countArgPair(args []string, flag string, value string) int {
+	count := 0
+	for i := 0; i < len(args)-1; i++ {
+		if args[i] == flag && args[i+1] == value {
+			count++
+		}
+	}
+	return count
+}
+
+func TestInstallerArgsDisableBundledComponents(t *testing.T) {
+	cases := map[string][]string{
+		"initialize traefik": initializeInstallerArgs(InitializeInstallerArgsInput{IngressClass: "traefik", NodeName: "n", Token: "t"}),
+		"initialize nginx":   initializeInstallerArgs(InitializeInstallerArgsInput{IngressClass: "nginx", NodeName: "n", Token: "t"}),
+		"join server":        joinInstallerArgs(JoinInstallerArgsInput{Role: "server", NodeName: "n", ServerIP: "10.0.0.1", Token: "t"}),
+		"join worker":        joinInstallerArgs(JoinInstallerArgsInput{Role: "worker", NodeName: "n", ServerIP: "10.0.0.1", Token: "t"}),
+	}
+
+	for name, args := range cases {
+		t.Run(name, func(t *testing.T) {
+			for _, component := range []string{"traefik", "local-storage"} {
+				if got := countArgPair(args, "--disable", component); got != 1 {
+					t.Errorf("--disable %s appears %d times, want 1, got %v", component, got, args)
+				}
+			}
+		})
+	}
+}
+
+func TestJoinInstallerArgs(t *testing.T) {
+	t.Run("server", func(t *testing.T) {
+		args := joinInstallerArgs(JoinInstallerArgsInput{
+			KubeletArgs:     []string{"max-pods=150"},
+			NodeName:        "ip-10-0-0-2-abc",
+			Role:            "server",
+			ServerIP:        "10.0.0.1",
+			TaintScheduling: true,
+			Token:           "sometoken",
+		})
+
+		if args[0] != "server" {
+			t.Errorf("first arg = %q, want server, got %v", args[0], args)
+		}
+		for _, pair := range [][2]string{
+			{"--server", "https://10.0.0.1:6443"},
+			{"--node-name", "ip-10-0-0-2-abc"},
+			{"--token", "sometoken"},
+			{"--write-kubeconfig-mode", "0644"},
+			{"--node-taint", "CriticalAddonsOnly=true:NoSchedule"},
+			{"--kubelet-arg", "max-pods=150"},
+		} {
+			if !containsArgPair(args, pair[0], pair[1]) {
+				t.Errorf("missing %q %q, got %v", pair[0], pair[1], args)
+			}
+		}
+		for _, absent := range []string{"--cluster-init", "--disable-apiserver"} {
+			for _, arg := range args {
+				if arg == absent {
+					t.Errorf("unexpectedly contains %q, got %v", absent, args)
+				}
+			}
+		}
+	})
+
+	t.Run("worker", func(t *testing.T) {
+		args := joinInstallerArgs(JoinInstallerArgsInput{
+			NodeName: "ip-10-0-0-3-abc",
+			Role:     "worker",
+			ServerIP: "10.0.0.1",
+			Token:    "sometoken",
+		})
+
+		if args[0] == "server" {
+			t.Errorf("worker args start with server: %v", args)
+		}
+		for _, flag := range []string{"--disable-etcd", "--disable-apiserver", "--disable-controller-manager", "--disable-scheduler"} {
+			found := false
+			for _, arg := range args {
+				if arg == flag {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("missing %q, got %v", flag, args)
+			}
+		}
+		for _, absent := range []string{"--write-kubeconfig-mode", "--node-taint"} {
+			for _, arg := range args {
+				if arg == absent {
+					t.Errorf("unexpectedly contains %q, got %v", absent, args)
+				}
+			}
+		}
+	})
+}
+
+func TestKubernetesNodeToNodeRoles(t *testing.T) {
+	node := corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "worker-0",
+			Labels: map[string]string{
+				"node-role.kubernetes.io/worker": "worker",
+				"node-role.kubernetes.io/etcd":   "",
+				NodeProfileLabel:                 "edge",
+			},
+			Annotations: map[string]string{
+				InsecureAllowUnknownHostsAnnotation: "false",
+			},
+		},
+	}
+
+	got := kubernetesNodeToNode(node)
+	if !reflect.DeepEqual(got.Roles, []string{"worker"}) {
+		t.Errorf("Roles = %v, want [worker]", got.Roles)
+	}
+	if got.Labels[NodeProfileLabel] != "edge" {
+		t.Errorf("Labels not carried over: %v", got.Labels)
+	}
+	if got.Annotations[InsecureAllowUnknownHostsAnnotation] != "false" {
+		t.Errorf("Annotations not carried over: %v", got.Annotations)
+	}
+}
+
+func TestResolveAllowUnknownHosts(t *testing.T) {
+	profiles := map[string]NodeProfile{
+		"strict":  {Name: "strict", AllowUknownHosts: false},
+		"relaxed": {Name: "relaxed", AllowUknownHosts: true},
+	}
+	getProfile := func(name string) (NodeProfile, bool) {
+		profile, ok := profiles[name]
+		return profile, ok
+	}
+
+	cases := []struct {
+		name string
+		flag bool
+		node Node
+		want bool
+	}{
+		{
+			name: "flag wins over a false annotation",
+			flag: true,
+			node: Node{Annotations: map[string]string{InsecureAllowUnknownHostsAnnotation: "false"}},
+			want: true,
+		},
+		{
+			name: "annotation false",
+			node: Node{Annotations: map[string]string{InsecureAllowUnknownHostsAnnotation: "false"}, Labels: map[string]string{NodeProfileLabel: "relaxed"}},
+			want: false,
+		},
+		{
+			name: "annotation true",
+			node: Node{Annotations: map[string]string{InsecureAllowUnknownHostsAnnotation: "true"}, Labels: map[string]string{NodeProfileLabel: "strict"}},
+			want: true,
+		},
+		{
+			name: "profile setting without annotation",
+			node: Node{Labels: map[string]string{NodeProfileLabel: "strict"}},
+			want: false,
+		},
+		{
+			name: "profile allowing unknown hosts without annotation",
+			node: Node{Labels: map[string]string{NodeProfileLabel: "relaxed"}},
+			want: true,
+		},
+		{
+			name: "node added before the annotation existed",
+			node: Node{},
+			want: true,
+		},
+		{
+			name: "missing profile falls back to allowing unknown hosts",
+			node: Node{Labels: map[string]string{NodeProfileLabel: "deleted"}},
+			want: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := resolveAllowUnknownHosts(tc.flag, tc.node, getProfile); got != tc.want {
+				t.Errorf("resolveAllowUnknownHosts() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWaitForNodeToExist(t *testing.T) {
+	t.Run("list errors are retried until the node appears", func(t *testing.T) {
+		client := fake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-a"}})
+		failures := 2
+		client.PrependReactor("list", "nodes", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			if failures > 0 {
+				failures--
+				return true, nil, errors.New("connection refused")
+			}
+			return false, nil, nil
+		})
+
+		nodes, err := waitForNodeToExist(context.Background(), WaitForNodeToExistInput{
+			Clientset:     KubernetesClient{Client: client},
+			NodeName:      "node-a",
+			RetryCount:    5,
+			RetryInterval: time.Millisecond,
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(nodes) != 1 || nodes[0].Name != "node-a" {
+			t.Fatalf("expected node-a, got %v", nodes)
+		}
+	})
+
+	t.Run("a persistent list error is returned", func(t *testing.T) {
+		client := fake.NewSimpleClientset()
+		client.PrependReactor("list", "nodes", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, errors.New("connection refused")
+		})
+
+		_, err := waitForNodeToExist(context.Background(), WaitForNodeToExistInput{
+			Clientset:     KubernetesClient{Client: client},
+			NodeName:      "node-a",
+			RetryCount:    3,
+			RetryInterval: time.Millisecond,
+		})
+		if err == nil || !strings.Contains(err.Error(), "connection refused") {
+			t.Fatalf("expected the list error, got %v", err)
+		}
+	})
+
+	t.Run("a cancelled context stops the wait", func(t *testing.T) {
+		client := fake.NewSimpleClientset()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		_, err := waitForNodeToExist(ctx, WaitForNodeToExistInput{
+			Clientset:     KubernetesClient{Client: client},
+			NodeName:      "node-a",
+			RetryCount:    1000,
+			RetryInterval: time.Hour,
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+	})
+}
+
 func containsArgPair(args []string, flag string, value string) bool {
 	for i := 0; i < len(args)-1; i++ {
 		if args[i] == flag && args[i+1] == value {

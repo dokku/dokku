@@ -356,3 +356,93 @@ func TestScaledObjectRendersHPANameOverride(t *testing.T) {
 		t.Errorf("hpa name = %v", name)
 	}
 }
+
+// cronJobValues returns the values for a single cron process
+func cronJobValues() map[string]interface{} {
+	return map[string]interface{}{
+		"global": map[string]interface{}{
+			"app_name":      "demo",
+			"deployment_id": "1",
+			"namespace":     "default",
+			"image": map[string]interface{}{
+				"name": "dokku/demo:latest",
+				"type": "dockerfile",
+			},
+		},
+		"processes": map[string]interface{}{
+			"cron-task": map[string]interface{}{
+				"args": []interface{}{"echo", "hi"},
+				"cron": map[string]interface{}{
+					"concurrency_policy": "Allow",
+					"hash":               "abc",
+					"id":                 "task",
+					"schedule":           "* * * * *",
+					"suffix":             "abc",
+					"suspend":            false,
+				},
+			},
+		},
+	}
+}
+
+func TestCronJobRetriesDisruptedPods(t *testing.T) {
+	docs := renderAppTemplate(t, "cron-job", cronJobValues(), nil)
+	if len(docs) != 1 {
+		t.Fatalf("expected 1 cron job, got %d", len(docs))
+	}
+
+	spec := docs[0]["spec"].(map[string]interface{})
+	if got := spec["startingDeadlineSeconds"]; got != 300 {
+		t.Errorf("startingDeadlineSeconds = %v, want 300", got)
+	}
+
+	jobSpec := spec["jobTemplate"].(map[string]interface{})["spec"].(map[string]interface{})
+	if got := jobSpec["backoffLimit"]; got != 0 {
+		t.Errorf("backoffLimit = %v, want 0", got)
+	}
+	policy, ok := jobSpec["podFailurePolicy"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("expected a podFailurePolicy, got %#v", jobSpec["podFailurePolicy"])
+	}
+	rule := policy["rules"].([]interface{})[0].(map[string]interface{})
+	if rule["action"] != "Ignore" {
+		t.Errorf("podFailurePolicy action = %v, want Ignore", rule["action"])
+	}
+	condition := rule["onPodConditions"].([]interface{})[0].(map[string]interface{})
+	if condition["type"] != "DisruptionTarget" || condition["status"] != "True" {
+		t.Errorf("podFailurePolicy condition = %#v, want DisruptionTarget True", condition)
+	}
+}
+
+func TestRunJobRetriesDisruptedPodsOnlyWhenDetached(t *testing.T) {
+	base := Job{
+		AppName:               "demo",
+		Command:               []string{"echo", "hi"},
+		Image:                 "dokku/demo:latest",
+		Namespace:             "default",
+		ProcessType:           "run",
+		ActiveDeadlineSeconds: 60,
+	}
+
+	attached, err := templateKubernetesJob(base)
+	if err != nil {
+		t.Fatalf("templateKubernetesJob: %v", err)
+	}
+	if attached.Spec.PodFailurePolicy != nil {
+		t.Errorf("attached run job has a podFailurePolicy: %#v", attached.Spec.PodFailurePolicy)
+	}
+
+	detachedInput := base
+	detachedInput.RetryOnDisruption = true
+	detached, err := templateKubernetesJob(detachedInput)
+	if err != nil {
+		t.Fatalf("templateKubernetesJob: %v", err)
+	}
+	if detached.Spec.PodFailurePolicy == nil || len(detached.Spec.PodFailurePolicy.Rules) != 1 {
+		t.Fatalf("detached run job missing podFailurePolicy: %#v", detached.Spec.PodFailurePolicy)
+	}
+	rule := detached.Spec.PodFailurePolicy.Rules[0]
+	if rule.Action != "Ignore" || len(rule.OnPodConditions) != 1 || rule.OnPodConditions[0].Type != "DisruptionTarget" || rule.OnPodConditions[0].Status != "True" {
+		t.Errorf("unexpected podFailurePolicy rule: %#v", rule)
+	}
+}

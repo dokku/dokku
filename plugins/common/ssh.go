@@ -388,18 +388,47 @@ func (task SshTask) Execute(ctx context.Context) (SshResult, error) {
 		return SshResult{}, startErr
 	}
 
-	exitCode := 0
-	execErr := cmd.Wait()
-	if execErr != nil {
-		if exitError, ok := execErr.(*exec.ExitError); ok {
-			exitCode = exitError.ExitCode()
-		}
-	}
+	exitCode, err := sshExitCode(cmd.Wait(), ctx.Err())
 
 	return SshResult{
 		Stdout:    stdoutBuff.String(),
 		Stderr:    stderrBuff.String(),
 		ExitCode:  exitCode,
 		Cancelled: ctx.Err() == context.Canceled,
-	}, ctx.Err()
+	}, err
+}
+
+// sshExitStatus is satisfied by *ssh.ExitError
+type sshExitStatus interface {
+	ExitStatus() int
+}
+
+// sshExitCode maps the error returned when waiting on a remote command to an exit code.
+// A context error always takes precedence over the wait error, a remote exit status
+// becomes the exit code, a session closed without an exit status maps to 255, and any
+// other error is returned as is
+func sshExitCode(waitErr error, ctxErr error) (int, error) {
+	if waitErr == nil {
+		return 0, ctxErr
+	}
+
+	exitCode := 0
+	var statusErr sshExitStatus
+	var missingErr *ssh.ExitMissingError
+	var execErr *exec.ExitError
+	switch {
+	case errors.As(waitErr, &statusErr):
+		exitCode = statusErr.ExitStatus()
+	case errors.As(waitErr, &missingErr):
+		exitCode = 255
+	case errors.As(waitErr, &execErr):
+		exitCode = execErr.ExitCode()
+	default:
+		if ctxErr != nil {
+			return 0, ctxErr
+		}
+		return 0, waitErr
+	}
+
+	return exitCode, ctxErr
 }

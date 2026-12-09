@@ -10,12 +10,14 @@ import (
 	"os"
 	"os/signal"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 
 	"github.com/dokku/dokku/plugins/common"
 	"github.com/ryanuber/columnize"
 	"helm.sh/helm/v3/pkg/chartutil"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
 // CommandAnnotationsSet sets, clears or replaces scheduler-k3s annotations for an app
@@ -549,7 +551,7 @@ func CommandInitialize(input InitializeInput) error {
 	nodes, err := waitForNodeToExist(ctx, WaitForNodeToExistInput{
 		Clientset:  clientset,
 		NodeName:   nodeName,
-		RetryCount: 20,
+		RetryCount: 120,
 	})
 	if err != nil {
 		return fmt.Errorf("Error waiting for pod to exist: %w", err)
@@ -564,10 +566,6 @@ func CommandInitialize(input InitializeInput) error {
 
 	for key, value := range ServerLabels {
 		common.LogInfo2Quiet(fmt.Sprintf("Labeling node %s=%s", key, value))
-		if err != nil {
-			return fmt.Errorf("Unable to create kubernetes client: %w", err)
-		}
-
 		err = clientset.LabelNode(ctx, LabelNodeInput{
 			Name:  nodeName,
 			Key:   key,
@@ -887,15 +885,12 @@ func CommandClusterAdd(profileName string, role string, remoteHost string, serve
 		return fmt.Errorf("Invalid exit code from k3s --version command: %d", k3sVersionCmd.ExitCode)
 	}
 
-	k3sVersion := ""
-	k3sVersionLines := strings.Split(string(k3sVersionCmd.Stdout), "\n")
-	if len(k3sVersionLines) > 0 {
-		k3sVersionParts := strings.Split(k3sVersionLines[0], " ")
-		if len(k3sVersionParts) != 4 {
-			return fmt.Errorf("Unable to get k3s version from k3s --version: %s", k3sVersionCmd.Stdout)
-		}
-		k3sVersion = k3sVersionParts[2]
+	k3sVersionLine := strings.Split(string(k3sVersionCmd.Stdout), "\n")[0]
+	k3sVersionParts := strings.Split(k3sVersionLine, " ")
+	if len(k3sVersionParts) != 4 || k3sVersionParts[2] == "" {
+		return fmt.Errorf("Unable to get k3s version from k3s --version: %s", k3sVersionCmd.Stdout)
 	}
+	k3sVersion := k3sVersionParts[2]
 	common.LogDebug(fmt.Sprintf("k3s version: %s", k3sVersion))
 
 	common.LogInfo1(fmt.Sprintf("Joining %s to k3s cluster as %s", remoteHost, incomingProfile.Role))
@@ -970,8 +965,9 @@ func CommandClusterAdd(profileName string, role string, remoteHost string, serve
 	}
 
 	common.LogInfo2Quiet("Ensuring compatible k3s version for node")
-	lowestNodeVersion, err := clientset.GetLowestNodeVersion(ctx, ListNodesInput{
+	lowestNodeVersion, err := clientset.GetLowestNodeVersion(ctx, GetLowestNodeVersionInput{
 		LabelSelector: "node-role.kubernetes.io/control-plane=true",
+		OnlyReady:     true,
 	})
 	if err != nil {
 		return fmt.Errorf("Unable to get lowest node version: %w", err)
@@ -1004,7 +1000,7 @@ export INSTALL_K3S_VERSION=%s
 		return fmt.Errorf("Unable to copy installer script via sftp: %w", err)
 	}
 	if sftpCopyCmd.ExitErr != nil {
-		return fmt.Errorf("Invalid exit code from sftp copy command: %d", sftpCopyCmd.ExitErr)
+		return fmt.Errorf("Unable to copy installer script via sftp: %w", sftpCopyCmd.ExitErr)
 	}
 
 	chmodExecutorCmd, err := common.CallSshCommand(common.SshCommandInput{
@@ -1037,55 +1033,14 @@ export INSTALL_K3S_VERSION=%s
 	}
 	nodeName = strings.ReplaceAll(strings.ToLower(fmt.Sprintf("ip-%s-%s", nodeName, fmt.Sprintf("%X", b))), ".", "-")
 
-	args := []string{
-		// disable local-storage
-		"--disable", "local-storage",
-		// use wireguard for flannel
-		"--flannel-backend=wireguard-native",
-		// specify the node name
-		"--node-name", nodeName,
-		// server to connect to as the main
-		"--server",
-		fmt.Sprintf("https://%s:6443", serverIP),
-		// specify a token
-		"--token",
-		token,
-	}
-
-	if incomingProfile.Role == "server" {
-		args = append([]string{"server"}, args...)
-		// expose etcd metrics
-		args = append(args, "--etcd-expose-metrics")
-		// bind controller-manager to all interfaces
-		args = append(args, "--kube-controller-manager-arg", "bind-address=0.0.0.0")
-		// bind proxy metrics to all interfaces
-		args = append(args, "--kube-proxy-arg", "metrics-bind-address=0.0.0.0")
-		// bind scheduler to all interfaces
-		args = append(args, "--kube-scheduler-arg", "bind-address=0.0.0.0")
-		// gc terminated pods
-		args = append(args, "--kube-controller-manager-arg", "terminated-pod-gc-threshold=10")
-		// allow access for the dokku user
-		args = append(args, "--write-kubeconfig-mode", "0644")
-	} else {
-		// disable etcd on workers
-		args = append(args, "--disable-etcd")
-		// disable apiserver on workers
-		args = append(args, "--disable-apiserver")
-		// disable controller-manager on workers
-		args = append(args, "--disable-controller-manager")
-		// disable scheduler on workers
-		args = append(args, "--disable-scheduler")
-		// bind proxy metrics to all interfaces
-		args = append(args, "--kube-proxy-arg", "metrics-bind-address=0.0.0.0")
-	}
-
-	if incomingProfile.TaintScheduling {
-		args = append(args, "--node-taint", "CriticalAddonsOnly=true:NoSchedule")
-	}
-
-	for _, kubeletArg := range incomingProfile.KubeletArgs {
-		args = append(args, "--kubelet-arg", kubeletArg)
-	}
+	args := joinInstallerArgs(JoinInstallerArgsInput{
+		KubeletArgs:     incomingProfile.KubeletArgs,
+		NodeName:        nodeName,
+		Role:            incomingProfile.Role,
+		ServerIP:        serverIP,
+		TaintScheduling: incomingProfile.TaintScheduling,
+		Token:           token,
+	})
 
 	common.LogInfo2Quiet(fmt.Sprintf("Adding %s k3s cluster", nodeName))
 	err = retrySshCommand(ctx, "run k3s installer", common.SshCommandInput{
@@ -1104,7 +1059,7 @@ export INSTALL_K3S_VERSION=%s
 	nodes, err := waitForNodeToExist(ctx, WaitForNodeToExistInput{
 		Clientset:  clientset,
 		NodeName:   nodeName,
-		RetryCount: 20,
+		RetryCount: 120,
 	})
 	if err != nil {
 		return fmt.Errorf("Error waiting for pod to exist: %w", err)
@@ -1117,10 +1072,6 @@ export INSTALL_K3S_VERSION=%s
 
 	for key, value := range labels {
 		common.LogInfo2Quiet(fmt.Sprintf("Labeling node %s=%s", key, value))
-		if err != nil {
-			return fmt.Errorf("Unable to create kubernetes client: %w", err)
-		}
-
 		err = clientset.LabelNode(ctx, LabelNodeInput{
 			Name:  nodeName,
 			Key:   key,
@@ -1136,6 +1087,15 @@ export INSTALL_K3S_VERSION=%s
 		Name:  nodes[0].Name,
 		Key:   "dokku.com/remote-host",
 		Value: remoteHost,
+	})
+	if err != nil {
+		return fmt.Errorf("Unable to patch node: %w", err)
+	}
+
+	err = clientset.AnnotateNode(ctx, AnnotateNodeInput{
+		Name:  nodes[0].Name,
+		Key:   InsecureAllowUnknownHostsAnnotation,
+		Value: strconv.FormatBool(incomingProfile.AllowUknownHosts),
 	})
 	if err != nil {
 		return fmt.Errorf("Unable to patch node: %w", err)
@@ -1202,7 +1162,7 @@ func CommandClusterList(format string) error {
 }
 
 // CommandClusterRemove removes a node from the k3s cluster
-func CommandClusterRemove(nodeName string) error {
+func CommandClusterRemove(nodeName string, force bool, allowUnknownHosts bool) error {
 	if err := isK3sInstalled(); err != nil {
 		return fmt.Errorf("k3s not installed, cannot remove node from cluster: %w", err)
 	}
@@ -1241,32 +1201,66 @@ func CommandClusterRemove(nodeName string) error {
 		return fmt.Errorf("Node %s is not a remote node managed by Dokku", nodeName)
 	}
 
+	common.LogVerboseQuiet("Cordoning and draining node")
+	err = clientset.DrainNode(ctx, DrainNodeInput{
+		Name:              nodeName,
+		Force:             force,
+		UncordonOnFailure: !force,
+	})
+	if err != nil {
+		if !force {
+			return fmt.Errorf("Unable to drain node, pass --force to remove it anyway: %w", err)
+		}
+		common.LogWarn(fmt.Sprintf("Unable to drain node, continuing due to --force: %v", err))
+	}
+
+	common.LogVerboseQuiet("Deleting node from k3s cluster")
+	if err := deleteNodeIgnoringNotFound(ctx, clientset, nodeName); err != nil {
+		return fmt.Errorf("Unable to delete node: %w", err)
+	}
+
+	reRegisterNote := fmt.Sprintf("Remove k3s from %s by hand, as the node may re-register itself (schedulable) until k3s is stopped there", node.RemoteHost)
+	if force {
+		common.LogWarn(fmt.Sprintf("Skipping k3s uninstall due to --force. %s", reRegisterNote))
+		common.LogVerboseQuiet("Done")
+		return nil
+	}
+
 	common.LogVerboseQuiet("Uninstalling k3s on remote host")
 	removeCmd, err := common.CallSshCommand(common.SshCommandInput{
 		Command:          "/usr/local/bin/k3s-uninstall.sh",
 		Args:             []string{},
-		AllowUknownHosts: true,
+		AllowUknownHosts: resolveAllowUnknownHosts(allowUnknownHosts, node, getNodeProfile),
 		RemoteHost:       node.RemoteHost,
 		StreamStdio:      true,
 		Sudo:             true,
 	})
 	if err != nil {
-		return fmt.Errorf("Unable to call k3s uninstall command over ssh: %w", err)
+		return fmt.Errorf("Unable to call k3s uninstall command over ssh. %s: %w", reRegisterNote, err)
 	}
 
 	if removeCmd.ExitCode != 0 {
-		return fmt.Errorf("Invalid exit code from k3s uninstall command over ssh: %d", removeCmd.ExitCode)
+		return fmt.Errorf("Invalid exit code from k3s uninstall command over ssh: %d. %s", removeCmd.ExitCode, reRegisterNote)
 	}
 
-	common.LogVerboseQuiet("Deleting node from k3s cluster")
-	err = clientset.DeleteNode(ctx, DeleteNodeInput{
-		Name: nodeName,
-	})
-	if err != nil {
+	common.LogVerboseQuiet("Deleting re-registered node from k3s cluster")
+	if err := deleteNodeIgnoringNotFound(ctx, clientset, nodeName); err != nil {
 		return fmt.Errorf("Unable to delete node: %w", err)
 	}
 
 	common.LogVerboseQuiet("Done")
+
+	return nil
+}
+
+// deleteNodeIgnoringNotFound deletes a node, treating a node that no longer exists as deleted
+func deleteNodeIgnoringNotFound(ctx context.Context, clientset KubernetesClient, nodeName string) error {
+	err := clientset.DeleteNode(ctx, DeleteNodeInput{
+		Name: nodeName,
+	})
+	if err != nil && !k8serrors.IsNotFound(err) {
+		return err
+	}
 
 	return nil
 }
@@ -1309,6 +1303,11 @@ func CommandEnsureCharts(forceInstall bool, forceChartNames []string, allowDowng
 
 	if err := applyKubernetesManifests(ctx, clientset); err != nil {
 		return err
+	}
+
+	common.LogInfo2Quiet("Applying node sysctls")
+	if err := CreateOrUpdateNodeSysctls(ctx); err != nil {
+		return fmt.Errorf("Unable to apply node sysctls: %w", err)
 	}
 
 	common.LogInfo2Quiet("Done")
@@ -1411,6 +1410,10 @@ func CommandProfilesRemove(profileName string) error {
 		return err
 	}
 
+	if err := verifyNodeProfileUnused(context.Background(), profileName); err != nil {
+		return err
+	}
+
 	if err := common.PropertyDelete("scheduler-k3s", "--global", fmt.Sprintf("node-profile-%s.json", profileName)); err != nil {
 		return fmt.Errorf("Unable to delete node profile: %w", err)
 	}
@@ -1421,6 +1424,39 @@ func CommandProfilesRemove(profileName string) error {
 
 	common.LogInfo1(fmt.Sprintf("Node profile %s removed", profileName))
 	return nil
+}
+
+// verifyNodeProfileUnused returns an error naming the nodes that still carry the node profile
+// label. The check is skipped when the kubernetes api is not available.
+func verifyNodeProfileUnused(ctx context.Context, profileName string) error {
+	if err := isKubernetesAvailable(); err != nil {
+		common.LogDebug("kubernetes not available, skipping node profile usage check")
+		return nil
+	}
+
+	clientset, err := NewKubernetesClient()
+	if err != nil {
+		return fmt.Errorf("Unable to create kubernetes client: %w", err)
+	}
+
+	nodes, err := clientset.ListNodes(ctx, ListNodesInput{
+		LabelSelector: fmt.Sprintf("%s=%s", NodeProfileLabel, profileName),
+	})
+	if err != nil {
+		return fmt.Errorf("Unable to list nodes using node profile %s: %w", profileName, err)
+	}
+
+	if len(nodes) == 0 {
+		return nil
+	}
+
+	names := make([]string, 0, len(nodes))
+	for _, node := range nodes {
+		names = append(names, node.Name)
+	}
+	sort.Strings(names)
+
+	return fmt.Errorf("Node profile %s is still used by nodes, remove them with scheduler-k3s:cluster:remove first: %s", profileName, strings.Join(names, ", "))
 }
 
 // CommandReport displays a scheduler-k3s report for one or more apps

@@ -157,6 +157,10 @@ type NodeProfile struct {
 // NodeProfileLabel is the node label recording the node profile a node was added with
 const NodeProfileLabel = "dokku.com/node-profile"
 
+// InsecureAllowUnknownHostsAnnotation is the node annotation recording whether cluster:add
+// skipped ssh host key checking for the node
+const InsecureAllowUnknownHostsAnnotation = "dokku.com/insecure-allow-unknown-hosts"
+
 // NodeSysctlsNamespace is the namespace the node sysctls daemonsets are installed into
 const NodeSysctlsNamespace = "kube-system"
 

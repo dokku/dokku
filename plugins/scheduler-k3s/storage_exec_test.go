@@ -25,6 +25,9 @@ func TestBuildStoragePodSpec(t *testing.T) {
 	if pod.Spec.RestartPolicy != "Never" {
 		t.Fatalf("expected RestartPolicy=Never, got %s", pod.Spec.RestartPolicy)
 	}
+	if pod.Spec.ActiveDeadlineSeconds == nil || *pod.Spec.ActiveDeadlineSeconds != 86400 {
+		t.Fatalf("expected ActiveDeadlineSeconds=86400, got %v", pod.Spec.ActiveDeadlineSeconds)
+	}
 	if len(pod.Spec.Volumes) != 1 || pod.Spec.Volumes[0].PersistentVolumeClaim == nil {
 		t.Fatalf("expected one PVC volume, got %+v", pod.Spec.Volumes)
 	}
