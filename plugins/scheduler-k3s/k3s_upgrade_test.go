@@ -2137,3 +2137,32 @@ func TestCleanUpSettledPerCallTimeouts(t *testing.T) {
 		t.Errorf("node a patches = %d, want 3 (annotate, label removal, uncordon), served %v", patches, api.requests)
 	}
 }
+
+func TestUpgradeChartPreflightChecksNodeSysctls(t *testing.T) {
+	commands := stubNodeSysctlsReleasesCheck(t, func(command string) error {
+		return errors.New("Release dokku-node-sysctls-global is pending-upgrade")
+	})
+
+	err := upgradeChartPreflight(func() error { return errors.New("traefik cannot be upgraded") })
+	if err == nil {
+		t.Fatal("expected the preflight to fail")
+	}
+	for _, want := range []string{"Chart preflight over the upgrade path failed", "traefik cannot be upgraded", "dokku-node-sysctls-global"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %v, want it to contain %q", err, want)
+		}
+	}
+	if !equalStrings(*commands, []string{"scheduler-k3s:upgrade"}) {
+		t.Errorf("check ran for %v, want scheduler-k3s:upgrade", *commands)
+	}
+
+	err = upgradeChartPreflight(func() error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "dokku-node-sysctls-global") {
+		t.Errorf("error = %v, want the pending node sysctls release with a clean chart path", err)
+	}
+
+	stubNodeSysctlsReleasesCheck(t, func(command string) error { return nil })
+	if err := upgradeChartPreflight(func() error { return nil }); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+}

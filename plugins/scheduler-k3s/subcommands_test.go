@@ -777,6 +777,7 @@ func TestEnsureChartsDuringUpgrade(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			stubNodeSysctlsReleasesCheck(t, func(command string) error { return nil })
 			objects := []runtime.Object{}
 			for i := range tc.jobs {
 				objects = append(objects, &tc.jobs[i])
@@ -803,6 +804,27 @@ func TestEnsureChartsDuringUpgrade(t *testing.T) {
 				t.Errorf("installed = %v, want %v", installed, tc.installed)
 			}
 		})
+	}
+}
+
+func TestEnsureChartsRefusesPendingNodeSysctlsRelease(t *testing.T) {
+	commands := stubNodeSysctlsReleasesCheck(t, func(command string) error {
+		return errors.New("Release dokku-node-sysctls-global is pending-upgrade")
+	})
+
+	installed := false
+	err := ensureCharts(context.Background(), KubernetesClient{Client: fake.NewSimpleClientset()}, func() error {
+		installed = true
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "dokku-node-sysctls-global") {
+		t.Fatalf("error = %v, want the pending node sysctls release", err)
+	}
+	if installed {
+		t.Error("charts were installed despite the pending node sysctls release")
+	}
+	if !equalStrings(*commands, []string{"scheduler-k3s:ensure-charts"}) {
+		t.Errorf("check ran for %v, want scheduler-k3s:ensure-charts", *commands)
 	}
 }
 

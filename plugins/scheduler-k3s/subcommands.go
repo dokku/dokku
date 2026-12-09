@@ -2006,7 +2006,7 @@ func CommandEnsureCharts(forceInstall bool, forceChartNames []string, allowDowng
 
 		common.LogInfo2Quiet("Applying node sysctls")
 		if err := CreateOrUpdateNodeSysctls(ctx); err != nil {
-			return fmt.Errorf("Unable to apply node sysctls: %w", err)
+			return fmt.Errorf("Unable to apply node sysctls: %w", rerunPendingReleaseError(err, "scheduler-k3s:ensure-charts"))
 		}
 
 		common.LogInfo2Quiet("Done")
@@ -2016,9 +2016,14 @@ func CommandEnsureCharts(forceInstall bool, forceChartNames []string, allowDowng
 
 // ensureCharts runs install, the chart, manifest and sysctl changes of
 // scheduler-k3s:ensure-charts, unless an upgrade Job of
-// scheduler-k3s:upgrade is still running
+// scheduler-k3s:upgrade is still running or a node sysctls release that
+// install would upgrade is left pending, as it would fail only after every
+// chart changed
 func ensureCharts(ctx context.Context, clientset KubernetesClient, install func() error) error {
 	if err := checkClusterChangeBlockedByUpgrade(ctx, clientset, "scheduler-k3s:ensure-charts", false); err != nil {
+		return err
+	}
+	if err := nodeSysctlsReleasesCheck("scheduler-k3s:ensure-charts"); err != nil {
 		return err
 	}
 	return install()

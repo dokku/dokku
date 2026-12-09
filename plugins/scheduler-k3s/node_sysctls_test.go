@@ -636,3 +636,61 @@ func TestNodeSysctlsCommandsHoldClusterLock(t *testing.T) {
 		}
 	}
 }
+
+// stubNodeSysctlsReleasesCheck replaces the node sysctls release check with
+// check for the duration of the test, recording the commands it is run for
+func stubNodeSysctlsReleasesCheck(t *testing.T, check func(command string) error) *[]string {
+	t.Helper()
+	commands := []string{}
+	previous := nodeSysctlsReleasesCheck
+	nodeSysctlsReleasesCheck = func(command string) error {
+		commands = append(commands, command)
+		return check(command)
+	}
+	t.Cleanup(func() { nodeSysctlsReleasesCheck = previous })
+	return &commands
+}
+
+func TestPendingNodeSysctlsReleases(t *testing.T) {
+	sysctls := []Sysctl{{Name: "vm.max_map_count", Value: "262144"}}
+	agent := memoryHelmAgent(t,
+		storedRelease("dokku-node-sysctls-global", NodeSysctlsNamespace, 1, release.StatusPendingUpgrade),
+		storedRelease("dokku-node-sysctls-cleared", NodeSysctlsNamespace, 1, release.StatusPendingUpgrade),
+		storedRelease("dokku-node-sysctls-deployed", NodeSysctlsNamespace, 1, release.StatusDeployed),
+		storedRelease("dokku-node-sysctls-installing", NodeSysctlsNamespace, 1, release.StatusPendingInstall),
+	)
+	scopes := []nodeSysctlScope{
+		{ReleaseName: "dokku-node-sysctls-global", Sysctls: sysctls},
+		{ProfileName: "cleared", ReleaseName: "dokku-node-sysctls-cleared"},
+		{ProfileName: "deployed", ReleaseName: "dokku-node-sysctls-deployed", Sysctls: sysctls},
+		{ProfileName: "installing", ReleaseName: "dokku-node-sysctls-installing", Sysctls: sysctls},
+		{ProfileName: "Invalid_Name", ReleaseName: "dokku-node-sysctls-Invalid_Name", Sysctls: sysctls},
+		{ProfileName: "missing", ReleaseName: "dokku-node-sysctls-missing", Sysctls: sysctls},
+	}
+
+	err := pendingNodeSysctlsReleases(scopes, agent.ReleaseState, "scheduler-k3s:upgrade")
+	if err == nil {
+		t.Fatal("expected the pending releases to be refused")
+	}
+	for _, want := range []string{
+		"helm -n " + NodeSysctlsNamespace + " rollback dokku-node-sysctls-global' and re-run 'dokku scheduler-k3s:upgrade'",
+		"helm -n " + NodeSysctlsNamespace + " uninstall dokku-node-sysctls-installing' and re-run 'dokku scheduler-k3s:upgrade'",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %v, want it to contain %q", err, want)
+		}
+	}
+	for _, unwanted := range []string{"cleared", "deployed", "Invalid_Name", "missing"} {
+		if strings.Contains(err.Error(), "dokku-node-sysctls-"+unwanted) {
+			t.Errorf("error = %v, want no mention of the %s scope", err, unwanted)
+		}
+	}
+
+	failing := func(releaseName string) (ReleaseState, error) {
+		return ReleaseState{}, errors.New("forbidden")
+	}
+	err = pendingNodeSysctlsReleases(scopes[:1], failing, "scheduler-k3s:upgrade")
+	if err == nil || !strings.Contains(err.Error(), "forbidden") {
+		t.Errorf("error = %v, want the release state error", err)
+	}
+}

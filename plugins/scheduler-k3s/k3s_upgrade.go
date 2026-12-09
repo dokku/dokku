@@ -2115,7 +2115,7 @@ func runK3sUpgrade(ctx context.Context, input UpgradeInput) error {
 
 	common.LogInfo2Quiet("Applying node sysctls")
 	if err := CreateOrUpdateNodeSysctls(ctx); err != nil {
-		return fmt.Errorf("Unable to apply node sysctls: %w", err)
+		return fmt.Errorf("Unable to apply node sysctls: %w", rerunPendingReleaseError(err, "scheduler-k3s:upgrade"))
 	}
 
 	common.LogInfo2Quiet(fmt.Sprintf("Every node runs k3s %s or newer", target))
@@ -2254,20 +2254,40 @@ func (r *k3sUpgradeRun) checkSteps(ctx context.Context, nodeVersions []NodeVersi
 	}
 
 	sources := newChartPlanSources(ctx, r.cache)
-	err = planChartPath(ctx, PlanChartInstallsInput{
-		Charts:       HelmCharts,
-		Clientset:    r.clientset,
-		Enabled:      sources.Enabled,
-		IngressClass: r.ingressClass,
-		LoadChart:    sources.LoadChart,
-		PendingHooks: sources.PendingHooks,
-		ReleaseState: sources.ReleaseState,
-		Values:       chartValues,
-	}, append([]string{lowest}, steps...))
+	err = upgradeChartPreflight(func() error {
+		return planChartPath(ctx, PlanChartInstallsInput{
+			Charts:       HelmCharts,
+			Clientset:    r.clientset,
+			Enabled:      sources.Enabled,
+			IngressClass: r.ingressClass,
+			LoadChart:    sources.LoadChart,
+			PendingHooks: sources.PendingHooks,
+			ReleaseState: sources.ReleaseState,
+			Values:       chartValues,
+		}, append([]string{lowest}, steps...))
+	})
 	if err != nil {
-		return nil, fmt.Errorf("Chart preflight over the upgrade path failed:\n%w", err)
+		return nil, err
 	}
 	return steps, nil
+}
+
+// upgradeChartPreflight runs planCharts, the chart preflight over the upgrade
+// path, and checks the node sysctls releases the upgrade applies once every
+// node is upgraded, returning every problem together so that the upgrade
+// refuses them before anything is changed
+func upgradeChartPreflight(planCharts func() error) error {
+	errs := []error{}
+	if err := planCharts(); err != nil {
+		errs = append(errs, err)
+	}
+	if err := nodeSysctlsReleasesCheck("scheduler-k3s:upgrade"); err != nil {
+		errs = append(errs, err)
+	}
+	if len(errs) == 0 {
+		return nil
+	}
+	return fmt.Errorf("Chart preflight over the upgrade path failed:\n%w", errors.Join(errs...))
 }
 
 // revalidate re-runs the node checks, steps and chart preflight once an

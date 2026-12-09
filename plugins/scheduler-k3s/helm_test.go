@@ -2,6 +2,8 @@ package scheduler_k3s
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -645,5 +647,27 @@ func TestInstallOrUpgradeChartUnlessPending(t *testing.T) {
 				t.Errorf("latest revision = %d, want %d", state.Latest.Revision, tc.wantRevision)
 			}
 		})
+	}
+}
+
+func TestRerunPendingReleaseError(t *testing.T) {
+	agent := memoryHelmAgent(t, storedRelease("dokku-node-sysctls-global", NodeSysctlsNamespace, 1, release.StatusPendingUpgrade))
+	err := installOrUpgradeChartUnlessPending(context.Background(), agent, ChartInput{ReleaseName: "dokku-node-sysctls-global", Namespace: NodeSysctlsNamespace})
+	if err == nil {
+		t.Fatal("expected the pending release to be refused")
+	}
+
+	wrapped := fmt.Errorf("error installing node sysctls chart: %w", err)
+	got := rerunPendingReleaseError(wrapped, "scheduler-k3s:upgrade").Error()
+	if !strings.HasSuffix(got, "rollback dokku-node-sysctls-global' and re-run 'dokku scheduler-k3s:upgrade'") {
+		t.Errorf("error = %q, want it to end telling the operator to re-run scheduler-k3s:upgrade", got)
+	}
+	if strings.Contains(got, "try again") {
+		t.Errorf("error = %q, want no 'try again'", got)
+	}
+
+	other := errors.New("unreachable")
+	if got := rerunPendingReleaseError(other, "scheduler-k3s:upgrade"); got != other {
+		t.Errorf("rerunPendingReleaseError changed an unrelated error to %v", got)
 	}
 }

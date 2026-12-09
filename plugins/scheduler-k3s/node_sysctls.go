@@ -3,6 +3,7 @@ package scheduler_k3s
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -307,6 +308,58 @@ func CreateOrUpdateNodeSysctls(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// nodeSysctlsReleasesCheck is the check that the commands which reconcile
+// the node sysctls DaemonSets run before they change the cluster
+var nodeSysctlsReleasesCheck = checkNodeSysctlsReleases
+
+// checkNodeSysctlsReleases returns an error for every node sysctls release
+// that CreateOrUpdateNodeSysctls would install or upgrade while its newest
+// revision is left pending, telling the operator to clear it and re-run
+// command. Nothing is checked when the cluster cannot be reached, as
+// CreateOrUpdateNodeSysctls then changes nothing either.
+func checkNodeSysctlsReleases(command string) error {
+	if err := isKubernetesAvailable(); err != nil {
+		common.LogDebug("kubernetes not available, skipping the node sysctls release check")
+		return nil
+	}
+
+	scopes, err := resolveNodeSysctlScopes()
+	if err != nil {
+		return err
+	}
+
+	helmAgent, err := NewHelmAgent(NodeSysctlsNamespace, DeployLogPrinter)
+	if err != nil {
+		return fmt.Errorf("error creating helm agent: %w", err)
+	}
+
+	return pendingNodeSysctlsReleases(scopes, helmAgent.ReleaseState, command)
+}
+
+// pendingNodeSysctlsReleases returns an error for every scope whose release
+// CreateOrUpdateNodeSysctls would install or upgrade, as its name is a valid
+// release name and it has sysctls, when the release's newest revision is
+// left pending. A scope without sysctls is not checked, as its release is
+// uninstalled, which clears a pending revision.
+func pendingNodeSysctlsReleases(scopes []nodeSysctlScope, releaseState func(releaseName string) (ReleaseState, error), command string) error {
+	errs := []error{}
+	for _, scope := range scopes {
+		if chartutil.ValidateReleaseName(scope.ReleaseName) != nil || len(scope.Sysctls) == 0 {
+			continue
+		}
+
+		state, err := releaseState(scope.ReleaseName)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("Error reading the state of release %s: %w", scope.ReleaseName, err))
+			continue
+		}
+		if state.LatestPending() {
+			errs = append(errs, errors.New(pendingReleaseRerunHint(state.Latest, command)))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // joinedNodeNeedsSysctls reports whether a node joining the cluster with a node

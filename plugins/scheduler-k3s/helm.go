@@ -492,12 +492,49 @@ func (h *HelmAgent) DeployedRevision(releaseName string) (Release, error) {
 // is uninstalled, as it has no deployed revision to return to, while a
 // pending upgrade or rollback is rolled back.
 func pendingReleaseHint(revision Release) string {
+	return pendingReleaseHintThen(revision, "try again")
+}
+
+// pendingReleaseRerunHint explains, as pendingReleaseHint does, how to clear
+// a release left pending by an interrupted helm operation, and tells the
+// operator to re-run command once it is cleared
+func pendingReleaseRerunHint(revision Release, command string) string {
+	return pendingReleaseHintThen(revision, fmt.Sprintf("re-run 'dokku %s'", command))
+}
+
+// pendingReleaseHintThen explains how to clear a release left pending by an
+// interrupted helm operation, ending with next, what to do once it is cleared
+func pendingReleaseHintThen(revision Release, next string) string {
 	command := fmt.Sprintf("helm -n %s rollback %s", revision.Namespace, revision.Name)
 	if revision.Status == release.StatusPendingInstall || revision.Status == release.StatusUninstalling {
 		command = fmt.Sprintf("helm -n %s uninstall %s", revision.Namespace, revision.Name)
 	}
 
-	return fmt.Sprintf("Release %s in namespace %s is %s, left by an interrupted helm operation. If no other helm operation is running, clear it with '%s' and try again", revision.Name, revision.Namespace, revision.Status, command)
+	return fmt.Sprintf("Release %s in namespace %s is %s, left by an interrupted helm operation. If no other helm operation is running, clear it with '%s' and %s", revision.Name, revision.Namespace, revision.Status, command, next)
+}
+
+// pendingReleaseError is returned when a release cannot be installed or
+// upgraded as its newest revision is left pending by an interrupted helm
+// operation
+type pendingReleaseError struct {
+	// Revision is the pending revision
+	Revision Release
+}
+
+// Error explains how to clear the pending release
+func (e *pendingReleaseError) Error() string {
+	return pendingReleaseHint(e.Revision)
+}
+
+// rerunPendingReleaseError rewrites err, when it is or wraps a
+// pendingReleaseError, so that it tells the operator to re-run command once
+// the release is cleared, and returns any other error unchanged
+func rerunPendingReleaseError(err error, command string) error {
+	var pending *pendingReleaseError
+	if errors.As(err, &pending) {
+		return errors.New(pendingReleaseRerunHint(pending.Revision, command))
+	}
+	return err
 }
 
 // installOrUpgradeChartUnlessPending installs or upgrades a release, and
@@ -509,7 +546,7 @@ func installOrUpgradeChartUnlessPending(ctx context.Context, helmAgent *HelmAgen
 		return fmt.Errorf("Error reading the state of release %s: %w", input.ReleaseName, err)
 	}
 	if state.LatestPending() {
-		return errors.New(pendingReleaseHint(state.Latest))
+		return &pendingReleaseError{Revision: state.Latest}
 	}
 
 	return helmAgent.InstallOrUpgradeChart(ctx, input)
