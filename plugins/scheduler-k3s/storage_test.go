@@ -398,6 +398,21 @@ func TestHostPathPinNode(t *testing.T) {
 		}
 	})
 
+	t.Run("storage:exec pods are not counted", func(t *testing.T) {
+		exec := hostPathTestPod("dokku-storage-exec-demo-data-abcde", "node-b", corev1.PodRunning, "demo-data")
+		exec.Labels = map[string]string{"dokku.com/purpose": "storage-exec"}
+
+		node, err := hostPathPinNode(hostPathTestPV(nil), []corev1.Pod{hostPathTestPod("web-1", "node-a", corev1.PodRunning, "demo-data"), exec})
+		if err != nil || node != "node-a" {
+			t.Errorf("node = %q, err = %v, want node-a", node, err)
+		}
+
+		node, err = hostPathPinNode(hostPathTestPV(nil), []corev1.Pod{exec})
+		if err == nil || node != "" {
+			t.Errorf("node = %q, err = %v, want an error as no app pod mounts the claim", node, err)
+		}
+	})
+
 	t.Run("already pinned", func(t *testing.T) {
 		pods := []corev1.Pod{
 			hostPathTestPod("web-1", "node-a", corev1.PodRunning, "demo-data"),
