@@ -211,7 +211,9 @@ type GetLowestNodeVersionInput struct {
 	OnlyReady bool
 }
 
-// GetLowestNodeVersion returns the lowest kubelet version of the matching nodes
+// GetLowestNodeVersion returns the lowest kubelet version of the matching
+// nodes, as reported by the kubelet, comparing k3s respins by their k3sN
+// revision and skipping versions that cannot be parsed
 func (k KubernetesClient) GetLowestNodeVersion(ctx context.Context, input GetLowestNodeVersionInput) (string, error) {
 	nodes, err := k.GetNodeVersions(ctx, ListNodesInput{LabelSelector: input.LabelSelector})
 	if err != nil {
@@ -232,29 +234,37 @@ func (k KubernetesClient) GetLowestNodeVersion(ctx context.Context, input GetLow
 		return "", fmt.Errorf("no nodes found in the cluster")
 	}
 
-	var lowestVersion *semver.Version
+	lowestVersion := ""
 	for _, node := range nodes {
 		if node.Version == "" {
 			continue
 		}
 
-		versionStr := strings.TrimPrefix(node.Version, "v")
-		version, err := semver.NewVersion(versionStr)
-		if err != nil {
+		if _, err := semver.NewVersion(node.Version); err != nil {
 			common.LogWarn(fmt.Sprintf("Failed to parse version %s for node %s: %v", node.Version, node.Name, err))
 			continue
 		}
 
-		if lowestVersion == nil || version.LessThan(lowestVersion) {
-			lowestVersion = version
+		if lowestVersion == "" {
+			lowestVersion = node.Version
+			continue
+		}
+
+		result, err := compareK3sVersions(node.Version, lowestVersion)
+		if err != nil {
+			common.LogWarn(fmt.Sprintf("Failed to compare version %s for node %s: %v", node.Version, node.Name, err))
+			continue
+		}
+		if result < 0 {
+			lowestVersion = node.Version
 		}
 	}
 
-	if lowestVersion == nil {
+	if lowestVersion == "" {
 		return "", fmt.Errorf("no valid kubelet versions found")
 	}
 
-	return "v" + lowestVersion.String(), nil
+	return lowestVersion, nil
 }
 
 // AnnotateNodeInput contains all the information needed to annotates a Kubernetes node

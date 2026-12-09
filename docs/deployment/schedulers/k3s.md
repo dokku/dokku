@@ -21,7 +21,7 @@ scheduler-k3s:cluster:add [--profile PROFILE] [--role ROLE] [--insecure-allow-un
 scheduler-k3s:cluster:list [--format json|stdout] # Lists all nodes in a Dokku-managed cluster
 scheduler-k3s:cluster:remove [--force] [--insecure-allow-unknown-hosts] [node-id] # Removes client node to a Dokku-managed cluster
 scheduler-k3s:ensure-charts [--force] [--charts CHART_NAMES] [--allow-downgrade] # Ensures the k3s charts are installed
-scheduler-k3s:initialize [--server-ip SERVER_IP] [--ingress-class INGRESS_CLASS] [--taint-scheduling] [--kubelet-args KUBELET_ARGS] [--k3s-version K3S_VERSION] # Initializes a cluster
+scheduler-k3s:initialize [--server-ip SERVER_IP] [--ingress-class INGRESS_CLASS] [--taint-scheduling] [--kubelet-args KUBELET_ARGS] [--k3s-version K3S_VERSION] [--skip-version-check] # Initializes a cluster
 scheduler-k3s:labels:clear <app|--global> [--process-type PROCESS_TYPE] [--resource-type RESOURCE_TYPE] # Clear all labels for an app or a single process-type/resource-type scope
 scheduler-k3s:labels:set <app|--global> <property> (<value>) [--process-type PROCESS_TYPE] <--resource-type RESOURCE_TYPE> # Set or clear a label for a given app/process-type/resource-type combination
 scheduler-k3s:labels:set --replace <app|--global> <key=value> [<key=value> ...] [--process-type PROCESS_TYPE] <--resource-type RESOURCE_TYPE> # Replace the entire label map for a given app/process-type/resource-type combination
@@ -75,6 +75,12 @@ Dokku pins the k3s release that is installed, so every new cluster starts from a
 
 ```shell
 dokku scheduler-k3s:initialize --k3s-version v1.35.11+k3s1
+```
+
+The k3s version must be a k3s release tag, such as `v1.35.11+k3s1`. Before anything is installed, `scheduler-k3s:initialize` checks that the release exists by requesting its `sha256sum-<arch>.txt` file from the k3s GitHub releases, the first file the k3s installer downloads. When GitHub cannot be reached, such as on servers that install k3s from a mirror, pass `--skip-version-check` to skip this check. The format of the version is still checked.
+
+```shell
+dokku scheduler-k3s:initialize --k3s-version v1.35.11+k3s1 --skip-version-check
 ```
 
 Nodes added later via `scheduler-k3s:cluster:add` join at the lowest Kubernetes version already running in the cluster, so a cluster stays on a single k3s release until it is upgraded.
@@ -1267,6 +1273,13 @@ dokku scheduler-k3s:set --global kubeconfig-path
 ```
 
 The default value for the `kubeconfig-path` is the k3s kubeconfig located at `/etc/rancher/k3s/k3s.yaml`.
+
+The system-upgrade-controller manifests are only applied by `scheduler-k3s:initialize` and `scheduler-k3s:ensure-charts` when every node in the cluster runs k3s, so it is not installed on external clusters such as EKS or GKE. A system-upgrade-controller installed on an external cluster by an earlier Dokku release is left in place. It can be removed by deleting its manifests:
+
+```shell
+kubectl delete -f https://github.com/rancher/system-upgrade-controller/releases/download/v0.21.1/system-upgrade-controller.yaml
+kubectl delete -f https://github.com/rancher/system-upgrade-controller/releases/download/v0.21.1/crd.yaml
+```
 
 ### Customizing the Kubernetes context
 

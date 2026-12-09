@@ -402,6 +402,9 @@ type InitializeInput struct {
 	// ServerIP is the IP address of the dokku server node
 	ServerIP string
 
+	// SkipVersionCheck skips checking that the k3s release exists
+	SkipVersionCheck bool
+
 	// TaintScheduling is whether to taint the node against app workloads
 	TaintScheduling bool
 }
@@ -430,6 +433,15 @@ func CommandInitialize(input InitializeInput) error {
 		<-signals
 		cancel()
 	}()
+
+	k3sVersion := input.K3sVersion
+	if k3sVersion == "" {
+		k3sVersion = DefaultK3sVersion
+	}
+
+	if err := validateK3sVersion(ctx, newVersionChecker(), k3sVersion, input.SkipVersionCheck); err != nil {
+		return err
+	}
 
 	if serverIP == "" {
 		var err error
@@ -525,11 +537,6 @@ func CommandInitialize(input InitializeInput) error {
 		TaintScheduling: taintScheduling,
 		Token:           token,
 	})
-
-	k3sVersion := input.K3sVersion
-	if k3sVersion == "" {
-		k3sVersion = DefaultK3sVersion
-	}
 
 	common.LogInfo2Quiet(fmt.Sprintf("Running k3s installer for %s", k3sVersion))
 	err = retryExecCommand(ctx, "run k3s installer", common.ExecCommandInput{

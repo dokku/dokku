@@ -188,13 +188,15 @@ func main() {
 		ingressClass := args.String("ingress-class", "nginx", "ingress-class: ingress-class to use for all outbound traffic")
 		kubeletArgs := args.StringSlice("kubelet-args", []string{}, "kubelet-args: repeatable key=value kubelet arguments (e.g., --kubelet-args key=value)")
 		k3sVersion := args.String("k3s-version", "", "k3s-version: k3s release to install, defaults to the version pinned by dokku")
+		skipVersionCheck := args.Bool("skip-version-check", false, "skip-version-check: skip checking that the k3s release exists")
 		args.Parse(os.Args[2:])
 		err = scheduler_k3s.CommandInitialize(scheduler_k3s.InitializeInput{
-			IngressClass:    *ingressClass,
-			K3sVersion:      *k3sVersion,
-			KubeletArgs:     *kubeletArgs,
-			ServerIP:        *serverIP,
-			TaintScheduling: *taintScheduling,
+			IngressClass:     *ingressClass,
+			K3sVersion:       *k3sVersion,
+			KubeletArgs:      *kubeletArgs,
+			ServerIP:         *serverIP,
+			SkipVersionCheck: *skipVersionCheck,
+			TaintScheduling:  *taintScheduling,
 		})
 	case "labels:clear":
 		args := flag.NewFlagSet("scheduler-k3s:labels:clear", flag.ExitOnError)

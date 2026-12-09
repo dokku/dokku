@@ -131,6 +131,34 @@ func TestGetLowestNodeVersion(t *testing.T) {
 			want:      "v1.36.0+k3s1",
 		},
 		{
+			name: "k3s respins are ordered by revision",
+			nodes: []*corev1.Node{
+				newNode("cp-0", controlPlaneLabels, "v1.36.0+k3s2"),
+				newNode("cp-1", controlPlaneLabels, "v1.36.0+k3s1"),
+				newNode("cp-2", controlPlaneLabels, "v1.36.0+k3s3"),
+			},
+			selector: "node-role.kubernetes.io/control-plane=true",
+			want:     "v1.36.0+k3s1",
+		},
+		{
+			name: "non-k3s versions are returned as reported",
+			nodes: []*corev1.Node{
+				newNode("cp-0", controlPlaneLabels, "v1.31.1-eks-1234567"),
+				newNode("cp-1", controlPlaneLabels, "v1.30.2-eks-1234567"),
+			},
+			selector: "node-role.kubernetes.io/control-plane=true",
+			want:     "v1.30.2-eks-1234567",
+		},
+		{
+			name: "unparseable versions are skipped",
+			nodes: []*corev1.Node{
+				newNode("cp-0", controlPlaneLabels, "not-a-version"),
+				newNode("cp-1", controlPlaneLabels, "v1.36.0+k3s1"),
+			},
+			selector: "node-role.kubernetes.io/control-plane=true",
+			want:     "v1.36.0+k3s1",
+		},
+		{
 			name: "OnlyReady with no ready node returns no nodes found",
 			nodes: []*corev1.Node{
 				withReady(newNode("cp-0", controlPlaneLabels, "v1.36.0+k3s1"), false),

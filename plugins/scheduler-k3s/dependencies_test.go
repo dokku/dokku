@@ -20,11 +20,8 @@ func TestDependenciesParse(t *testing.T) {
 		t.Fatalf("expected at least one chart")
 	}
 
-	if !strings.HasPrefix(dependencies.K3s.Version, "v") || !strings.Contains(dependencies.K3s.Version, "+k3s") {
-		t.Errorf("k3s version %q is not a k3s release tag", dependencies.K3s.Version)
-	}
-	if _, err := semver.NewVersion(dependencies.K3s.Version); err != nil {
-		t.Errorf("k3s version %q is not valid semver: %v", dependencies.K3s.Version, err)
+	if _, err := parseK3sVersion(dependencies.K3s.Version); err != nil {
+		t.Errorf("k3s version %q is not a k3s release tag: %v", dependencies.K3s.Version, err)
 	}
 
 	if DefaultK3sVersion != dependencies.K3s.Version {
@@ -115,19 +112,22 @@ func TestDependenciesManifests(t *testing.T) {
 		if !strings.Contains(manifest.Path, "v"+manifest.Version) {
 			t.Errorf("manifest url %q does not reference version %s", manifest.Path, manifest.Version)
 		}
+		if manifest.Name == "system-upgrade-controller" && !manifest.K3sOnly {
+			t.Errorf("manifest url %q of system-upgrade-controller is not k3s_only", manifest.Path)
+		}
 	}
 }
 
 func TestExpandManifests(t *testing.T) {
 	manifests := expandManifests([]ManifestDependency{
 		{Name: "first", Version: "1.0.0", URLs: []string{"https://example.com/a.yaml", "https://example.com/b.yaml"}},
-		{Name: "second", Version: "2.0.0", URLs: []string{"https://example.com/c.yaml"}},
+		{Name: "second", Version: "2.0.0", URLs: []string{"https://example.com/c.yaml"}, K3sOnly: true},
 	})
 
 	want := []Manifest{
 		{Name: "first", Version: "1.0.0", Path: "https://example.com/a.yaml"},
 		{Name: "first", Version: "1.0.0", Path: "https://example.com/b.yaml"},
-		{Name: "second", Version: "2.0.0", Path: "https://example.com/c.yaml"},
+		{Name: "second", Version: "2.0.0", Path: "https://example.com/c.yaml", K3sOnly: true},
 	}
 
 	if len(manifests) != len(want) {
