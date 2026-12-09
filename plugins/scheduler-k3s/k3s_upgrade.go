@@ -595,13 +595,14 @@ func podStuckPending(pod corev1.Pod) bool {
 }
 
 // drainBlockers returns the pods that would stop a drain of a node below the
-// target: pods selected by a PodDisruptionBudget allowing no disruptions are
-// returned in pdbBlockers, apart from DaemonSet pods, which a drain does not
-// evict, terminating pods, whose replacement is checked on its own, and pods
-// stuck pending, which eviction removes regardless of PodDisruptionBudgets,
-// while pods without a controller, pods mounting a hostPath
+// target. DaemonSet and mirror pods are ignored, as a drain does not evict
+// them. Pods selected by a PodDisruptionBudget allowing no disruptions are
+// returned in pdbBlockers, apart from terminating pods, whose replacement is
+// checked on its own, and pods stuck pending, which eviction removes
+// regardless of PodDisruptionBudgets, while pods without a controller, pods
+// mounting a hostPath
 // PersistentVolume that is not yet pinned to a node, and pods mounting a
-// hostPath PersistentVolume whose node affinity does not name a node, which
+// hostPath PersistentVolume whose node affinity does not name a single node, which
 // a drain may move to another node the affinity selects, are returned in
 // immediate, as waiting does not resolve them
 func drainBlockers(pdbs []policyv1.PodDisruptionBudget, pods []corev1.Pod, pvs []corev1.PersistentVolume, nodeVersions []NodeVersion, target string) ([]string, []string) {
@@ -628,6 +629,11 @@ func drainBlockers(pdbs []policyv1.PodDisruptionBudget, pods []corev1.Pod, pvs [
 			continue
 		}
 
+		controller := metav1.GetControllerOf(&pod)
+		if controller != nil && controller.Kind == "DaemonSet" {
+			continue
+		}
+
 		podName := pod.Namespace + "/" + pod.Name
 		onBelowNode := below[pod.Spec.NodeName]
 		unscheduled := pod.Spec.NodeName == ""
@@ -637,7 +643,7 @@ func drainBlockers(pdbs []policyv1.PodDisruptionBudget, pods []corev1.Pod, pvs [
 				immediate = append(immediate, fmt.Sprintf("pod %s mounts hostPath PersistentVolume %s, which is not pinned to a node. Redeploy the app first", podName, pvName))
 			}
 			for _, pvName := range podUnpinnedHostPathVolumes(pod, unknownAffinityClaims) {
-				immediate = append(immediate, fmt.Sprintf("pod %s mounts hostPath PersistentVolume %s, whose node affinity does not name a node, so a drain may move the pod to another node without its data. Keep the default cordon mode", podName, pvName))
+				immediate = append(immediate, fmt.Sprintf("pod %s mounts hostPath PersistentVolume %s, whose node affinity does not name a single node, so a drain may move the pod to another node without its data. Keep the default cordon mode", podName, pvName))
 			}
 		}
 
@@ -645,11 +651,8 @@ func drainBlockers(pdbs []policyv1.PodDisruptionBudget, pods []corev1.Pod, pvs [
 			continue
 		}
 
-		controller := metav1.GetControllerOf(&pod)
 		if controller == nil {
 			immediate = append(immediate, fmt.Sprintf("pod %s on node %s has no controller, so a drain cannot evict it", podName, pod.Spec.NodeName))
-		} else if controller.Kind == "DaemonSet" {
-			continue
 		}
 
 		if pod.DeletionTimestamp != nil || podStuckPending(pod) {

@@ -541,8 +541,14 @@ func TestNodePinnedHostPathBlockers(t *testing.T) {
 		{name: "a hostname expression naming another node", affinity: hostnameNodeAffinity("node-b-host")},
 		{name: "a hostname expression naming the node name rather than its hostname label", affinity: hostnameNodeAffinity("node-a")},
 		{name: "a NotIn hostname expression is ignored", affinity: selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpNotIn, "node-a-host"))},
-		{name: "a match in a second term", affinity: selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-b-host"), expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-a-host")), want: true},
-		{name: "an expression with several values", affinity: selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-b-host", "node-a-host")), want: true},
+		{name: "a match in one of two terms naming different nodes is left to the pod check", affinity: selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-b-host"), expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-a-host"))},
+		{name: "an expression with several values is left to the pod check", affinity: selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-b-host", "node-a-host"))},
+		{name: "a hostname term ORed with a custom label term is left to the pod check", affinity: selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-a-host"), expressionTerm("example.com/disk", corev1.NodeSelectorOpIn, "ssd"))},
+		{name: "two terms naming the node", affinity: selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-a-host"), expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-a-host")), want: true},
+		{name: "a hostname expression narrowed by a custom label in the same term", affinity: selectorAffinity(corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{
+			{Key: "kubernetes.io/hostname", Operator: corev1.NodeSelectorOpIn, Values: []string{"node-a-host"}},
+			{Key: "example.com/disk", Operator: corev1.NodeSelectorOpIn, Values: []string{"ssd"}},
+		}}), want: true},
 		{name: "a metadata.name field naming the node", affinity: selectorAffinity(fieldTerm("metadata.name", corev1.NodeSelectorOpIn, "node-a")), want: true},
 		{name: "a metadata.name field naming another node", affinity: selectorAffinity(fieldTerm("metadata.name", corev1.NodeSelectorOpIn, "node-b"))},
 		{name: "a NotIn metadata.name field is ignored", affinity: selectorAffinity(fieldTerm("metadata.name", corev1.NodeSelectorOpNotIn, "node-a"))},
@@ -588,6 +594,9 @@ func TestNodeUnknownAffinityHostPathBlockers(t *testing.T) {
 		{name: "a custom node label mounted on another node", affinity: customLabel, podNode: "other"},
 		{name: "a hostname pin is left to the pinned check", affinity: hostnameNodeAffinity("old"), podNode: "old"},
 		{name: "a metadata.name pin is left to the pinned check", affinity: selectorAffinity(fieldTerm("metadata.name", corev1.NodeSelectorOpIn, "old")), podNode: "old"},
+		{name: "a hostname expression listing several nodes mounted on the node", affinity: selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "old", "other")), podNode: "old", want: true},
+		{name: "a hostname term ORed with a custom label term mounted on the node", affinity: selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "old"), expressionTerm("example.com/disk", corev1.NodeSelectorOpIn, "ssd")), podNode: "old", want: true},
+		{name: "hostname terms naming different nodes mounted on the node", affinity: selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "old"), expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "other")), podNode: "old", want: true},
 		{name: "an unpinned volume is left to the unpinned check", podNode: "old"},
 		{name: "a shared volume", affinity: customLabel, podNode: "old", modify: func(pv *corev1.PersistentVolume) {
 			pv.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany}
@@ -637,7 +646,7 @@ func TestClusterRemoveOtherHostPathAffinities(t *testing.T) {
 
 	t.Run("a pod mounting a volume with a custom node affinity is refused without --force", func(t *testing.T) {
 		client, _, left, err := clusterRemoveFixtureWithClient(t, nodes(), clusterRemoveInput{NodeName: "old"}, &customLabel, &onNode)
-		if err == nil || !strings.Contains(err.Error(), "pod default/web-1 mounts hostPath PersistentVolume demo-data") || !strings.Contains(err.Error(), "does not name a node") || !strings.Contains(err.Error(), "--force") {
+		if err == nil || !strings.Contains(err.Error(), "pod default/web-1 mounts hostPath PersistentVolume demo-data") || !strings.Contains(err.Error(), "does not name a single node") || !strings.Contains(err.Error(), "--force") {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if len(left) != 2 || clusterRemoveNodeUnschedulable(t, client, "old") {

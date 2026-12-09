@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1671,7 +1670,7 @@ func checkNodeHostPathVolumes(ctx context.Context, clientset KubernetesClient, n
 		problems = append(problems, fmt.Sprintf("Bound hostPath PersistentVolumes are pinned to node %s, so pods mounting them could not start on another node and their data would stay on its host:\n  %s\nMove the data to another node and recreate the storage entries first", nodeName, strings.Join(pinned, "\n  ")))
 	}
 	if unknown := nodeUnknownAffinityHostPathBlockers(nodeName, pods, pvs); len(unknown) > 0 {
-		problems = append(problems, fmt.Sprintf("Pods on node %s mount hostPath PersistentVolumes whose node affinity does not name a node, so draining the node could start them on another node with an empty directory:\n  %s\nMove the data to another node and recreate the storage entries first", nodeName, strings.Join(unknown, "\n  ")))
+		problems = append(problems, fmt.Sprintf("Pods on node %s mount hostPath PersistentVolumes whose node affinity does not name a single node, so draining the node could start them on another node with an empty directory:\n  %s\nMove the data to another node and recreate the storage entries first", nodeName, strings.Join(unknown, "\n  ")))
 	}
 	if len(problems) == 0 {
 		return nil
@@ -1685,9 +1684,9 @@ func checkNodeHostPathVolumes(ctx context.Context, clientset KubernetesClient, n
 }
 
 // nodePinnedHostPathBlockers returns a line for each hostPath
-// PersistentVolume bound to a claim whose required node affinity selects the
-// node by its kubernetes.io/hostname label or its name, whether or not a pod
-// mounts it
+// PersistentVolume bound to a claim whose required node affinity pins it to
+// the node alone, by its kubernetes.io/hostname label or its name, whether or
+// not a pod mounts it
 func nodePinnedHostPathBlockers(nodeName string, hostname string, pvs []corev1.PersistentVolume) []string {
 	blockers := []string{}
 	for _, pv := range pvs {
@@ -1710,60 +1709,89 @@ func boundHostPathPersistentVolume(pv corev1.PersistentVolume) bool {
 }
 
 // persistentVolumePinnedToNode reports whether a PersistentVolume's required
-// node affinity has a kubernetes.io/hostname In expression naming hostname,
-// or a metadata.name In field naming nodeName
+// node affinity names a single node, as persistentVolumeAffinityNamesNode
+// requires, and that node is this one: every term names hostname with its
+// kubernetes.io/hostname In expression, or nodeName with its metadata.name In
+// field
 func persistentVolumePinnedToNode(pv corev1.PersistentVolume, nodeName string, hostname string) bool {
-	if pv.Spec.NodeAffinity == nil || pv.Spec.NodeAffinity.Required == nil {
+	if !persistentVolumeAffinityNamesNode(pv) {
 		return false
 	}
 	for _, term := range pv.Spec.NodeAffinity.Required.NodeSelectorTerms {
-		for _, expression := range term.MatchExpressions {
-			if expression.Key == "kubernetes.io/hostname" && expression.Operator == corev1.NodeSelectorOpIn && slices.Contains(expression.Values, hostname) {
-				return true
+		matches := false
+		for _, requirement := range nodeSelectorTermNodeNames(term) {
+			if (requirement.Key == "kubernetes.io/hostname" && requirement.Values[0] == hostname) || (requirement.Key == "metadata.name" && requirement.Values[0] == nodeName) {
+				matches = true
 			}
 		}
-		for _, field := range term.MatchFields {
-			if field.Key == "metadata.name" && field.Operator == corev1.NodeSelectorOpIn && slices.Contains(field.Values, nodeName) {
-				return true
-			}
+		if !matches {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
-// persistentVolumeAffinityNamesNodes reports whether a PersistentVolume's
-// required node affinity names nodes, with a kubernetes.io/hostname In
-// expression or a metadata.name In field, as the pinning of hostPath volumes
-// and the affinity of other hostPath volumes kept on a single node do
-func persistentVolumeAffinityNamesNodes(pv corev1.PersistentVolume) bool {
+// persistentVolumeAffinityNamesNode reports whether a PersistentVolume's
+// required node affinity keeps its pods on a single node, as the pinning of
+// hostPath volumes does: every term has a kubernetes.io/hostname In
+// expression or a metadata.name In field with a single value, and every such
+// value names the same node. An affinity listing several nodes, or one whose
+// terms allow other nodes, lets a pod move to a node without its data.
+func persistentVolumeAffinityNamesNode(pv corev1.PersistentVolume) bool {
 	if pv.Spec.NodeAffinity == nil || pv.Spec.NodeAffinity.Required == nil {
 		return false
 	}
-	for _, term := range pv.Spec.NodeAffinity.Required.NodeSelectorTerms {
-		for _, expression := range term.MatchExpressions {
-			if expression.Key == "kubernetes.io/hostname" && expression.Operator == corev1.NodeSelectorOpIn {
-				return true
-			}
+	terms := pv.Spec.NodeAffinity.Required.NodeSelectorTerms
+	if len(terms) == 0 {
+		return false
+	}
+
+	named := ""
+	for _, term := range terms {
+		requirements := nodeSelectorTermNodeNames(term)
+		if len(requirements) == 0 {
+			return false
 		}
-		for _, field := range term.MatchFields {
-			if field.Key == "metadata.name" && field.Operator == corev1.NodeSelectorOpIn {
-				return true
+		for _, requirement := range requirements {
+			if named == "" {
+				named = requirement.Values[0]
+			}
+			if requirement.Values[0] != named {
+				return false
 			}
 		}
 	}
-	return false
+	return true
+}
+
+// nodeSelectorTermNodeNames returns the requirements of a node selector term
+// that name a single node: kubernetes.io/hostname In expressions and
+// metadata.name In fields with exactly one value
+func nodeSelectorTermNodeNames(term corev1.NodeSelectorTerm) []corev1.NodeSelectorRequirement {
+	requirements := []corev1.NodeSelectorRequirement{}
+	for _, expression := range term.MatchExpressions {
+		if expression.Key == "kubernetes.io/hostname" && expression.Operator == corev1.NodeSelectorOpIn && len(expression.Values) == 1 {
+			requirements = append(requirements, expression)
+		}
+	}
+	for _, field := range term.MatchFields {
+		if field.Key == "metadata.name" && field.Operator == corev1.NodeSelectorOpIn && len(field.Values) == 1 {
+			requirements = append(requirements, field)
+		}
+	}
+	return requirements
 }
 
 // unknownAffinityHostPathClaims returns the names of the bound hostPath
-// PersistentVolumes that have a node affinity that does not name nodes, such
-// as one selecting a custom node label, keyed by the namespace and name of
-// their claim. Such a volume is never pinned, and its pods may be started on
+// PersistentVolumes that have a node affinity that does not name a single
+// node, such as one selecting a custom node label or listing several nodes,
+// keyed by the namespace and name of their claim. Such a volume is never pinned, and its pods may be started on
 // any node the affinity selects. ReadWriteMany and ReadOnlyMany volumes are
 // left out, as their path is expected to be shared between nodes.
 func unknownAffinityHostPathClaims(pvs []corev1.PersistentVolume) map[string]string {
 	claims := map[string]string{}
 	for _, pv := range pvs {
-		if !boundHostPathPersistentVolume(pv) || pv.Spec.NodeAffinity == nil || persistentVolumeAffinityNamesNodes(pv) {
+		if !boundHostPathPersistentVolume(pv) || pv.Spec.NodeAffinity == nil || persistentVolumeAffinityNamesNode(pv) {
 			continue
 		}
 		if hostPathShared(pv) {
@@ -1775,7 +1803,7 @@ func unknownAffinityHostPathClaims(pvs []corev1.PersistentVolume) map[string]str
 }
 
 // nodeUnknownAffinityHostPathBlockers returns a line for each hostPath
-// PersistentVolume whose node affinity does not name nodes and that is
+// PersistentVolume whose node affinity does not name a single node and that is
 // mounted by a pod on the node that a drain evicts
 func nodeUnknownAffinityHostPathBlockers(nodeName string, pods []corev1.Pod, pvs []corev1.PersistentVolume) []string {
 	return nodePodClaimBlockers(nodeName, pods, unknownAffinityHostPathClaims(pvs))

@@ -1535,6 +1535,13 @@ func TestDrainBlockers(t *testing.T) {
 		"a NotIn":         labelAffinity(corev1.NodeSelectorOpNotIn),
 		"no terms":        {Required: &corev1.NodeSelector{}},
 		"no requirements": {},
+		"several hostnames": {Required: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{
+			MatchExpressions: []corev1.NodeSelectorRequirement{{Key: "kubernetes.io/hostname", Operator: corev1.NodeSelectorOpIn, Values: []string{"old", "new"}}},
+		}}}},
+		"a hostname ORed with a custom label": {Required: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{
+			{MatchExpressions: []corev1.NodeSelectorRequirement{{Key: "kubernetes.io/hostname", Operator: corev1.NodeSelectorOpIn, Values: []string{"old"}}}},
+			{MatchExpressions: []corev1.NodeSelectorRequirement{{Key: "disk", Operator: corev1.NodeSelectorOpIn, Values: []string{"ssd"}}}},
+		}}},
 	}
 	for name, affinity := range unknownAffinities {
 		t.Run("a pod mounting a hostPath PV whose affinity has "+name+" is listed as immediate", func(t *testing.T) {
@@ -1542,11 +1549,35 @@ func TestDrainBlockers(t *testing.T) {
 			pv := hostPathPV(false)
 			pv.Spec.NodeAffinity = affinity
 			_, immediate := drainBlockers(nil, []corev1.Pod{withClaim(pod)}, []corev1.PersistentVolume{pv}, nodes, testTarget)
-			if len(immediate) != 1 || !strings.Contains(immediate[0], "hostPath PersistentVolume data, whose node affinity does not name a node") || !strings.Contains(immediate[0], "cordon mode") {
+			if len(immediate) != 1 || !strings.Contains(immediate[0], "hostPath PersistentVolume data, whose node affinity does not name a single node") || !strings.Contains(immediate[0], "cordon mode") {
 				t.Errorf("immediate = %v", immediate)
 			}
 		})
 	}
+
+	t.Run("DaemonSet and mirror pods mounting hostPath PVs are ignored", func(t *testing.T) {
+		unpinned := hostPathPV(false)
+		labelled := hostPathPV(false)
+		labelled.Spec.NodeAffinity = labelAffinity(corev1.NodeSelectorOpIn)
+		for name, pv := range map[string]corev1.PersistentVolume{"unpinned": unpinned, "label affinity": labelled} {
+			nodes, daemon := drainFixture()
+			daemon.OwnerReferences = []metav1.OwnerReference{{Kind: "DaemonSet", Name: "agent", Controller: ptr.To(true)}}
+			_, unscheduled := drainFixture()
+			unscheduled.Name = "agent-unscheduled"
+			unscheduled.Spec.NodeName = ""
+			unscheduled.Status.Phase = corev1.PodPending
+			unscheduled.OwnerReferences = daemon.OwnerReferences
+			_, mirror := drainFixture()
+			mirror.Name = "static"
+			mirror.OwnerReferences = []metav1.OwnerReference{{Kind: "Node", Name: "old", Controller: ptr.To(true)}}
+			mirror.Annotations = map[string]string{corev1.MirrorPodAnnotationKey: "hash"}
+			pods := []corev1.Pod{withClaim(daemon), withClaim(unscheduled), withClaim(mirror)}
+			blockers, immediate := drainBlockers(nil, pods, []corev1.PersistentVolume{pv}, nodes, testTarget)
+			if len(blockers) != 0 || len(immediate) != 0 {
+				t.Errorf("%s: blockers = %v, immediate = %v", name, blockers, immediate)
+			}
+		}
+	})
 
 	t.Run("a pending unscheduled pod mounting a hostPath PV with a label affinity is listed", func(t *testing.T) {
 		nodes, pod := drainFixture()
