@@ -1,6 +1,6 @@
 {
   "k3s": {
-    "version": "v1.36.7+k3s1"
+    "version": "v1.37.3+k3s1"
   },
   "charts": [
     {
