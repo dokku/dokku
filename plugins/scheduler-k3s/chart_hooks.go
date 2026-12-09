@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"time"
 
 	"github.com/Masterminds/semver/v3"
+	"k8s.io/apimachinery/pkg/util/wait"
 )
 
 // ChartHookFunc is the signature for a function that runs around a helm chart
@@ -125,15 +127,51 @@ func selectChartHooks(releaseName, installedVersion, targetVersion string) ([]Ch
 	return out, nil
 }
 
+const (
+	// deploymentsGoneInterval is how often deleted Deployments are checked for
+	deploymentsGoneInterval = 2 * time.Second
+
+	// deploymentsGoneTimeout is how long deleted Deployments may take to go
+	deploymentsGoneTimeout = 5 * time.Minute
+)
+
 // deleteKedaAddOnsHttpDeployments removes the deployments managed by the
 // keda-add-ons-http helm release so the chart can recreate them with the
 // updated selectors introduced in 0.12.x. Selectors on Deployments are
-// immutable, so a straight helm upgrade fails without this step.
+// immutable, so a straight helm upgrade fails without this step. The
+// Deployments are deleted with foreground propagation, so the hook waits
+// until they are gone before helm recreates them.
 func deleteKedaAddOnsHttpDeployments(ctx context.Context, clientset KubernetesClient, chart HelmChart, installedRevision Release) error {
-	return clientset.DeleteDeployment(ctx, DeleteDeploymentInput{
+	selector := "app.kubernetes.io/instance=keda-add-ons-http"
+	if err := clientset.DeleteDeployment(ctx, DeleteDeploymentInput{
 		Namespace:     chart.Namespace,
-		LabelSelector: "app.kubernetes.io/instance=keda-add-ons-http",
+		LabelSelector: selector,
+	}); err != nil {
+		return err
+	}
+
+	return waitForDeploymentsGone(ctx, clientset, chart.Namespace, selector, deploymentsGoneInterval, deploymentsGoneTimeout)
+}
+
+// waitForDeploymentsGone polls until no Deployment in namespace matches
+// selector, or the timeout passes
+func waitForDeploymentsGone(ctx context.Context, clientset KubernetesClient, namespace string, selector string, interval time.Duration, timeout time.Duration) error {
+	remaining := 0
+	err := wait.PollUntilContextTimeout(ctx, interval, timeout, true, func(ctx context.Context) (bool, error) {
+		deployments, err := clientset.ListDeployments(ctx, ListDeploymentsInput{
+			Namespace:     namespace,
+			LabelSelector: selector,
+		})
+		if err != nil {
+			return false, err
+		}
+		remaining = len(deployments)
+		return remaining == 0, nil
 	})
+	if err != nil {
+		return fmt.Errorf("Deployments matching %s in namespace %s were not removed, %d remaining: %w", selector, namespace, remaining, err)
+	}
+	return nil
 }
 
 // chartPendingHooksPropertyPrefix prefixes the global property listing the

@@ -546,3 +546,169 @@ func TestPlanChartInstallsRunsHookPreflight(t *testing.T) {
 		t.Errorf("expected the preflight to run once, ran %d times", calls)
 	}
 }
+
+func TestPlanChartInstallsRequirements(t *testing.T) {
+	base := HelmChart{ReleaseName: "base", ChartPath: "base", Version: "1.0.0", DefaultEnabled: true}
+	dependent := HelmChart{ReleaseName: "dependent", ChartPath: "dependent", Version: "1.0.0", DefaultEnabled: true, Requires: []string{"base"}}
+
+	disabled := func(input PlanChartInstallsInput, releaseName string) PlanChartInstallsInput {
+		input.Enabled = func(chart HelmChart, deployedRevision Release) (ChartEnabledState, error) {
+			if chart.ReleaseName == releaseName {
+				return ChartEnabledState{Enabled: false, Source: ChartEnabledSourceProperty}, nil
+			}
+			return resolveChartEnabled(chart, "", deployedRevision.Name != "")
+		}
+		return input
+	}
+
+	t.Run("a required chart planned in the same run satisfies the requirement", func(t *testing.T) {
+		input := planFixture([]HelmChart{base, dependent}, "v1.36.7+k3s1", map[string]Release{}, nil)
+
+		plans, err := planChartInstalls(context.Background(), input)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(plans) != 2 {
+			t.Fatalf("expected 2 plans, got %+v", plans)
+		}
+	})
+
+	t.Run("a deployed required chart satisfies the requirement", func(t *testing.T) {
+		input := planFixture(
+			[]HelmChart{base, dependent},
+			"v1.36.7+k3s1",
+			map[string]Release{"base": {Name: "base", Version: "1.0.0"}},
+			nil,
+		)
+
+		plans, err := planChartInstalls(context.Background(), input)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(plans) != 1 || plans[0].Chart.ReleaseName != "dependent" {
+			t.Fatalf("expected only the dependent plan, got %+v", plans)
+		}
+	})
+
+	t.Run("a disabled required chart is unsatisfied even while deployed", func(t *testing.T) {
+		input := disabled(planFixture(
+			[]HelmChart{base, dependent},
+			"v1.36.7+k3s1",
+			map[string]Release{"base": {Name: "base", Version: "1.0.0"}},
+			nil,
+		), "base")
+
+		plans, err := planChartInstalls(context.Background(), input)
+		if err == nil {
+			t.Fatalf("expected an error, got plans %+v", plans)
+		}
+		if !strings.Contains(err.Error(), "Chart dependent requires chart base") {
+			t.Errorf("unexpected error: %v", err)
+		}
+		if len(plans) != 0 {
+			t.Errorf("expected no plans, got %+v", plans)
+		}
+	})
+
+	t.Run("a dependent that is skipped is not checked", func(t *testing.T) {
+		input := disabled(planFixture(
+			[]HelmChart{base, dependent},
+			"v1.36.7+k3s1",
+			map[string]Release{"base": {Name: "base", Version: "1.0.0"}, "dependent": {Name: "dependent", Version: "1.0.0"}},
+			nil,
+		), "base")
+
+		plans, err := planChartInstalls(context.Background(), input)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(plans) != 0 {
+			t.Errorf("expected no plans, got %+v", plans)
+		}
+	})
+
+	t.Run("an unknown required chart is an error", func(t *testing.T) {
+		input := planFixture([]HelmChart{dependent}, "v1.36.7+k3s1", map[string]Release{}, nil)
+
+		_, err := planChartInstalls(context.Background(), input)
+		if err == nil || !strings.Contains(err.Error(), "Chart base is required but is not a known chart") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+}
+
+func TestPlanChartInstallsDetectsOtherIngressRelease(t *testing.T) {
+	traefik := HelmChart{ReleaseName: "traefik", ChartPath: "traefik", Version: "1.0.0", DefaultEnabled: true}
+	nginx := HelmChart{ReleaseName: "ingress-nginx", ChartPath: "ingress-nginx", Version: "1.0.0", DefaultEnabled: true}
+
+	cases := []struct {
+		name         string
+		ingressClass string
+		installed    map[string]Release
+		wantPlan     string
+		wantReplaces string
+	}{
+		{
+			name:         "switching to nginx replaces traefik",
+			ingressClass: "nginx",
+			installed:    map[string]Release{"traefik": {Name: "traefik", Version: "1.0.0"}},
+			wantPlan:     "ingress-nginx",
+			wantReplaces: "traefik",
+		},
+		{
+			name:         "switching to traefik replaces ingress-nginx",
+			ingressClass: "traefik",
+			installed:    map[string]Release{"ingress-nginx": {Name: "ingress-nginx", Version: "1.0.0"}},
+			wantPlan:     "traefik",
+			wantReplaces: "ingress-nginx",
+		},
+		{
+			name:         "nothing is replaced when the other controller is not installed",
+			ingressClass: "traefik",
+			installed:    map[string]Release{},
+			wantPlan:     "traefik",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			input := planFixture([]HelmChart{traefik, nginx}, "v1.36.7+k3s1", tc.installed, nil)
+			input.IngressClass = tc.ingressClass
+
+			plans, err := planChartInstalls(context.Background(), input)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(plans) != 1 || plans[0].Chart.ReleaseName != tc.wantPlan {
+				t.Fatalf("expected a single %s plan, got %+v", tc.wantPlan, plans)
+			}
+
+			replaces := ""
+			if plans[0].ReplacesChart != nil {
+				replaces = plans[0].ReplacesChart.ReleaseName
+			}
+			if replaces != tc.wantReplaces {
+				t.Errorf("replaces = %q, want %q", replaces, tc.wantReplaces)
+			}
+		})
+	}
+
+	t.Run("a release left failed is replaced too", func(t *testing.T) {
+		input := planFixture([]HelmChart{traefik, nginx}, "v1.36.7+k3s1", map[string]Release{}, nil)
+		input.IngressClass = "nginx"
+		input.ReleaseState = func(chart HelmChart) (ReleaseState, error) {
+			if chart.ReleaseName == "traefik" {
+				return ReleaseState{Latest: Release{Name: "traefik", Version: "1.0.0", Status: release.StatusFailed}}, nil
+			}
+			return ReleaseState{}, nil
+		}
+
+		plans, err := planChartInstalls(context.Background(), input)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(plans) != 1 || plans[0].ReplacesChart == nil || plans[0].ReplacesChart.ReleaseName != "traefik" {
+			t.Fatalf("expected the ingress-nginx plan to replace traefik, got %+v", plans)
+		}
+	})
+}

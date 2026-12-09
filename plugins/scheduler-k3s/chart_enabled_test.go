@@ -145,3 +145,65 @@ func TestFailedReleaseIsNotInstalled(t *testing.T) {
 		t.Errorf("a release with only a failed revision must not count as installed, got %+v", enabled)
 	}
 }
+
+func TestChartReportEnabledState(t *testing.T) {
+	traefik := HelmChart{ReleaseName: "traefik", ChartPath: "traefik", DefaultEnabled: true}
+	nginx := HelmChart{ReleaseName: "ingress-nginx", ChartPath: "ingress-nginx", DefaultEnabled: true}
+	keda := HelmChart{ReleaseName: "keda", ChartPath: "keda", DefaultEnabled: true}
+
+	cases := []struct {
+		name          string
+		chart         HelmChart
+		propertyValue string
+		installed     bool
+		ingressClass  string
+		want          ChartEnabledState
+		wantErr       bool
+	}{
+		{name: "traefik selected by traefik", chart: traefik, ingressClass: "traefik", want: ChartEnabledState{Enabled: true, Source: ChartEnabledSourceDefault}},
+		{name: "traefik not selected by nginx", chart: traefik, installed: true, ingressClass: "nginx", want: ChartEnabledState{Enabled: false, Source: ChartEnabledSourceIngressClass}},
+		{name: "ingress-nginx selected by nginx", chart: nginx, installed: true, ingressClass: "nginx", want: ChartEnabledState{Enabled: true, Source: ChartEnabledSourceInstalled}},
+		{name: "ingress-nginx not selected by traefik", chart: nginx, ingressClass: "traefik", want: ChartEnabledState{Enabled: false, Source: ChartEnabledSourceIngressClass}},
+		{name: "an unrecognised class leaves traefik as resolved", chart: traefik, ingressClass: "haproxy", want: ChartEnabledState{Enabled: true, Source: ChartEnabledSourceDefault}},
+		{name: "an unrecognised class leaves ingress-nginx as resolved", chart: nginx, ingressClass: "haproxy", want: ChartEnabledState{Enabled: true, Source: ChartEnabledSourceDefault}},
+		{name: "an ingress chart disabled by property stays disabled by property", chart: traefik, propertyValue: "false", ingressClass: "traefik", want: ChartEnabledState{Enabled: false, Source: ChartEnabledSourceProperty}},
+		{name: "an ordinary chart ignores the class", chart: keda, ingressClass: "nginx", want: ChartEnabledState{Enabled: true, Source: ChartEnabledSourceDefault}},
+		{name: "an invalid property value is an error", chart: traefik, propertyValue: "maybe", ingressClass: "nginx", wantErr: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := chartReportEnabledState(tc.chart, tc.propertyValue, tc.installed, tc.ingressClass)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected an error, got %+v", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("chartReportEnabledState() = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestChartDependents(t *testing.T) {
+	charts := []HelmChart{
+		{ReleaseName: "keda"},
+		{ReleaseName: "keda-add-ons-http", Requires: []string{"keda"}},
+		{ReleaseName: "vector"},
+	}
+
+	if got := chartDependents("keda", charts); len(got) != 1 || got[0] != "keda-add-ons-http" {
+		t.Errorf("chartDependents(keda) = %v, want [keda-add-ons-http]", got)
+	}
+	if got := chartDependents("vector", charts); len(got) != 0 {
+		t.Errorf("chartDependents(vector) = %v, want none", got)
+	}
+	if got := chartDependents("keda", HelmCharts); len(got) != 1 || got[0] != "keda-add-ons-http" {
+		t.Errorf("chartDependents(keda) on the bundled charts = %v, want [keda-add-ons-http]", got)
+	}
+}

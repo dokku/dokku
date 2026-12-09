@@ -129,6 +129,18 @@ func TestIngressRouteWildcardFollowsInstalledTraefikVersion(t *testing.T) {
 	}
 }
 
+func TestIngressRouteWildcardUsesV2SyntaxWhenOnlyV2CRDsAreServed(t *testing.T) {
+	values := testIngressRouteValues(false)
+	webOf(values)["domains"] = []interface{}{map[string]interface{}{"name": "*.example.com"}}
+
+	docs := renderAppTemplate(t, "ingress-route", values, capabilitiesWith("traefik.containo.us/v1alpha1"))
+	routes := findDocByName(t, docs, "myapp-web-http-80-5000")["spec"].(map[string]interface{})["routes"].([]interface{})
+	want := "HostRegexp(`{subdomain:[^.]+}.example.com`)"
+	if got := routes[0].(map[string]interface{})["match"]; got != want {
+		t.Fatalf("match = %#v, want %q", got, want)
+	}
+}
+
 func TestIngressRoutePathRoutesMatchWildcardDomains(t *testing.T) {
 	cases := []struct {
 		appVersion string
@@ -142,14 +154,21 @@ func TestIngressRoutePathRoutesMatchWildcardDomains(t *testing.T) {
 		t.Run(tc.appVersion, func(t *testing.T) {
 			values := withTraefikAppVersion(testIngressRouteValues(false), tc.appVersion)
 			webOf(values)["domains"] = []interface{}{map[string]interface{}{"name": "*.example.com"}}
+			priorities := wildcardRoutePriorities([]GlobalRoute{{Path: "/api"}})
 			values["global"].(map[string]interface{})["network"].(map[string]interface{})["routes"] = []interface{}{
-				map[string]interface{}{"path": "/api", "process": "api", "port": 5000, "slug": "api"},
+				map[string]interface{}{"path": "/api", "process": "api", "port": 5000, "slug": "api", "priority": priorities[0]},
 			}
 
 			docs := renderAppTemplate(t, "ingress-route", values, nil)
 			routes := findDocByName(t, docs, "myapp-web-http-80-5000")["spec"].(map[string]interface{})["routes"].([]interface{})
 			if got := routes[0].(map[string]interface{})["match"]; got != tc.want {
 				t.Fatalf("match = %#v, want %q", got, tc.want)
+			}
+			if got := routes[0].(map[string]interface{})["priority"]; got != priorities[0] {
+				t.Fatalf("priority = %#v, want %d", got, priorities[0])
+			}
+			if priorities[0] >= len("Host(`app.example.com`)") {
+				t.Fatalf("priority %d is not below the exact-host rule length", priorities[0])
 			}
 		})
 	}

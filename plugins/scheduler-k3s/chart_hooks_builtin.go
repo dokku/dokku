@@ -57,12 +57,51 @@ func certManagerInstallCRDs(crds interface{}) interface{} {
 		return true
 	}
 
-	if value, ok := enabled.(string); ok {
-		if parsed, err := strconv.ParseBool(value); err == nil {
+	return certManagerBoolValue(enabled)
+}
+
+// certManagerBoolValue parses a string holding a boolean, as an override set
+// before values were typed may hold, returning any other value unchanged
+func certManagerBoolValue(value interface{}) interface{} {
+	if text, ok := value.(string); ok {
+		if parsed, err := strconv.ParseBool(text); err == nil {
 			return parsed
 		}
 	}
-	return enabled
+	return value
+}
+
+// certManagerCRDsEnabledFrom is the first cert-manager release that reads
+// crds.enabled and fails its crd-check when installCRDs is also set
+const certManagerCRDsEnabledFrom = "v1.15.0"
+
+// certManagerUsesCRDsEnabled reports whether a cert-manager chart version
+// reads crds.enabled rather than installCRDs
+func certManagerUsesCRDsEnabled(version string) bool {
+	comparison, err := compareChartVersions(version, certManagerCRDsEnabledFrom)
+	return err == nil && comparison >= 0
+}
+
+// certManagerCRDValues maps a legacy installCRDs value onto crds.enabled for
+// cert-manager v1.15 and later, which would otherwise ignore an installCRDs
+// of false, as crds.enabled is set to true by default, or refuse to render
+// when both are true. A values map without installCRDs is returned unchanged.
+func certManagerCRDValues(values map[string]interface{}) map[string]interface{} {
+	installCRDs, ok := values["installCRDs"]
+	if !ok {
+		return values
+	}
+
+	crds, ok := values["crds"].(map[string]interface{})
+	if !ok {
+		crds = map[string]interface{}{}
+	}
+	if installCRDs != nil {
+		crds["enabled"] = certManagerBoolValue(installCRDs)
+	}
+	values["crds"] = crds
+	delete(values, "installCRDs")
+	return values
 }
 
 const (
@@ -213,7 +252,7 @@ func verifyLonghornStoredVersions(ctx context.Context, clientset KubernetesClien
 
 	pending := longhornCRDsPendingMigration(crds.Items)
 	if len(pending) > 0 {
-		return fmt.Errorf("Longhorn CRDs still store v1beta1 objects and must be migrated before upgrading to longhorn 1.10, see https://longhorn.io/docs/1.10.0/important-notes/ for the migration steps: %s", strings.Join(pending, ", "))
+		return fmt.Errorf("Longhorn CRDs still store v1beta1 objects and must be migrated before upgrading to longhorn 1.10, see https://github.com/longhorn/longhorn/releases/tag/v1.10.0 for the migration steps: %s", strings.Join(pending, ", "))
 	}
 	return nil
 }

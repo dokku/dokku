@@ -238,7 +238,8 @@ func TestNormalizeKedaTrigger(t *testing.T) {
 
 func TestClampMaxReplicas(t *testing.T) {
 	cases := []struct{ min, max, want int }{
-		{min: 0, max: 0, want: 1},
+		{min: 0, max: 0, want: 0},
+		{min: 3, max: 0, want: 0},
 		{min: 0, max: 5, want: 5},
 		{min: 3, max: 2, want: 3},
 		{min: 2, max: 10, want: 10},

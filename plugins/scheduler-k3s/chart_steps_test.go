@@ -136,9 +136,17 @@ func TestChartUpgradeSteps(t *testing.T) {
 			},
 		},
 		{
-			name: "CRDs are left to helm on a fresh install",
+			name: "CRDs are applied on a fresh install",
 			plan: ChartInstallPlan{
 				Chart:  HelmChart{ReleaseName: "example", Version: "3.0.0", UpgradeCRDs: true},
+				Target: ChartTarget{Version: "3.0.0"},
+			},
+			want: []stepSummary{{Version: "3.0.0", ApplyCRDs: true, PreUpgrade: []string{}, PostUpgrade: []string{}}},
+		},
+		{
+			name: "CRDs are left to helm when the chart does not upgrade them",
+			plan: ChartInstallPlan{
+				Chart:  HelmChart{ReleaseName: "example", Version: "3.0.0"},
 				Target: ChartTarget{Version: "3.0.0"},
 			},
 			want: []stepSummary{{Version: "3.0.0", PreUpgrade: []string{}, PostUpgrade: []string{}}},
@@ -398,13 +406,14 @@ func TestUpdatePendingHooks(t *testing.T) {
 
 func TestChartStepValues(t *testing.T) {
 	values := map[string]interface{}{"crds": map[string]interface{}{"enabled": true}}
+	chart := HelmChart{ReleaseName: "example"}
 
-	same, err := chartStepValues(values, ChartUpgradeStep{Version: "1.0.0"})
+	same, err := chartStepValues(chart, values, ChartUpgradeStep{Version: "1.0.0"})
 	if err != nil || !reflect.DeepEqual(same, values) {
 		t.Fatalf("expected the values unchanged, got %v, %v", same, err)
 	}
 
-	transformed, err := chartStepValues(values, ChartUpgradeStep{Version: "1.0.0", Values: certManagerLegacyCRDValues})
+	transformed, err := chartStepValues(chart, values, ChartUpgradeStep{Version: "1.0.0", Values: certManagerLegacyCRDValues})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -413,5 +422,77 @@ func TestChartStepValues(t *testing.T) {
 	}
 	if transformed["installCRDs"] != true {
 		t.Errorf("unexpected transformed values: %v", transformed)
+	}
+}
+
+func TestChartStepValuesMapsCertManagerInstallCRDs(t *testing.T) {
+	certManager := HelmChart{ReleaseName: "cert-manager"}
+	legacyHooks := certManagerStepHooks()
+
+	cases := []struct {
+		name   string
+		chart  HelmChart
+		values map[string]interface{}
+		step   ChartUpgradeStep
+		want   map[string]interface{}
+	}{
+		{
+			name:   "installCRDs false maps to crds.enabled false on a fresh install",
+			chart:  certManager,
+			values: map[string]interface{}{"crds": map[string]interface{}{"enabled": true}, "installCRDs": false},
+			step:   ChartUpgradeStep{Version: "v1.21.3"},
+			want:   map[string]interface{}{"crds": map[string]interface{}{"enabled": false}},
+		},
+		{
+			name:   "installCRDs true maps to crds.enabled true at an intermediate step",
+			chart:  certManager,
+			values: map[string]interface{}{"crds": map[string]interface{}{"enabled": true}, "installCRDs": true},
+			step:   ChartUpgradeStep{Version: "v1.15.5"},
+			want:   map[string]interface{}{"crds": map[string]interface{}{"enabled": true}},
+		},
+		{
+			name:   "a string installCRDs is parsed",
+			chart:  certManager,
+			values: map[string]interface{}{"installCRDs": "false"},
+			step:   ChartUpgradeStep{Version: "v1.16.5"},
+			want:   map[string]interface{}{"crds": map[string]interface{}{"enabled": false}},
+		},
+		{
+			name:   "values without installCRDs are unchanged",
+			chart:  certManager,
+			values: map[string]interface{}{"crds": map[string]interface{}{"enabled": true}},
+			step:   ChartUpgradeStep{Version: "v1.21.3"},
+			want:   map[string]interface{}{"crds": map[string]interface{}{"enabled": true}},
+		},
+		{
+			name:   "the legacy step keeps installCRDs",
+			chart:  certManager,
+			values: map[string]interface{}{"crds": map[string]interface{}{"enabled": true}, "installCRDs": false},
+			step:   ChartUpgradeStep{Version: legacyHooks[0].TargetVersion, Values: legacyHooks[0].Values},
+			want:   map[string]interface{}{"installCRDs": false},
+		},
+		{
+			name:   "other charts keep installCRDs",
+			chart:  HelmChart{ReleaseName: "example"},
+			values: map[string]interface{}{"installCRDs": false},
+			step:   ChartUpgradeStep{Version: "v1.21.3"},
+			want:   map[string]interface{}{"installCRDs": false},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			original := copyValues(tc.values)
+			got, err := chartStepValues(tc.chart, tc.values, tc.step)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("values = %v, want %v", got, tc.want)
+			}
+			if !reflect.DeepEqual(tc.values, original) {
+				t.Errorf("the shared values changed to %v", tc.values)
+			}
+		})
 	}
 }

@@ -145,6 +145,7 @@
       "version": "0.16.0",
       "kube_version": ">=1.23.0-0",
       "default_enabled": true,
+      "requires": ["keda"],
       "fallbacks": []
     },
     {

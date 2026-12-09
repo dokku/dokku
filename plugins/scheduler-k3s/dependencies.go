@@ -87,6 +87,10 @@ type HelmChart struct {
 	// RepoURL is the url of the helm repository
 	RepoURL string `json:"repo_url"`
 
+	// Requires are the release names of charts that must be enabled, and
+	// deployed or installed in the same run, for this chart to be installed
+	Requires []string `json:"requires,omitempty"`
+
 	// Timeout is how long each install or upgrade of the chart may take,
 	// defaulting to defaultChartTimeout when empty
 	Timeout string `json:"timeout,omitempty"`

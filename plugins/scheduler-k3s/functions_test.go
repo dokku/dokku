@@ -1,13 +1,21 @@
 package scheduler_k3s
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dokku/dokku/plugins/common"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 	utilexec "k8s.io/client-go/util/exec"
 )
 
@@ -1072,4 +1080,266 @@ func TestChartInstallDecision(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestParseOverrideKey(t *testing.T) {
+	cases := []struct {
+		key     string
+		want    []overridePathElement
+		wantErr bool
+	}{
+		{key: "a", want: []overridePathElement{{Key: "a"}}},
+		{key: "a.b.c", want: []overridePathElement{{Key: "a"}, {Key: "b"}, {Key: "c"}}},
+		{
+			key:  `podAnnotations.example\.com/key`,
+			want: []overridePathElement{{Key: "podAnnotations"}, {Key: "example.com/key"}},
+		},
+		{
+			key:  "tolerations[1].key",
+			want: []overridePathElement{{Key: "tolerations"}, {Index: 1, IsIndex: true}, {Key: "key"}},
+		},
+		{
+			key:  "matrix[0][2]",
+			want: []overridePathElement{{Key: "matrix"}, {Index: 0, IsIndex: true}, {Index: 2, IsIndex: true}},
+		},
+		{key: "", wantErr: true},
+		{key: "a..b", wantErr: true},
+		{key: "a.", wantErr: true},
+		{key: "[0]", wantErr: true},
+		{key: "a[x]", wantErr: true},
+		{key: "a[-1]", wantErr: true},
+		{key: "a[0", wantErr: true},
+		{key: "a[0]b", wantErr: true},
+		{key: "a[999999]", wantErr: true},
+		{key: `a\`, wantErr: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.key, func(t *testing.T) {
+			got, err := parseOverrideKey(tc.key)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected an error, got %+v", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("parseOverrideKey(%q) = %+v, want %+v", tc.key, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTypedOverrideValue(t *testing.T) {
+	cases := []struct {
+		value string
+		want  interface{}
+	}{
+		{value: "true", want: true},
+		{value: "FALSE", want: false},
+		{value: "Null", want: nil},
+		{value: "0", want: int64(0)},
+		{value: "42", want: int64(42)},
+		{value: "-3", want: int64(-3)},
+		{value: "007", want: "007"},
+		{value: "1.10", want: "1.10"},
+		{value: "1e3", want: "1e3"},
+		{value: `"9090"`, want: "9090"},
+		{value: `"true"`, want: "true"},
+		{value: `"a" "b"`, want: `"a" "b"`},
+		{value: "a,b,c", want: "a,b,c"},
+		{value: "{a,b}", want: "{a,b}"},
+		{value: `{"key": "value"}`, want: `{"key": "value"}`},
+		{value: `^/api\,v[0-9]+$`, want: `^/api\,v[0-9]+$`},
+		{value: "line one\nline two", want: "line one\nline two"},
+		{value: "", want: ""},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.value, func(t *testing.T) {
+			if got := typedOverrideValue(tc.value); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("typedOverrideValue(%q) = %#v, want %#v", tc.value, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSetOverride(t *testing.T) {
+	values := map[string]interface{}{
+		"controller": map[string]interface{}{"replicas": 1, "kind": "Deployment"},
+		"tolerations": []interface{}{
+			map[string]interface{}{"key": "first"},
+		},
+	}
+
+	if err := setOverride(values, "controller.replicas", "3"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if err := setOverride(values, `podAnnotations.example\.com/key`, "a,b"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if err := setOverride(values, "tolerations[1].key", "second"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if err := setOverride(values, "config", "line one\nline two"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if err := setOverride(values, "[0]", "x"); err == nil {
+		t.Errorf("expected an error for a key starting with a list index")
+	}
+
+	want := map[string]interface{}{
+		"controller":     map[string]interface{}{"replicas": int64(3), "kind": "Deployment"},
+		"podAnnotations": map[string]interface{}{"example.com/key": "a,b"},
+		"tolerations": []interface{}{
+			map[string]interface{}{"key": "first"},
+			map[string]interface{}{"key": "second"},
+		},
+		"config": "line one\nline two",
+	}
+	if !reflect.DeepEqual(values, want) {
+		t.Errorf("values = %#v, want %#v", values, want)
+	}
+}
+
+func TestApplyChartOverrides(t *testing.T) {
+	t.Run("applies keys in sorted order", func(t *testing.T) {
+		values := map[string]interface{}{}
+		err := applyChartOverrides(values, map[string]string{
+			"b.c":      "2",
+			"a":        "x",
+			"list[1]":  "second",
+			"list[0]":  "first",
+			"b.d":      `"007"`,
+			"b.regexp": `^(a|b),c$`,
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		want := map[string]interface{}{
+			"a":    "x",
+			"b":    map[string]interface{}{"c": int64(2), "d": "007", "regexp": `^(a|b),c$`},
+			"list": []interface{}{"first", "second"},
+		}
+		if !reflect.DeepEqual(values, want) {
+			t.Errorf("values = %#v, want %#v", values, want)
+		}
+	})
+
+	t.Run("a parent and child key conflict", func(t *testing.T) {
+		values := map[string]interface{}{}
+		err := applyChartOverrides(values, map[string]string{
+			"controller":          "x",
+			"controller.replicas": "2",
+		})
+		if err == nil {
+			t.Fatalf("expected an error, got %#v", values)
+		}
+		if !strings.Contains(err.Error(), `"controller"`) || !strings.Contains(err.Error(), `"controller.replicas"`) {
+			t.Errorf("expected the error to name both keys, got %v", err)
+		}
+	})
+
+	t.Run("an escaped dot is not a parent", func(t *testing.T) {
+		values := map[string]interface{}{}
+		err := applyChartOverrides(values, map[string]string{
+			"a":    "x",
+			`a\.b`: "y",
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		want := map[string]interface{}{"a": "x", "a.b": "y"}
+		if !reflect.DeepEqual(values, want) {
+			t.Errorf("values = %#v, want %#v", values, want)
+		}
+	})
+
+	t.Run("an invalid key is an error", func(t *testing.T) {
+		if err := applyChartOverrides(map[string]interface{}{}, map[string]string{"a..b": "x"}); err == nil {
+			t.Errorf("expected an error")
+		}
+	})
+}
+
+func TestWaitForLoadBalancersGone(t *testing.T) {
+	loadBalancer := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "traefik", Namespace: "traefik"},
+		Spec:       corev1.ServiceSpec{Type: corev1.ServiceTypeLoadBalancer},
+	}
+	clusterIP := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "metrics", Namespace: "traefik"},
+		Spec:       corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP},
+	}
+
+	t.Run("waits until the LoadBalancer Service is gone", func(t *testing.T) {
+		client := fake.NewSimpleClientset(clusterIP)
+		lists := 0
+		client.PrependReactor("list", "services", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			lists++
+			if lists > 2 {
+				return false, nil, nil
+			}
+			return true, &corev1.ServiceList{Items: []corev1.Service{*loadBalancer, *clusterIP}}, nil
+		})
+
+		err := waitForLoadBalancersGone(context.Background(), KubernetesClient{Client: client}, "traefik", time.Millisecond, time.Second)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if lists != 3 {
+			t.Errorf("services listed %d times, want 3", lists)
+		}
+	})
+
+	t.Run("times out naming the remaining Service", func(t *testing.T) {
+		client := fake.NewSimpleClientset(loadBalancer)
+		err := waitForLoadBalancersGone(context.Background(), KubernetesClient{Client: client}, "traefik", time.Millisecond, 20*time.Millisecond)
+		if err == nil || !strings.Contains(err.Error(), "traefik") {
+			t.Fatalf("expected a timeout naming the Service, got %v", err)
+		}
+	})
+}
+
+func TestWaitForDeploymentsGone(t *testing.T) {
+	deployment := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "keda-add-ons-http-interceptor",
+			Namespace: "keda",
+			Labels:    map[string]string{"app.kubernetes.io/instance": "keda-add-ons-http"},
+		},
+	}
+	selector := "app.kubernetes.io/instance=keda-add-ons-http"
+
+	t.Run("waits until the deleted Deployments are gone", func(t *testing.T) {
+		client := fake.NewSimpleClientset()
+		lists := 0
+		client.PrependReactor("list", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			lists++
+			if lists > 2 {
+				return false, nil, nil
+			}
+			return true, &appsv1.DeploymentList{Items: []appsv1.Deployment{*deployment}}, nil
+		})
+
+		err := waitForDeploymentsGone(context.Background(), KubernetesClient{Client: client}, "keda", selector, time.Millisecond, time.Second)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if lists != 3 {
+			t.Errorf("deployments listed %d times, want 3", lists)
+		}
+	})
+
+	t.Run("times out while a Deployment remains", func(t *testing.T) {
+		client := fake.NewSimpleClientset(deployment)
+		err := waitForDeploymentsGone(context.Background(), KubernetesClient{Client: client}, "keda", selector, time.Millisecond, 20*time.Millisecond)
+		if err == nil {
+			t.Fatal("expected a timeout error")
+		}
+	})
 }

@@ -188,3 +188,36 @@ func TestDependenciesKubeVersions(t *testing.T) {
 		})
 	}
 }
+
+func TestDependenciesChartRequirementsExist(t *testing.T) {
+	positions := map[string]int{}
+	for i, chart := range HelmCharts {
+		positions[chart.ReleaseName] = i
+	}
+
+	for i, chart := range HelmCharts {
+		for _, required := range chart.Requires {
+			position, ok := positions[required]
+			if !ok {
+				t.Errorf("chart %s requires unknown chart %q", chart.ReleaseName, required)
+				continue
+			}
+			if required == chart.ReleaseName {
+				t.Errorf("chart %s requires itself", chart.ReleaseName)
+			}
+			if position > i {
+				t.Errorf("chart %s requires %s, which is installed after it", chart.ReleaseName, required)
+			}
+		}
+	}
+}
+
+func TestDependenciesKedaAddOnsHttpRequiresKeda(t *testing.T) {
+	chart, err := getHelmChart("keda-add-ons-http")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(chart.Requires) != 1 || chart.Requires[0] != "keda" {
+		t.Errorf("keda-add-ons-http requires %v, want [keda]", chart.Requires)
+	}
+}

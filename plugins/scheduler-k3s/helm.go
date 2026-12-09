@@ -104,14 +104,26 @@ func applyChartPathOptions(options *action.ChartPathOptions, input ChartInput) {
 // locateChart returns the local path of a chart, downloading it first when the
 // chart options point at a remote repository. Downloads from a remote
 // repository are retried, as chart archives are often served from release
-// hosts that return transient errors.
-func locateChart(ctx context.Context, options *action.ChartPathOptions, chartPath string, settings *cli.EnvSettings) (string, error) {
+// hosts that return transient errors. helm looks for a bare chart name in the
+// working directory before using the repository, so a remote chart is located
+// from within directory, the helm scratch directory, and the previous working
+// directory is restored afterwards.
+func locateChart(ctx context.Context, options *action.ChartPathOptions, chartPath string, settings *cli.EnvSettings, directory string) (string, error) {
 	if options.RepoURL == "" {
 		return options.LocateChart(chartPath, settings)
 	}
 
+	previous, err := os.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("Error reading the working directory: %w", err)
+	}
+	if err := os.Chdir(directory); err != nil {
+		return "", fmt.Errorf("Error changing to the helm scratch directory: %w", err)
+	}
+	defer os.Chdir(previous) // nolint: errcheck
+
 	var location string
-	err := retryOperation(ctx, RetryInput{
+	err = retryOperation(ctx, RetryInput{
 		Description: fmt.Sprintf("locate chart %s", chartPath),
 		Operation: func(ctx context.Context) error {
 			var err error
@@ -133,13 +145,13 @@ func loadRemoteChart(ctx context.Context, input ChartInput) (*chart.Chart, error
 	options := action.ChartPathOptions{}
 	applyChartPathOptions(&options, input)
 
-	settings, cleanup, err := newHelmSettings()
+	settings, directory, cleanup, err := newHelmSettings()
 	if err != nil {
 		return nil, err
 	}
 	defer cleanup()
 
-	location, err := locateChart(ctx, &options, input.ChartPath, settings)
+	location, err := locateChart(ctx, &options, input.ChartPath, settings, directory)
 	if err != nil {
 		return nil, fmt.Errorf("Error locating chart: %w", err)
 	}
@@ -161,7 +173,8 @@ var helmHomeEnvVars = map[string]string{
 }
 
 // newHelmSettings returns helm settings backed by a private scratch directory,
-// along with a function that removes it and restores the environment.
+// the directory itself, and a function that restores the working directory
+// and the environment and removes the scratch directory.
 //
 // helm otherwise resolves its cache, config and data homes from $HOME. Dokku
 // runs scheduler-k3s:initialize as root and every other subcommand as the dokku
@@ -170,14 +183,21 @@ var helmHomeEnvVars = map[string]string{
 // an absent one. Nothing dokku keeps there needs to outlive a command: every
 // chart carries its own repository url, and helm re-fetches both the repository
 // index and the chart archive on every call.
-func newHelmSettings() (*cli.EnvSettings, func(), error) {
+func newHelmSettings() (*cli.EnvSettings, string, func(), error) {
+	workingDirectory, err := os.Getwd()
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("Error reading the working directory: %w", err)
+	}
+
 	directory, err := os.MkdirTemp("", "dokku-helm-")
 	if err != nil {
-		return nil, nil, fmt.Errorf("Error creating helm scratch directory: %w", err)
+		return nil, "", nil, fmt.Errorf("Error creating helm scratch directory: %w", err)
 	}
 
 	restore := map[string]*string{}
 	cleanup := func() {
+		os.Chdir(workingDirectory) // nolint: errcheck
+
 		for envVar, previous := range restore {
 			if previous == nil {
 				os.Unsetenv(envVar) // nolint: errcheck
@@ -199,11 +219,11 @@ func newHelmSettings() (*cli.EnvSettings, func(), error) {
 
 		if err := os.Setenv(envVar, filepath.Join(directory, subdirectory)); err != nil {
 			cleanup()
-			return nil, nil, fmt.Errorf("Error setting %s: %w", envVar, err)
+			return nil, "", nil, fmt.Errorf("Error setting %s: %w", envVar, err)
 		}
 	}
 
-	return cli.New(), cleanup, nil
+	return cli.New(), directory, cleanup, nil
 }
 
 type HelmAgent struct {
@@ -337,13 +357,13 @@ func (h *HelmAgent) InstallChart(ctx context.Context, input ChartInput) error {
 
 	applyChartPathOptions(&client.ChartPathOptions, input)
 
-	settings, cleanup, err := newHelmSettings()
+	settings, directory, cleanup, err := newHelmSettings()
 	if err != nil {
 		return err
 	}
 	defer cleanup()
 
-	chart, err := locateChart(ctx, &client.ChartPathOptions, input.ChartPath, settings)
+	chart, err := locateChart(ctx, &client.ChartPathOptions, input.ChartPath, settings, directory)
 	if err != nil {
 		return fmt.Errorf("Error locating chart: %w", err)
 	}
@@ -530,13 +550,13 @@ func (h *HelmAgent) UpgradeChart(ctx context.Context, input ChartInput) error {
 
 	applyChartPathOptions(&client.ChartPathOptions, input)
 
-	settings, cleanup, err := newHelmSettings()
+	settings, directory, cleanup, err := newHelmSettings()
 	if err != nil {
 		return err
 	}
 	defer cleanup()
 
-	chart, err := locateChart(ctx, &client.ChartPathOptions, input.ChartPath, settings)
+	chart, err := locateChart(ctx, &client.ChartPathOptions, input.ChartPath, settings, directory)
 	if err != nil {
 		return fmt.Errorf("Error locating chart: %w", err)
 	}

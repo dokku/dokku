@@ -169,7 +169,7 @@ func TestNewHelmSettings(t *testing.T) {
 		t.Setenv(envVar, value)
 	}
 
-	settings, cleanup, err := newHelmSettings()
+	settings, scratch, cleanup, err := newHelmSettings()
 	if err != nil {
 		t.Fatalf("newHelmSettings() returned an error: %v", err)
 	}
@@ -178,7 +178,9 @@ func TestNewHelmSettings(t *testing.T) {
 	if directory == sentinel[helmpath.CacheHomeEnvVar] {
 		t.Fatalf("%s was not overridden", helmpath.CacheHomeEnvVar)
 	}
-	scratch := filepath.Dir(directory)
+	if filepath.Dir(directory) != scratch {
+		t.Fatalf("%s = %q, want a path under the returned directory %q", helmpath.CacheHomeEnvVar, directory, scratch)
+	}
 
 	if _, err := os.Stat(scratch); err != nil {
 		t.Fatalf("scratch directory %q is not usable: %v", scratch, err)
@@ -221,7 +223,7 @@ func TestNewHelmSettingsUnsetsVariablesThatWereNotSet(t *testing.T) {
 		os.Unsetenv(envVar) // nolint: errcheck
 	}
 
-	_, cleanup, err := newHelmSettings()
+	_, _, cleanup, err := newHelmSettings()
 	if err != nil {
 		t.Fatalf("newHelmSettings() returned an error: %v", err)
 	}
@@ -307,14 +309,14 @@ func TestLocateChart(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			server, archiveRequests := newChartRepositoryServer(t, tc.failures)
 
-			settings, cleanup, err := newHelmSettings()
+			settings, directory, cleanup, err := newHelmSettings()
 			if err != nil {
 				t.Fatalf("newHelmSettings returned an error: %v", err)
 			}
 			defer cleanup()
 
 			options := action.ChartPathOptions{RepoURL: server.URL, Version: "0.1.0"}
-			location, err := locateChart(context.Background(), &options, "retry-test", settings)
+			location, err := locateChart(context.Background(), &options, "retry-test", settings, directory)
 
 			if got := atomic.LoadInt32(archiveRequests); got != tc.wantRequests {
 				t.Errorf("archive requests = %d, want %d", got, tc.wantRequests)
@@ -344,17 +346,73 @@ func TestLocateChartDoesNotRetryLocalCharts(t *testing.T) {
 		DefaultRetryInitialDelay = previous
 	})
 
-	settings, cleanup, err := newHelmSettings()
+	settings, directory, cleanup, err := newHelmSettings()
 	if err != nil {
 		t.Fatalf("newHelmSettings returned an error: %v", err)
 	}
 	defer cleanup()
 
 	options := action.ChartPathOptions{}
-	_, err = locateChart(context.Background(), &options, filepath.Join(t.TempDir(), "missing-chart"), settings)
+	_, err = locateChart(context.Background(), &options, filepath.Join(t.TempDir(), "missing-chart"), settings, directory)
 	if err == nil {
 		t.Fatal("err = nil, want an error for a missing local chart")
 	}
+}
+
+func TestLocateChartIgnoresWorkingDirectoryNamedLikeChart(t *testing.T) {
+	useFastRetries(t)
+	server, _ := newChartRepositoryServer(t, 0)
+
+	workingDirectory := t.TempDir()
+	if err := os.Mkdir(filepath.Join(workingDirectory, "retry-test"), 0o755); err != nil {
+		t.Fatalf("unable to create a directory named like the chart: %v", err)
+	}
+	t.Chdir(workingDirectory)
+
+	settings, directory, cleanup, err := newHelmSettings()
+	if err != nil {
+		t.Fatalf("newHelmSettings returned an error: %v", err)
+	}
+
+	options := action.ChartPathOptions{RepoURL: server.URL, Version: "0.1.0"}
+	location, err := locateChart(context.Background(), &options, "retry-test", settings, directory)
+	if err != nil {
+		t.Fatalf("err = %v, want nil", err)
+	}
+	if strings.HasPrefix(location, workingDirectory) {
+		t.Errorf("located chart %q is the working directory's, want the repository's", location)
+	}
+
+	current, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("unable to read the working directory: %v", err)
+	}
+	if resolved, _ := filepath.EvalSymlinks(current); resolved != mustEvalSymlinks(t, workingDirectory) {
+		t.Errorf("working directory = %q after locateChart, want %q", current, workingDirectory)
+	}
+
+	if err := os.Chdir(directory); err != nil {
+		t.Fatalf("unable to change to the scratch directory: %v", err)
+	}
+	cleanup()
+
+	current, err = os.Getwd()
+	if err != nil {
+		t.Fatalf("unable to read the working directory after cleanup: %v", err)
+	}
+	if resolved, _ := filepath.EvalSymlinks(current); resolved != mustEvalSymlinks(t, workingDirectory) {
+		t.Errorf("working directory = %q after cleanup, want %q", current, workingDirectory)
+	}
+}
+
+// mustEvalSymlinks resolves symlinks in a path, failing the test on error
+func mustEvalSymlinks(t *testing.T, path string) string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatalf("unable to resolve %q: %v", path, err)
+	}
+	return resolved
 }
 
 func TestReleaseStateFromRevisions(t *testing.T) {

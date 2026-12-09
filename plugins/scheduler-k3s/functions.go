@@ -30,7 +30,6 @@ import (
 	"golang.org/x/sync/errgroup"
 	"gopkg.in/yaml.v3"
 	helmchart "helm.sh/helm/v3/pkg/chart"
-	"helm.sh/helm/v3/pkg/strvals"
 	corev1 "k8s.io/api/core/v1"
 	v1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
@@ -766,13 +765,16 @@ func normalizeKedaTrigger(trigger ProcessAutoscalingTrigger) ProcessAutoscalingT
 	return trigger
 }
 
-// clampMaxReplicas raises the maximum replica count to at least the minimum,
-// and to at least one, as keda 2.20 and later reject a ScaledObject whose
-// maximum is below its minimum or zero
+// clampMaxReplicas raises a positive maximum replica count to at least the
+// minimum, as keda 2.20 and later reject a ScaledObject whose maximum is below
+// its minimum. A maximum of zero is left alone, so it is omitted from the
+// ScaledObject and keda uses its default.
 func clampMaxReplicas(minReplicas int, maxReplicas int) int {
-	floor := max(1, minReplicas)
-	if maxReplicas < floor {
-		return floor
+	if maxReplicas <= 0 {
+		return 0
+	}
+	if maxReplicas < minReplicas {
+		return minReplicas
 	}
 	return maxReplicas
 }
@@ -2556,9 +2558,76 @@ func installHelmCharts(ctx context.Context, clientset KubernetesClient, input In
 	}
 
 	for _, plan := range plans {
+		if plan.ReplacesChart != nil {
+			if err := uninstallReplacedIngressChart(ctx, clientset, *plan.ReplacesChart, plan.Chart); err != nil {
+				return err
+			}
+		}
+
 		if err := installHelmChart(ctx, clientset, plan); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+const (
+	// loadBalancersGoneInterval is how often an uninstalled ingress chart's
+	// LoadBalancer Services are checked for
+	loadBalancersGoneInterval = 2 * time.Second
+
+	// loadBalancersGoneTimeout is how long an uninstalled ingress chart's
+	// LoadBalancer Services may take to go
+	loadBalancersGoneTimeout = 5 * time.Minute
+)
+
+// uninstallReplacedIngressChart uninstalls the ingress chart that ingress-class
+// no longer selects, clears its pending post-upgrade hooks, and waits until
+// its LoadBalancer Services are gone, so that the selected ingress chart can
+// bind the same ports
+func uninstallReplacedIngressChart(ctx context.Context, clientset KubernetesClient, replaced HelmChart, selected HelmChart) error {
+	common.LogInfo1(fmt.Sprintf("Uninstalling chart %s, as ingress-class selects %s", replaced.ReleaseName, selected.ReleaseName))
+	helmAgent, err := NewHelmAgent(replaced.Namespace, DeployLogPrinter)
+	if err != nil {
+		return fmt.Errorf("Error creating helm agent: %w", err)
+	}
+
+	if err := helmAgent.UninstallChart(replaced.ReleaseName); err != nil {
+		return fmt.Errorf("Error uninstalling chart %s: %w", replaced.ReleaseName, err)
+	}
+
+	if err := writeChartPendingHooks(replaced.ReleaseName, nil); err != nil {
+		return err
+	}
+
+	if err := waitForLoadBalancersGone(ctx, clientset, replaced.Namespace, loadBalancersGoneInterval, loadBalancersGoneTimeout); err != nil {
+		return fmt.Errorf("Error waiting for chart %s to be removed: %w", replaced.ReleaseName, err)
+	}
+
+	common.LogWarn(fmt.Sprintf("Apps must be redeployed to pick up the %s ingress class", getComputedIngressClass()))
+	return nil
+}
+
+// waitForLoadBalancersGone polls until no Service of type LoadBalancer is left
+// in namespace, or the timeout passes
+func waitForLoadBalancersGone(ctx context.Context, clientset KubernetesClient, namespace string, interval time.Duration, timeout time.Duration) error {
+	remaining := []string{}
+	err := wait.PollUntilContextTimeout(ctx, interval, timeout, true, func(ctx context.Context) (bool, error) {
+		services, err := clientset.ListServices(ctx, ListServicesInput{Namespace: namespace})
+		if err != nil {
+			return false, err
+		}
+
+		remaining = []string{}
+		for _, service := range services {
+			if service.Spec.Type == corev1.ServiceTypeLoadBalancer {
+				remaining = append(remaining, service.Name)
+			}
+		}
+		return len(remaining) == 0, nil
+	})
+	if err != nil {
+		return fmt.Errorf("LoadBalancer Services in namespace %s were not removed, remaining %s: %w", namespace, strings.Join(remaining, ", "), err)
 	}
 	return nil
 }
@@ -2693,14 +2762,241 @@ func chartValues(chart HelmChart) (map[string]interface{}, error) {
 	if err != nil {
 		return nil, fmt.Errorf("Error getting chart properties: %w", err)
 	}
-	for key, value := range chartProperties {
-		strval := fmt.Sprintf("%s=%s", key, value)
-		if err := strvals.ParseInto(strval, values); err != nil {
-			return nil, fmt.Errorf("Error parsing chart property %s: %w", strval, err)
-		}
+	if err := applyChartOverrides(values, chartProperties); err != nil {
+		return nil, err
 	}
 
 	return values, nil
+}
+
+// maxOverrideIndex is the largest list index a chart override key may use,
+// matching the limit helm's --set parser enforces
+const maxOverrideIndex = 65536
+
+// overridePathElement is one element of a parsed chart override key: a map
+// key, or a list index when IsIndex is set
+type overridePathElement struct {
+	// Index is the list index, when IsIndex is set
+	Index int
+
+	// IsIndex is whether the element is a list index
+	IsIndex bool
+
+	// Key is the map key, when IsIndex is not set
+	Key string
+}
+
+// parseOverrideKey splits a chart override key into its path. Keys use helm's
+// --set key grammar: segments are separated by a dot, a backslash escapes the
+// next character (so a literal dot is written as \.), and a segment may end
+// in one or more [N] list indexes.
+func parseOverrideKey(key string) ([]overridePathElement, error) {
+	path := []overridePathElement{}
+	runes := []rune(key)
+	segment := []rune{}
+	hasSegment := false
+	afterIndex := false
+
+	finishSegment := func() error {
+		if !hasSegment {
+			return fmt.Errorf("Invalid chart override key %q: empty key segment", key)
+		}
+		path = append(path, overridePathElement{Key: string(segment)})
+		segment = []rune{}
+		hasSegment = false
+		return nil
+	}
+
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		switch {
+		case r == '\\':
+			if afterIndex {
+				return nil, fmt.Errorf("Invalid chart override key %q: expected '.' or '[' after a list index", key)
+			}
+			if i+1 >= len(runes) {
+				return nil, fmt.Errorf("Invalid chart override key %q: trailing escape", key)
+			}
+			i++
+			segment = append(segment, runes[i])
+			hasSegment = true
+		case r == '.':
+			if afterIndex {
+				afterIndex = false
+				if i+1 >= len(runes) {
+					return nil, fmt.Errorf("Invalid chart override key %q: empty key segment", key)
+				}
+				continue
+			}
+			if err := finishSegment(); err != nil {
+				return nil, err
+			}
+			if i+1 >= len(runes) {
+				return nil, fmt.Errorf("Invalid chart override key %q: empty key segment", key)
+			}
+		case r == '[':
+			if !afterIndex {
+				if err := finishSegment(); err != nil {
+					return nil, err
+				}
+			}
+			end := i + 1
+			for end < len(runes) && runes[end] != ']' {
+				end++
+			}
+			if end >= len(runes) {
+				return nil, fmt.Errorf("Invalid chart override key %q: unterminated list index", key)
+			}
+			index, err := strconv.Atoi(string(runes[i+1 : end]))
+			if err != nil || index < 0 {
+				return nil, fmt.Errorf("Invalid chart override key %q: invalid list index %q", key, string(runes[i+1:end]))
+			}
+			if index > maxOverrideIndex {
+				return nil, fmt.Errorf("Invalid chart override key %q: list index %d is larger than %d", key, index, maxOverrideIndex)
+			}
+			path = append(path, overridePathElement{Index: index, IsIndex: true})
+			afterIndex = true
+			i = end
+		default:
+			if afterIndex {
+				return nil, fmt.Errorf("Invalid chart override key %q: expected '.' or '[' after a list index", key)
+			}
+			segment = append(segment, r)
+			hasSegment = true
+		}
+	}
+
+	if !afterIndex {
+		if err := finishSegment(); err != nil {
+			return nil, err
+		}
+	}
+
+	return path, nil
+}
+
+// typedOverrideValue types a chart override value. A value that is entirely
+// one double-quoted string is unquoted and kept a string. Otherwise the value
+// is typed as helm's --set parser types a single value: true, false and null
+// in any case, 0, and base-10 integers that do not start with 0 become typed
+// values, and anything else is kept verbatim as a string.
+func typedOverrideValue(value string) interface{} {
+	if len(value) >= 2 && strings.HasPrefix(value, `"`) && strings.HasSuffix(value, `"`) {
+		if unquoted, err := strconv.Unquote(value); err == nil {
+			return unquoted
+		}
+	}
+
+	if strings.EqualFold(value, "true") {
+		return true
+	}
+	if strings.EqualFold(value, "false") {
+		return false
+	}
+	if strings.EqualFold(value, "null") {
+		return nil
+	}
+	if value == "0" {
+		return int64(0)
+	}
+	if len(value) != 0 && value[0] != '0' {
+		if parsed, err := strconv.ParseInt(value, 10, 64); err == nil {
+			return parsed
+		}
+	}
+
+	return value
+}
+
+// setOverridePath sets value at path within current, creating maps and
+// growing lists as needed, and returns the updated container
+func setOverridePath(current interface{}, path []overridePathElement, value interface{}) interface{} {
+	if len(path) == 0 {
+		return value
+	}
+
+	element := path[0]
+	if element.IsIndex {
+		list, ok := current.([]interface{})
+		if !ok {
+			list = []interface{}{}
+		}
+		for len(list) <= element.Index {
+			list = append(list, nil)
+		}
+		list[element.Index] = setOverridePath(list[element.Index], path[1:], value)
+		return list
+	}
+
+	values, ok := current.(map[string]interface{})
+	if !ok {
+		values = map[string]interface{}{}
+	}
+	values[element.Key] = setOverridePath(values[element.Key], path[1:], value)
+	return values
+}
+
+// setOverride sets a single chart override in values. The key follows helm's
+// --set key grammar (see parseOverrideKey), while the value is never parsed
+// as --set syntax: it is typed by typedOverrideValue, so commas, braces,
+// backslashes and multi-line values are kept verbatim.
+func setOverride(values map[string]interface{}, key string, value string) error {
+	path, err := parseOverrideKey(key)
+	if err != nil {
+		return err
+	}
+	if path[0].IsIndex {
+		return fmt.Errorf("Invalid chart override key %q: the key must start with a name", key)
+	}
+
+	setOverridePath(values, path, typedOverrideValue(value))
+	return nil
+}
+
+// overridePathsOverlap reports whether one override path is equal to, or a
+// parent of, the other
+func overridePathsOverlap(a []overridePathElement, b []overridePathElement) bool {
+	shortest := min(len(a), len(b))
+	for i := 0; i < shortest; i++ {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// applyChartOverrides sets every chart override in values, in sorted key
+// order so the result does not depend on map ordering. Two keys where one is
+// the other's parent conflict, as the later one would silently replace or
+// extend the earlier one, and are reported as an error naming both keys.
+func applyChartOverrides(values map[string]interface{}, overrides map[string]string) error {
+	keys := make([]string, 0, len(overrides))
+	for key := range overrides {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	applied := map[string][]overridePathElement{}
+	appliedKeys := []string{}
+	for _, key := range keys {
+		path, err := parseOverrideKey(key)
+		if err != nil {
+			return err
+		}
+
+		for _, previous := range appliedKeys {
+			if overridePathsOverlap(applied[previous], path) {
+				return fmt.Errorf("Chart overrides %q and %q conflict, as one sets a parent of the other", previous, key)
+			}
+		}
+
+		if err := setOverride(values, key, overrides[key]); err != nil {
+			return err
+		}
+		applied[key] = path
+		appliedKeys = append(appliedKeys, key)
+	}
+	return nil
 }
 
 // installHelmChart installs or upgrades a single chart to its planned target,
@@ -2766,7 +3062,7 @@ func installHelmChart(ctx context.Context, clientset KubernetesClient, plan Char
 			}
 		}
 
-		stepValues, err := chartStepValues(values, step)
+		stepValues, err := chartStepValues(chart, values, step)
 		if err != nil {
 			return fmt.Errorf("Error preparing values for %s@%s: %w", chart.ReleaseName, step.Version, err)
 		}

@@ -395,7 +395,7 @@ dokku domains:add node-js-app '*.node-js-app.com'
 
 A wildcard matches exactly one label, matching DNS itself, so `*.node-js-app.com` covers `api.node-js-app.com` but not `node-js-app.com` or `api.staging.node-js-app.com`. Add the apex as a separate domain if it should also be served.
 
-An exact domain always takes precedence over a wildcard, including across apps. If one app serves `*.node-js-app.com` and another serves `api.node-js-app.com`, requests for `api.node-js-app.com` are routed to the second app.
+An exact domain always takes precedence over a wildcard, including across apps. If one app serves `*.node-js-app.com` and another serves `api.node-js-app.com`, requests for `api.node-js-app.com` are routed to the second app. This also holds for routes added via `proxy:route:set` on the `traefik` ingress class: a wildcard app's path routes are given a priority below that of any exact domain, while a longer path still takes precedence over a shorter path that is a prefix of it, for prefix chains up to seven paths deep. The priorities are applied on the wildcard app's next deploy.
 
 Only the leading label may be wildcarded. A domain such as `api.*.node-js-app.com` is treated as a literal hostname and will not match anything.
 
@@ -861,7 +861,7 @@ Each value in the `metadata` stanza can use the following interpolated strings:
 
 For the `cpu` and `memory` scalers, a `type` key in `metadata` is passed to Keda as the trigger's `metricType`, as Keda 2.18 and later no longer read the metric type from `metadata`.
 
-The maximum replica count passed to Keda is raised to the minimum replica count when it is lower, and to `1` when it is `0`, as newer Keda versions reject a `ScaledObject` with a maximum below its minimum. Keda names the `HorizontalPodAutoscaler` it creates `keda-hpa-<app>-<process-type>`. When that name would exceed the 63 character Kubernetes limit, Dokku sets a shorter name that ends in a hash of the full name.
+The maximum replica count passed to Keda is raised to the minimum replica count when it is lower, as newer Keda versions reject a `ScaledObject` with a maximum below its minimum. A maximum of `0` is not passed to Keda, which then uses its default maximum of `100`. Keda names the `HorizontalPodAutoscaler` it creates `keda-hpa-<app>-<process-type>`. When that name would exceed the 63 character Kubernetes limit, Dokku sets a shorter name that ends in a hash of the full name.
 
 Dokku configures a Keda `fallback` (with a failure threshold of `3` and the configured replica count) on the generated `ScaledObject` so that scaling falls back to the configured replica count when a scaler's metric source becomes unavailable. Keda only allows `fallback` when at least one trigger is something other than `cpu` or `memory`, so Dokku omits the `fallback` block when every configured trigger is a `cpu` or `memory` scaler.
 
@@ -1226,7 +1226,7 @@ dokku scheduler-k3s:charts:set cert-manager.replicaCount 2
 ```
 
 > [!NOTE]
-> Properties follow dot-notation, and are expanded according to Helm's internal logic. See the [Helm documentation](https://helm.sh/docs/helm/helm_install/#helm-install) for `helm install` for further details.
+> Property names follow dot-notation, as with `helm install --set`: each `.` separates a level of the chart's values, `\.` escapes a dot that is part of a key (such as `podAnnotations.example\.com/key`), and a key may end in a list index such as `tolerations[0].key`. Values are not parsed with Helm's `--set` syntax. The values `true`, `false` and `null` (in any case), `0` and integers that do not start with `0` are typed, a value wrapped entirely in double quotes is unquoted and kept a string (so `"9090"` stays a string), and every other value is kept verbatim as a string, including commas, braces, backslashes, JSON and decimal numbers such as `1.10`. Overrides are applied in sorted order, and setting both a key and one of its children, such as `controller` and `controller.replicas`, fails the command.
 
 Chart overrides are values passed to a chart, not the version of the chart itself. Dokku pins the version of every chart it manages, and those versions are not user-configurable. The pinned versions are tracked in [`plugins/scheduler-k3s/dependencies.json`](https://github.com/dokku/dokku/blob/master/plugins/scheduler-k3s/dependencies.json), along with the Kubernetes versions each one is installed on.
 
@@ -1251,7 +1251,7 @@ Before any chart is changed, the command also loads every chart version it will 
 
 A release left in a `pending-install`, `pending-upgrade` or `pending-rollback` state, for example by a helm operation that was interrupted, stops the command before any chart is changed, as helm refuses to upgrade it. The error names the command that clears it: `helm -n <namespace> rollback <release>` for a pending upgrade or rollback, and `helm -n <namespace> uninstall <release>` for a pending install. Only run it when no other helm operation is running against the release.
 
-Property names may contain `/` (e.g. for Kubernetes-style annotation keys such as `service.annotations.prometheus.io/scrape`) and values may span multiple lines; both are preserved verbatim.
+Property names may contain `/` (e.g. for Kubernetes-style annotation keys such as `service.annotations.prometheus\.io/scrape`, where the dot in the annotation key is escaped) and values may span multiple lines; both are preserved verbatim.
 
 To unset a chart property, omit the value from the `scheduler-k3s:charts:set` call:
 
@@ -1299,7 +1299,9 @@ Any other chart that Dokku manages can be disabled with `scheduler-k3s:charts:di
 dokku scheduler-k3s:charts:disable longhorn
 ```
 
-The `traefik` and `ingress-nginx` charts cannot be enabled or disabled, as the [ingress class](#initializing-a-cluster) decides which of the two is installed.
+The `traefik` and `ingress-nginx` charts cannot be enabled or disabled, as the [ingress class](#initializing-a-cluster) decides which of the two is installed. When the `ingress-class` property is changed on an existing cluster, `scheduler-k3s:ensure-charts` uninstalls the controller that is no longer selected right before it installs the selected one, and waits until the old controller's `LoadBalancer` services are gone so the two do not contend for ports 80 and 443. Apps must then be redeployed to pick up the new ingress class.
+
+The `keda-add-ons-http` chart requires the `keda` chart. When `keda-add-ons-http` would be installed or upgraded while `keda` is disabled, or while `keda` is neither installed nor being installed in the same run, `scheduler-k3s:ensure-charts` fails before any chart is changed. Disabling `keda` with `scheduler-k3s:charts:disable` logs a warning naming the charts that require it, which should be disabled as well.
 
 A chart that has not been explicitly enabled or disabled is managed when it is already installed on the cluster. Clusters created before Longhorn became optional therefore continue to receive Longhorn upgrades. A chart that is neither explicitly configured nor installed uses its default, which is enabled for every chart except `longhorn`.
 
@@ -1308,7 +1310,7 @@ Disabling a chart does not uninstall it. Dokku stops upgrading the release and l
 > [!WARNING]
 > Uninstalling Longhorn deletes the volumes it manages, along with any data stored in them.
 
-The `scheduler-k3s:charts:report` command shows whether each chart is enabled and where that state comes from: `property` when it was explicitly set, `installed` when the release already exists, and `default` otherwise. The explicitly set value is also exposed as the `--scheduler-k3s-global-chart-enabled.<chart-name>` key of `scheduler-k3s:report --global`.
+The `scheduler-k3s:charts:report` command shows whether each chart is enabled and where that state comes from: `property` when it was explicitly set, `installed` when the release already exists, and `default` otherwise. The ingress chart that the `ingress-class` property does not select is shown as disabled, with the source `ingress-class`. The explicitly set value is also exposed as the `--scheduler-k3s-global-chart-enabled.<chart-name>` key of `scheduler-k3s:report --global`.
 
 #### Replacing the entire chart override set
 

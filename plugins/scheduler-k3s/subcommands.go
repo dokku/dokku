@@ -774,7 +774,7 @@ func CommandChartsReport(chartName string, format string, infoFlag string) error
 	for _, chart := range charts {
 		common.LogInfo2Quiet(fmt.Sprintf("%s chart information", chart.ReleaseName))
 
-		enabledState, err := resolveChartEnabled(chart, common.PropertyGet("scheduler-k3s", "--global", chartEnabledProperty(chart.ReleaseName)), chartInstalledForReport(chart))
+		enabledState, err := chartReportEnabledState(chart, common.PropertyGet("scheduler-k3s", "--global", chartEnabledProperty(chart.ReleaseName)), chartInstalledForReport(chart), getComputedIngressClass())
 		if err != nil {
 			return err
 		}

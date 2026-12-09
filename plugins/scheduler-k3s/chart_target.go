@@ -126,8 +126,39 @@ type ChartInstallPlan struct {
 	// the release has no deployed revision
 	InstalledRevision Release
 
+	// ReplacesChart is the ingress chart not selected by ingress-class whose
+	// release is uninstalled right before this chart is installed, when set
+	ReplacesChart *HelmChart
+
 	// Target is the chart version to install
 	Target ChartTarget
+}
+
+// ingressChartPaths maps each ingress class to the chart that serves it
+var ingressChartPaths = map[string]string{
+	"nginx":   "ingress-nginx",
+	"traefik": "traefik",
+}
+
+// otherIngressChart returns the ingress chart that ingressClass does not
+// select, when chart is the ingress chart it does select
+func otherIngressChart(chart HelmChart, ingressClass string, charts []HelmChart) (HelmChart, bool) {
+	selected, ok := ingressChartPaths[ingressClass]
+	if !ok || chart.ChartPath != selected {
+		return HelmChart{}, false
+	}
+
+	for class, chartPath := range ingressChartPaths {
+		if class == ingressClass {
+			continue
+		}
+		for _, candidate := range charts {
+			if candidate.ChartPath == chartPath {
+				return candidate, true
+			}
+		}
+	}
+	return HelmChart{}, false
 }
 
 // PlanChartInstallsInput is the input for the planChartInstalls function
@@ -206,7 +237,72 @@ func planChartInstalls(ctx context.Context, input PlanChartInstallsInput) ([]Cha
 		}
 	}
 
-	return plans, errors.Join(errs...)
+	satisfied := []ChartInstallPlan{}
+	for _, plan := range plans {
+		if err := checkChartRequirements(input, plan.Chart, plans); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		satisfied = append(satisfied, plan)
+	}
+
+	return satisfied, errors.Join(errs...)
+}
+
+// checkChartRequirements checks that every chart a planned chart requires is
+// enabled, and is either deployed or planned in the same run
+func checkChartRequirements(input PlanChartInstallsInput, chart HelmChart, plans []ChartInstallPlan) error {
+	errs := []error{}
+	for _, required := range chart.Requires {
+		satisfied, err := chartRequirementSatisfied(input, required, plans)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if !satisfied {
+			errs = append(errs, fmt.Errorf("Chart %s requires chart %s, which is not enabled or will not be installed. Run 'scheduler-k3s:charts:enable %s', or 'scheduler-k3s:charts:disable %s'", chart.ReleaseName, required, required, chart.ReleaseName))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// chartRequirementSatisfied reports whether a required chart is enabled and
+// either deployed or in this run's plans
+func chartRequirementSatisfied(input PlanChartInstallsInput, required string, plans []ChartInstallPlan) (bool, error) {
+	var requiredChart *HelmChart
+	for i := range input.Charts {
+		if input.Charts[i].ReleaseName == required {
+			requiredChart = &input.Charts[i]
+			break
+		}
+	}
+	if requiredChart == nil {
+		return false, fmt.Errorf("Chart %s is required but is not a known chart", required)
+	}
+
+	state, err := input.ReleaseState(*requiredChart)
+	if err != nil {
+		return false, fmt.Errorf("Unable to get release state for %s: %w", required, err)
+	}
+
+	enabledState, err := input.Enabled(*requiredChart, state.Deployed)
+	if err != nil {
+		return false, err
+	}
+	if !enabledState.Enabled {
+		return false, nil
+	}
+
+	if state.Deployed.Name != "" {
+		return true, nil
+	}
+
+	for _, plan := range plans {
+		if plan.Chart.ReleaseName == required {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // planChartInstall decides whether and how a single chart is installed,
@@ -292,6 +388,16 @@ func planChartInstall(ctx context.Context, input PlanChartInstallsInput, chart H
 		Target:            target,
 	}
 
+	if other, ok := otherIngressChart(chart, input.IngressClass, input.Charts); ok {
+		otherState, err := input.ReleaseState(other)
+		if err != nil {
+			return nil, fmt.Errorf("Unable to get release state for %s: %w", other.ReleaseName, err)
+		}
+		if otherState.Latest.Name != "" {
+			plan.ReplacesChart = &other
+		}
+	}
+
 	errs := []error{}
 	for _, hook := range hooks {
 		if hook.Preflight == nil {
@@ -345,7 +451,7 @@ func checkChartUpgradeStep(chart HelmChart, step ChartUpgradeStep, target ChartT
 		return fmt.Errorf("Chart %s@%s requires Kubernetes %s, but the cluster runs %s", chart.ReleaseName, step.Version, kubeVersion, clusterVersion)
 	}
 
-	stepValues, err := chartStepValues(values, step)
+	stepValues, err := chartStepValues(chart, values, step)
 	if err != nil {
 		return fmt.Errorf("Error preparing values for %s@%s: %w", chart.ReleaseName, step.Version, err)
 	}

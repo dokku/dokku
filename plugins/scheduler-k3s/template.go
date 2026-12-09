@@ -99,6 +99,11 @@ type GlobalRoute struct {
 	// Slug is a deterministic kebab-case identifier derived from Path. It is
 	// used as a stable name fragment for generated CRDs.
 	Slug string `yaml:"slug"`
+
+	// Priority is the traefik router priority used for the route on wildcard
+	// domains, from wildcardRoutePriorities. Exact-host routes leave it to
+	// traefik's default.
+	Priority int `yaml:"priority,omitempty"`
 }
 
 // GlobalKedaValues contains the global keda configuration

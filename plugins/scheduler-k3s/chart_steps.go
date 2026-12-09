@@ -35,7 +35,7 @@ type ChartUpgradeStep struct {
 // next step. A final step installs the target unless the last hook step
 // already did.
 func chartUpgradeSteps(plan ChartInstallPlan) []ChartUpgradeStep {
-	applyCRDs := plan.Chart.UpgradeCRDs && plan.InstalledRevision.Name != ""
+	applyCRDs := plan.Chart.UpgradeCRDs
 
 	steps := []ChartUpgradeStep{}
 	pendingPre := []ChartHook{}
@@ -86,12 +86,28 @@ func chartUpgradeSteps(plan ChartInstallPlan) []ChartUpgradeStep {
 }
 
 // chartStepValues returns the helm values for a step, applying the step's
-// values transform to a copy of values when it has one
-func chartStepValues(values map[string]interface{}, step ChartUpgradeStep) (map[string]interface{}, error) {
-	if step.Values == nil {
-		return values, nil
+// values transform to a copy of values when it has one. For cert-manager
+// v1.15 and later, an installCRDs value is mapped onto crds.enabled, as those
+// releases only read crds.enabled.
+func chartStepValues(chart HelmChart, values map[string]interface{}, step ChartUpgradeStep) (map[string]interface{}, error) {
+	stepValues := copyValues(values)
+	if stepValues == nil {
+		stepValues = map[string]interface{}{}
 	}
-	return step.Values(copyValues(values))
+
+	if step.Values != nil {
+		var err error
+		stepValues, err = step.Values(stepValues)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if chart.ReleaseName == "cert-manager" && certManagerUsesCRDsEnabled(step.Version) {
+		stepValues = certManagerCRDValues(stepValues)
+	}
+
+	return stepValues, nil
 }
 
 // isIntermediateStep reports whether a step installs a version other than the

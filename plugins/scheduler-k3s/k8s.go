@@ -940,6 +940,30 @@ func (k KubernetesClient) ListPods(ctx context.Context, input ListPodsInput) ([]
 	return podList.Items, err
 }
 
+// ListServicesInput contains all the information needed to list Kubernetes services
+type ListServicesInput struct {
+	// Namespace is the Kubernetes namespace
+	Namespace string
+
+	// LabelSelector is the Kubernetes label selector
+	LabelSelector string
+}
+
+// ListServices lists Kubernetes services
+func (k KubernetesClient) ListServices(ctx context.Context, input ListServicesInput) ([]corev1.Service, error) {
+	listOptions := metav1.ListOptions{LabelSelector: input.LabelSelector}
+	services, err := k.Client.CoreV1().Services(input.Namespace).List(ctx, listOptions)
+	if err != nil {
+		return []corev1.Service{}, err
+	}
+
+	if services == nil {
+		return []corev1.Service{}, &NilResponseError{"services list is nil"}
+	}
+
+	return services.Items, nil
+}
+
 // ListTriggerAuthenticationsInput contains all the information needed to list Kubernetes trigger authentications
 type ListTriggerAuthenticationsInput struct {
 	// Namespace is the Kubernetes namespace

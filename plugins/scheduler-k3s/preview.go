@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -15,6 +16,7 @@ import (
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chart/loader"
+	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/storage/driver"
 )
@@ -111,7 +113,7 @@ func CommandPreview(appName string, diffContext int, showSecrets bool, showSecre
 }
 
 func loadChartForPreview(chartPath string) (*chart.Chart, error) {
-	settings, cleanup, err := newHelmSettings()
+	settings, _, cleanup, err := newHelmSettings()
 	if err != nil {
 		return nil, err
 	}
@@ -190,9 +192,15 @@ func renderInstallDryRun(ctx context.Context, helmAgent *HelmAgent, chartResult 
 		ReleaseName:       chartResult.ReleaseName,
 	}
 
+	apiVersions, err := servedAPIVersions(ctx)
+	if err != nil {
+		return "", err
+	}
+
 	client := action.NewInstall(helmAgent.Configuration)
 	client.DryRun = true
 	client.ClientOnly = true
+	client.APIVersions = apiVersions
 	client.Namespace = chartResult.Namespace
 	client.ReleaseName = chartResult.ReleaseName
 	client.PostRenderer = &kustomizeRenderer
@@ -202,4 +210,34 @@ func renderInstallDryRun(ctx context.Context, helmAgent *HelmAgent, chartResult 
 		return "", fmt.Errorf("Error rendering install dry-run: %w", err)
 	}
 	return rel.Manifest, nil
+}
+
+// servedAPIVersions returns the API group versions the cluster serves. A
+// client-only dry-run otherwise only knows helm's built-in API versions, so
+// templates that check for a CRD's API version, such as cert-manager's, would
+// render as if it were missing.
+func servedAPIVersions(ctx context.Context) (chartutil.VersionSet, error) {
+	clientset, err := NewKubernetesClient()
+	if err != nil {
+		return nil, fmt.Errorf("Error creating kubernetes client: %w", err)
+	}
+
+	served, err := servedClusterResources(ctx, clientset)
+	if err != nil {
+		return nil, err
+	}
+
+	return apiVersionSet(served.APIVersions), nil
+}
+
+// apiVersionSet returns the served API group versions as a sorted version set
+func apiVersionSet(apiVersions map[string]bool) chartutil.VersionSet {
+	versions := chartutil.VersionSet{}
+	for apiVersion, ok := range apiVersions {
+		if ok {
+			versions = append(versions, apiVersion)
+		}
+	}
+	sort.Strings(versions)
+	return versions
 }

@@ -41,9 +41,14 @@ spec:
     {{- range $rdx, $route := $.Values.global.network.routes }}
     - kind: Rule
       match: {{ include "traefik.host.match" (dict "root" $ "domain" $domain.name) }} && PathPrefix(`{{ $route.path }}`)
-      # No explicit priority - traefik's default (rule length) gives
+      # Exact hosts use traefik's default priority (rule length), which gives
       # longest-prefix-wins because Host(...) && PathPrefix(...) is always
-      # longer than web's bare Host(...) rule below.
+      # longer than web's bare Host(...) rule below. Wildcard hosts get an
+      # explicit priority below that of any exact-host rule, so another app's
+      # exact host always wins over this app's wildcard routes.
+      {{- if and (hasPrefix "*." $domain.name) $route.priority }}
+      priority: {{ $route.priority }}
+      {{- end }}
       middlewares:
         - name: {{ $.Values.global.app_name}}-{{ $processName }}-compression
           namespace: {{ $.Values.global.namespace }}
