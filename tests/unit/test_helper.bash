@@ -819,6 +819,10 @@ install_k3s() {
     args="$args --kubelet-args $KUBELET_ARGS"
   fi
 
+  if [[ -n "$K3S_VERSION" ]]; then
+    args="$args --k3s-version $K3S_VERSION"
+  fi
+
   run /bin/bash -c "dokku scheduler-k3s:initialize ${args}"
   echo "output: $output"
   echo "status: $status"

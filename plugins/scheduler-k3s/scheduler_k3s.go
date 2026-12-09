@@ -53,6 +53,12 @@ var (
 		"rollback-on-failure":          true,
 		"shm-size":                     true,
 		"token":                        true,
+		"upgrade-concurrency":          true,
+		"upgrade-drain":                true,
+		"upgrade-window-days":          true,
+		"upgrade-window-end-time":      true,
+		"upgrade-window-start-time":    true,
+		"upgrade-window-time-zone":     true,
 	}
 )
 

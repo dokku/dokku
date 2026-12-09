@@ -366,6 +366,19 @@ func main() {
 		args := flag.NewFlagSet("scheduler-k3s:show-kubeconfig", flag.ExitOnError)
 		args.Parse(os.Args[2:])
 		err = scheduler_k3s.CommandShowKubeconfig()
+	case "upgrade":
+		args := flag.NewFlagSet("scheduler-k3s:upgrade", flag.ExitOnError)
+		k3sVersion := args.String("k3s-version", "", "k3s-version: k3s release to upgrade to, defaults to the version pinned by dokku")
+		noWait := args.Bool("no-wait", false, "no-wait: return once the upgrade plans are applied, without waiting for the nodes")
+		timeout := args.String("timeout", "30m", "timeout: how long each upgrade phase may take")
+		skipVersionCheck := args.Bool("skip-version-check", false, "skip-version-check: skip every check that needs network access")
+		args.Parse(os.Args[2:])
+		err = scheduler_k3s.CommandUpgrade(scheduler_k3s.UpgradeInput{
+			K3sVersion:       *k3sVersion,
+			NoWait:           *noWait,
+			SkipVersionCheck: *skipVersionCheck,
+			Timeout:          *timeout,
+		})
 	case "uninstall":
 		args := flag.NewFlagSet("scheduler-k3s:uninstall", flag.ExitOnError)
 		args.Parse(os.Args[2:])

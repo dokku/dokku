@@ -706,3 +706,325 @@ func TestPlanChartInstallsDetectsOtherIngressRelease(t *testing.T) {
 		}
 	})
 }
+
+// decisionLog records the reasons logged for each chart
+type decisionLog struct {
+	reasons map[string][]string
+}
+
+// log records a decision
+func (d *decisionLog) log(chart HelmChart, decision ChartInstallDecision) {
+	if d.reasons == nil {
+		d.reasons = map[string][]string{}
+	}
+	d.reasons[chart.ReleaseName] = append(d.reasons[chart.ReleaseName], decision.Reason)
+}
+
+func TestPlanChartPath(t *testing.T) {
+	previous := ChartHooks
+	t.Cleanup(func() { ChartHooks = previous })
+	ChartHooks = map[string][]ChartHook{
+		"stepped": {makeHook("1.1.0"), makeHook("1.2.0")},
+	}
+
+	follow := HelmChart{
+		ReleaseName:    "follow",
+		ChartPath:      "follow",
+		Version:        "3.0.0",
+		KubeVersion:    ">=1.36.0-0",
+		DefaultEnabled: true,
+		Fallbacks: []HelmChartVersion{
+			{Version: "2.0.0", KubeVersion: ">=1.34.0-0"},
+			{Version: "1.0.0", KubeVersion: ">=1.30.0-0"},
+		},
+	}
+
+	t.Run("a chart follows its fallbacks across steps", func(t *testing.T) {
+		input := planFixture([]HelmChart{follow}, "", map[string]Release{"follow": {Name: "follow", Version: "1.0.0"}}, nil)
+		log := decisionLog{}
+		input.Log = log.log
+
+		if err := planChartPath(context.Background(), input, []string{"v1.33.5+k3s1", "v1.34.3+k3s1", "v1.35.1+k3s1", "v1.36.7+k3s1"}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		want := []string{
+			"Skipping chart: already installed",
+			"Installing chart due to version mismatch: 1.0.0 != 2.0.0",
+			"Skipping chart: already installed",
+			"Installing chart due to version mismatch: 2.0.0 != 3.0.0",
+		}
+		if !equalStrings(log.reasons["follow"], want) {
+			t.Errorf("reasons = %v, want %v", log.reasons["follow"], want)
+		}
+	})
+
+	t.Run("a chart blocked mid-path is an error prefixed with its version", func(t *testing.T) {
+		stepped := HelmChart{
+			ReleaseName:    "stepped",
+			ChartPath:      "stepped",
+			Version:        "1.2.0",
+			KubeVersion:    ">=1.34.0-0",
+			DefaultEnabled: true,
+			Fallbacks:      []HelmChartVersion{{Version: "1.0.0", KubeVersion: ">=1.25.0-0"}},
+		}
+		input := planFixture(
+			[]HelmChart{stepped},
+			"",
+			map[string]Release{"stepped": {Name: "stepped", Version: "1.0.0"}},
+			map[string]string{"stepped@1.1.0": ">=1.25.0-0 <1.33.0-0"},
+		)
+
+		err := planChartPath(context.Background(), input, []string{"v1.32.1+k3s1", "v1.33.5+k3s1", "v1.34.3+k3s1"})
+		if err == nil {
+			t.Fatalf("expected an error")
+		}
+		if !strings.Contains(err.Error(), "Kubernetes v1.34.3+k3s1: Chart stepped must be upgraded through 1.1.0") {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+
+	fresh := HelmChart{ReleaseName: "fresh", ChartPath: "fresh", Version: "2.0.0", KubeVersion: ">=1.36.0-0", DefaultEnabled: true}
+
+	t.Run("a chart installable only at the target is deferred until then", func(t *testing.T) {
+		input := planFixture([]HelmChart{fresh}, "", map[string]Release{}, nil)
+		log := decisionLog{}
+		input.Log = log.log
+
+		if err := planChartPath(context.Background(), input, []string{"v1.34.3+k3s1", "v1.35.1+k3s1", "v1.36.7+k3s1"}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		reasons := log.reasons["fresh"]
+		if len(reasons) != 3 || !strings.HasPrefix(reasons[0], "Deferring chart") || !strings.HasPrefix(reasons[1], "Deferring chart") || reasons[2] != "Installing missing chart at 2.0.0" {
+			t.Errorf("reasons = %v", reasons)
+		}
+	})
+
+	t.Run("a deferred chart the target cannot install is an error at the target only", func(t *testing.T) {
+		input := planFixture([]HelmChart{fresh}, "", map[string]Release{}, nil)
+
+		err := planChartPath(context.Background(), input, []string{"v1.34.3+k3s1", "v1.35.1+k3s1"})
+		if err == nil {
+			t.Fatalf("expected an error")
+		}
+		if strings.Contains(err.Error(), "Kubernetes v1.34.3+k3s1") || !strings.Contains(err.Error(), "Kubernetes v1.35.1+k3s1: Chart fresh requires Kubernetes >=1.36.0-0") {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("a skipped chart keeps its revision", func(t *testing.T) {
+		old := HelmChart{ReleaseName: "old", ChartPath: "old", Version: "2.0.0", KubeVersion: ">=1.36.0-0", DefaultEnabled: true}
+		input := planFixture([]HelmChart{old}, "", map[string]Release{"old": {Name: "old", Version: "1.0.0"}}, nil)
+		log := decisionLog{}
+		input.Log = log.log
+
+		if err := planChartPath(context.Background(), input, []string{"v1.35.1+k3s1", "v1.36.7+k3s1"}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		reasons := log.reasons["old"]
+		if len(reasons) != 2 || !strings.HasPrefix(reasons[0], "Skipping chart: no version is compatible") || reasons[1] != "Installing chart due to version mismatch: 1.0.0 != 2.0.0" {
+			t.Errorf("reasons = %v", reasons)
+		}
+	})
+
+	t.Run("errors at two versions are reported while other charts move forward", func(t *testing.T) {
+		broken := HelmChart{
+			ReleaseName:    "broken",
+			ChartPath:      "broken",
+			Version:        "2.0.0",
+			KubeVersion:    ">=1.35.0-0",
+			DefaultEnabled: true,
+			Fallbacks:      []HelmChartVersion{{Version: "1.0.0", KubeVersion: ">=1.30.0-0"}},
+		}
+		input := planFixture([]HelmChart{broken, follow}, "", map[string]Release{"follow": {Name: "follow", Version: "1.0.0"}}, nil)
+		load := input.LoadChart
+		input.LoadChart = func(chart HelmChart, version string) (*helmchart.Chart, error) {
+			if chart.ReleaseName == "broken" {
+				return nil, errors.New("unreachable repository")
+			}
+			return load(chart, version)
+		}
+		log := decisionLog{}
+		input.Log = log.log
+
+		err := planChartPath(context.Background(), input, []string{"v1.34.3+k3s1", "v1.36.7+k3s1"})
+		if err == nil {
+			t.Fatalf("expected an error")
+		}
+		for _, want := range []string{"Kubernetes v1.34.3+k3s1: Unable to read broken@1.0.0", "Kubernetes v1.36.7+k3s1: Unable to read broken@2.0.0"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error %v does not contain %q", err, want)
+			}
+		}
+		want := []string{
+			"Installing chart due to version mismatch: 1.0.0 != 2.0.0",
+			"Installing chart due to version mismatch: 2.0.0 != 3.0.0",
+		}
+		if !equalStrings(log.reasons["follow"], want) {
+			t.Errorf("follow reasons = %v, want %v", log.reasons["follow"], want)
+		}
+	})
+
+	t.Run("carried-forward releases count as deployed", func(t *testing.T) {
+		base := HelmChart{ReleaseName: "base", ChartPath: "base", Version: "1.0.0", DefaultEnabled: true}
+		dependent := HelmChart{
+			ReleaseName:    "dependent",
+			ChartPath:      "dependent",
+			Version:        "2.0.0",
+			KubeVersion:    ">=1.36.0-0",
+			DefaultEnabled: true,
+			Requires:       []string{"base"},
+			Fallbacks:      []HelmChartVersion{{Version: "1.0.0", KubeVersion: ">=1.30.0-0"}},
+		}
+		input := planFixture([]HelmChart{base, dependent}, "", map[string]Release{}, nil)
+		deployedAtTarget := false
+		input.Enabled = func(chart HelmChart, deployedRevision Release) (ChartEnabledState, error) {
+			if chart.ReleaseName == "base" && deployedRevision.Deployed {
+				deployedAtTarget = true
+			}
+			return resolveChartEnabled(chart, "", deployedRevision.Name != "")
+		}
+
+		if err := planChartPath(context.Background(), input, []string{"v1.34.3+k3s1", "v1.36.7+k3s1"}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !deployedAtTarget {
+			t.Errorf("the carried-forward base release was not marked deployed")
+		}
+	})
+
+	t.Run("every planned chart version is in the cache", func(t *testing.T) {
+		input := planFixture([]HelmChart{follow}, "", map[string]Release{"follow": {Name: "follow", Version: "1.0.0"}}, nil)
+		cache := newChartCache()
+		input.LoadChart = cachedChartLoader(cache, input.LoadChart)
+
+		if err := planChartPath(context.Background(), input, []string{"v1.33.5+k3s1", "v1.34.3+k3s1", "v1.36.7+k3s1"}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		for _, version := range []string{"2.0.0", "3.0.0"} {
+			if !cache.Has(follow, version) {
+				t.Errorf("follow@%s is not cached", version)
+			}
+		}
+	})
+}
+
+func TestChartCache(t *testing.T) {
+	chart := HelmChart{ReleaseName: "cached", ChartPath: "cached", RepoURL: "https://example.com/charts"}
+	calls := 0
+	loader := func(chart HelmChart, version string) (*helmchart.Chart, error) {
+		calls++
+		return fixtureChart(chart.ReleaseName, version, ""), nil
+	}
+
+	cache := newChartCache()
+	warnings := []string{}
+	cache.warn = func(message string) {
+		warnings = append(warnings, message)
+	}
+	load := cachedChartLoader(cache, loader)
+
+	first, err := load(chart, "1.0.0")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if calls != 1 || len(warnings) != 0 {
+		t.Fatalf("a miss before Freeze: calls = %d, warnings = %v", calls, warnings)
+	}
+
+	second, err := load(chart, "v1.0.0")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if second != first || calls != 1 {
+		t.Errorf("a hit called the loader or returned another chart: calls = %d", calls)
+	}
+
+	cache.Freeze()
+	if _, err := load(chart, "2.0.0"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if calls != 2 {
+		t.Errorf("a miss after Freeze did not call the loader: calls = %d", calls)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "live chart plan differs from the preflight") {
+		t.Errorf("warnings = %v", warnings)
+	}
+
+	if _, err := load(chart, "2.0.0"); err != nil || len(warnings) != 1 {
+		t.Errorf("a hit after Freeze warned: %v %v", err, warnings)
+	}
+}
+
+func TestApplyChartCRDsUsesLoadedChart(t *testing.T) {
+	chart := HelmChart{ReleaseName: "cached"}
+	if err := applyChartCRDs(context.Background(), KubernetesClient{}, chart, "1.0.0", fixtureChart("cached", "1.0.0", "")); err != nil {
+		t.Fatalf("applyChartCRDs did not use the loaded chart: %v", err)
+	}
+}
+
+func TestPlanChartInstallsDeferUnavailable(t *testing.T) {
+	t.Run("a deferred selected ingress chart keeps the other release with a warning", func(t *testing.T) {
+		traefik := HelmChart{ReleaseName: "traefik", ChartPath: "traefik", Version: "1.0.0", DefaultEnabled: true}
+		nginx := HelmChart{ReleaseName: "ingress-nginx", ChartPath: "ingress-nginx", Version: "1.0.0", KubeVersion: ">=1.40.0-0", DefaultEnabled: true}
+		input := planFixture([]HelmChart{traefik, nginx}, "v1.36.7+k3s1", map[string]Release{"traefik": {Name: "traefik", Version: "1.0.0"}}, nil)
+		input.IngressClass = "nginx"
+		input.DeferUnavailable = true
+		warnings := map[string]string{}
+		input.Log = func(chart HelmChart, decision ChartInstallDecision) {
+			if decision.Warning {
+				warnings[chart.ReleaseName] = decision.Reason
+			}
+		}
+
+		plans, err := planChartInstalls(context.Background(), input)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(plans) != 0 {
+			t.Fatalf("expected no plans, got %+v", plans)
+		}
+		if !strings.Contains(warnings["traefik"], "ingress-class selects ingress-nginx") {
+			t.Errorf("warnings = %v", warnings)
+		}
+	})
+
+	keda := HelmChart{ReleaseName: "keda", ChartPath: "keda", Version: "1.0.0", KubeVersion: ">=1.40.0-0", DefaultEnabled: true}
+	addOns := HelmChart{ReleaseName: "keda-add-ons-http", ChartPath: "keda-add-ons-http", Version: "1.0.0", DefaultEnabled: true, Requires: []string{"keda"}}
+
+	t.Run("a deferred required chart defers its dependents", func(t *testing.T) {
+		input := planFixture([]HelmChart{keda, addOns}, "v1.36.7+k3s1", map[string]Release{}, nil)
+		input.DeferUnavailable = true
+
+		plans, err := planChartInstalls(context.Background(), input)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(plans) != 0 {
+			t.Errorf("expected no plans, got %+v", plans)
+		}
+	})
+
+	t.Run("without DeferUnavailable the required chart and its dependents are errors", func(t *testing.T) {
+		input := planFixture([]HelmChart{keda, addOns}, "v1.36.7+k3s1", map[string]Release{}, nil)
+
+		_, err := planChartInstalls(context.Background(), input)
+		if err == nil {
+			t.Fatalf("expected an error")
+		}
+		if !strings.Contains(err.Error(), "Chart keda requires Kubernetes >=1.40.0-0") || !strings.Contains(err.Error(), "Chart keda-add-ons-http requires chart keda") {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("at the target of a path a deferred required chart is an error", func(t *testing.T) {
+		input := planFixture([]HelmChart{keda, addOns}, "", map[string]Release{}, nil)
+
+		err := planChartPath(context.Background(), input, []string{"v1.35.1+k3s1", "v1.36.7+k3s1"})
+		if err == nil {
+			t.Fatalf("expected an error")
+		}
+		if strings.Contains(err.Error(), "Kubernetes v1.35.1+k3s1") || !strings.Contains(err.Error(), "Kubernetes v1.36.7+k3s1: Chart keda requires Kubernetes") {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+}

@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"text/template"
 	"time"
 
@@ -2364,6 +2365,10 @@ type ChartInstallDecisionInput struct {
 	// Disabled is whether the chart is disabled for the cluster
 	Disabled bool
 
+	// ExternalCluster is whether the cluster is not a dokku-managed k3s
+	// cluster, which changes how errors say Kubernetes is upgraded
+	ExternalCluster bool
+
 	// ForceChartNames is the list of release names to install regardless of state
 	ForceChartNames []string
 
@@ -2411,6 +2416,16 @@ type ChartInstallDecision struct {
 	Warning bool
 }
 
+// kubernetesUpgradeHint tells the operator how to upgrade Kubernetes: with
+// scheduler-k3s:upgrade on a dokku-managed k3s cluster, and with the
+// cluster's own tooling otherwise
+func kubernetesUpgradeHint(externalCluster bool) string {
+	if externalCluster {
+		return "Upgrade Kubernetes on every node"
+	}
+	return "Run 'dokku scheduler-k3s:upgrade' to upgrade k3s on every node"
+}
+
 // chartInstallDecision reports whether a chart should be installed, and why.
 // A chart is installed at the newest version that supports the cluster's
 // Kubernetes version, and a deployed release is never downgraded unless the
@@ -2443,7 +2458,7 @@ func chartInstallDecision(input ChartInstallDecisionInput) ChartInstallDecision 
 
 		return ChartInstallDecision{
 			Install: false,
-			Err:     fmt.Errorf("Chart %s requires Kubernetes %s, but the cluster runs %s. Upgrade k3s on every node before installing it", input.Chart.ReleaseName, input.Target.LowestKubeVersion, input.Target.ClusterVersion),
+			Err:     fmt.Errorf("Chart %s requires Kubernetes %s, but the cluster runs %s. %s before installing it", input.Chart.ReleaseName, input.Target.LowestKubeVersion, input.Target.ClusterVersion, kubernetesUpgradeHint(input.ExternalCluster)),
 		}
 	}
 
@@ -2466,7 +2481,7 @@ func chartInstallDecision(input ChartInstallDecisionInput) ChartInstallDecision 
 
 			return ChartInstallDecision{
 				Install: false,
-				Err:     fmt.Errorf("Chart %s is installed at %s, which requires Kubernetes %s, but the cluster runs %s. Upgrade k3s on every node, or pass --allow-downgrade to install %s", input.Chart.ReleaseName, input.InstalledRevision.Version, input.InstalledKubeVersion, input.Target.ClusterVersion, input.Target.Version),
+				Err:     fmt.Errorf("Chart %s is installed at %s, which requires Kubernetes %s, but the cluster runs %s. %s, or pass --allow-downgrade to install %s", input.Chart.ReleaseName, input.InstalledRevision.Version, input.InstalledKubeVersion, input.Target.ClusterVersion, kubernetesUpgradeHint(input.ExternalCluster), input.Target.Version),
 			}
 		}
 	}
@@ -2521,6 +2536,13 @@ type InstallHelmChartsInput struct {
 	// than the target is moved down to the target
 	AllowDowngrade bool
 
+	// ChartCache caches the charts planning loads and installs, when set
+	ChartCache *chartCache
+
+	// DeferUnavailable is whether a chart that is not installed and has no
+	// version supporting the cluster is deferred rather than an error
+	DeferUnavailable bool
+
 	// ForceChartNames is the list of release names to install regardless of state
 	ForceChartNames []string
 
@@ -2535,6 +2557,85 @@ type InstallHelmChartsInput struct {
 	LogDecisions bool
 }
 
+// chartCacheKey identifies a chart version in a chartCache
+type chartCacheKey struct {
+	// ChartPath is the name of the chart within its repository
+	ChartPath string
+
+	// RepoURL is the chart repository
+	RepoURL string
+
+	// Version is the chart version without a leading v
+	Version string
+}
+
+// chartCache holds the charts a run has loaded, so that charts loaded during
+// validation are installed later without downloading them again
+type chartCache struct {
+	// charts are the loaded charts
+	charts map[chartCacheKey]*helmchart.Chart
+
+	// frozen is whether a load that misses the cache is warned about
+	frozen bool
+
+	// mu guards charts and frozen
+	mu sync.Mutex
+
+	// warn receives the warning given for a miss after Freeze
+	warn func(message string)
+}
+
+// newChartCache returns an empty chart cache
+func newChartCache() *chartCache {
+	return &chartCache{
+		charts: map[chartCacheKey]*helmchart.Chart{},
+		warn:   common.LogWarn,
+	}
+}
+
+// Freeze makes every later cache miss log a warning that the live chart plan
+// differs from the preflight
+func (c *chartCache) Freeze() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.frozen = true
+}
+
+// Load returns the cached chart at a version, calling load and storing its
+// result on a miss
+func (c *chartCache) Load(chart HelmChart, version string, load func(chart HelmChart, version string) (*helmchart.Chart, error)) (*helmchart.Chart, error) {
+	key := chartCacheKey{ChartPath: chart.ChartPath, RepoURL: chart.RepoURL, Version: strings.TrimPrefix(version, "v")}
+	c.mu.Lock()
+	cached, ok := c.charts[key]
+	frozen := c.frozen
+	c.mu.Unlock()
+	if ok {
+		return cached, nil
+	}
+
+	if frozen && c.warn != nil {
+		c.warn(fmt.Sprintf("Downloading %s@%s, as the live chart plan differs from the preflight", chart.ReleaseName, version))
+	}
+
+	loaded, err := load(chart, version)
+	if err != nil {
+		return nil, err
+	}
+
+	c.mu.Lock()
+	c.charts[key] = loaded
+	c.mu.Unlock()
+	return loaded, nil
+}
+
+// Has reports whether a chart version is cached
+func (c *chartCache) Has(chart HelmChart, version string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.charts[chartCacheKey{ChartPath: chart.ChartPath, RepoURL: chart.RepoURL, Version: strings.TrimPrefix(version, "v")}]
+	return ok
+}
+
 // chartPlanSources are the cluster-backed lookups chart planning uses
 type chartPlanSources struct {
 	// Enabled returns whether a chart is enabled, given its deployed revision
@@ -2547,9 +2648,31 @@ type chartPlanSources struct {
 	ReleaseState func(chart HelmChart) (ReleaseState, error)
 }
 
+// remoteChartLoader returns a function that downloads a chart at a version
+func remoteChartLoader(ctx context.Context) func(chart HelmChart, version string) (*helmchart.Chart, error) {
+	return func(chart HelmChart, version string) (*helmchart.Chart, error) {
+		return loadRemoteChart(ctx, ChartInput{
+			ChartPath: chart.ChartPath,
+			RepoURL:   chart.RepoURL,
+			Version:   version,
+		})
+	}
+}
+
+// cachedChartLoader returns a function that loads charts through cache with
+// load, or load itself when cache is nil
+func cachedChartLoader(cache *chartCache, load func(chart HelmChart, version string) (*helmchart.Chart, error)) func(chart HelmChart, version string) (*helmchart.Chart, error) {
+	if cache == nil {
+		return load
+	}
+	return func(chart HelmChart, version string) (*helmchart.Chart, error) {
+		return cache.Load(chart, version, load)
+	}
+}
+
 // newChartPlanSources builds the lookups chart planning uses, sharing one helm
-// agent per namespace
-func newChartPlanSources(ctx context.Context) chartPlanSources {
+// agent per namespace, and loading charts through cache when it is set
+func newChartPlanSources(ctx context.Context, cache *chartCache) chartPlanSources {
 	helmAgents := map[string]*HelmAgent{}
 	helmAgentFor := func(namespace string) (*HelmAgent, error) {
 		if helmAgent, ok := helmAgents[namespace]; ok {
@@ -2565,14 +2688,8 @@ func newChartPlanSources(ctx context.Context) chartPlanSources {
 	}
 
 	return chartPlanSources{
-		Enabled: chartEnabled,
-		LoadChart: func(chart HelmChart, version string) (*helmchart.Chart, error) {
-			return loadRemoteChart(ctx, ChartInput{
-				ChartPath: chart.ChartPath,
-				RepoURL:   chart.RepoURL,
-				Version:   version,
-			})
-		},
+		Enabled:   chartEnabled,
+		LoadChart: cachedChartLoader(cache, remoteChartLoader(ctx)),
 		ReleaseState: func(chart HelmChart) (ReleaseState, error) {
 			helmAgent, err := helmAgentFor(chart.Namespace)
 			if err != nil {
@@ -2594,19 +2711,21 @@ func installHelmCharts(ctx context.Context, clientset KubernetesClient, input In
 		return fmt.Errorf("Unable to get the cluster's Kubernetes version: %w", err)
 	}
 
-	sources := newChartPlanSources(ctx)
+	sources := newChartPlanSources(ctx, input.ChartCache)
 	plans, err := planChartInstalls(ctx, PlanChartInstallsInput{
-		AllowDowngrade:  input.AllowDowngrade,
-		Charts:          HelmCharts,
-		Clientset:       clientset,
-		ClusterVersion:  clusterVersion,
-		Enabled:         sources.Enabled,
-		ForceChartNames: input.ForceChartNames,
-		ForceInstall:    input.ForceInstall,
-		IngressClass:    input.IngressClass,
-		LoadChart:       sources.LoadChart,
-		ReleaseState:    sources.ReleaseState,
-		Values:          chartValues,
+		AllowDowngrade:   input.AllowDowngrade,
+		Charts:           HelmCharts,
+		Clientset:        clientset,
+		ClusterVersion:   clusterVersion,
+		DeferUnavailable: input.DeferUnavailable,
+		Enabled:          sources.Enabled,
+		ExternalCluster:  !isK3sKubernetes(),
+		ForceChartNames:  input.ForceChartNames,
+		ForceInstall:     input.ForceInstall,
+		IngressClass:     input.IngressClass,
+		LoadChart:        sources.LoadChart,
+		ReleaseState:     sources.ReleaseState,
+		Values:           chartValues,
 		Log: func(chart HelmChart, decision ChartInstallDecision) {
 			if decision.Err != nil {
 				return
@@ -2635,7 +2754,11 @@ func installHelmCharts(ctx context.Context, clientset KubernetesClient, input In
 			}
 		}
 
-		if err := installHelmChart(ctx, clientset, plan); err != nil {
+		var loadChart func(chart HelmChart, version string) (*helmchart.Chart, error)
+		if input.ChartCache != nil {
+			loadChart = sources.LoadChart
+		}
+		if err := installHelmChart(ctx, clientset, plan, loadChart); err != nil {
 			return err
 		}
 	}
@@ -3071,13 +3194,14 @@ func applyChartOverrides(values map[string]interface{}, overrides map[string]str
 }
 
 // installHelmChart installs or upgrades a single chart to its planned target,
-// stepping through each upgrade hook on the way
-func installHelmChart(ctx context.Context, clientset KubernetesClient, plan ChartInstallPlan) error {
+// stepping through each upgrade hook on the way. When loadChart is set, each
+// step's chart is loaded with it rather than located by helm.
+func installHelmChart(ctx context.Context, clientset KubernetesClient, plan ChartInstallPlan, loadChart func(chart HelmChart, version string) (*helmchart.Chart, error)) error {
 	chart := plan.Chart
 	target := plan.Target
 	common.LogInfo1(fmt.Sprintf("Installing chart %s@%s", chart.ReleaseName, target.Version))
 	if target.Version != chart.Version {
-		common.LogWarn(fmt.Sprintf("Capping %s at %s, as %s@%s requires Kubernetes %s and the cluster runs %s", chart.ReleaseName, target.Version, chart.ReleaseName, chart.Version, chart.KubeVersion, target.ClusterVersion))
+		common.LogWarn(fmt.Sprintf("Capping %s at %s, as %s@%s requires Kubernetes %s and the cluster runs %s. %s to install it", chart.ReleaseName, target.Version, chart.ReleaseName, chart.Version, chart.KubeVersion, target.ClusterVersion, kubernetesUpgradeHint(!isK3sKubernetes())))
 	}
 
 	if chart.CreateNamespace {
@@ -3127,8 +3251,16 @@ func installHelmChart(ctx context.Context, clientset KubernetesClient, plan Char
 			}
 		}
 
+		var loaded *helmchart.Chart
+		if loadChart != nil {
+			loaded, err = loadChart(chart, step.Version)
+			if err != nil {
+				return fmt.Errorf("Error loading chart %s@%s: %w", chart.ReleaseName, step.Version, err)
+			}
+		}
+
 		if step.ApplyCRDs {
-			if err := applyChartCRDs(ctx, clientset, chart, step.Version); err != nil {
+			if err := applyChartCRDs(ctx, clientset, chart, step.Version, loaded); err != nil {
 				return err
 			}
 		}
@@ -3147,6 +3279,7 @@ func installHelmChart(ctx context.Context, clientset KubernetesClient, plan Char
 		}
 
 		err = helmAgent.InstallOrUpgradeChart(ctx, ChartInput{
+			Chart:       loaded,
 			ChartPath:   chart.ChartPath,
 			Namespace:   chart.Namespace,
 			ReleaseName: chart.ReleaseName,
@@ -3175,16 +3308,20 @@ func installHelmChart(ctx context.Context, clientset KubernetesClient, plan Char
 }
 
 // applyChartCRDs server-side applies the CRDs a chart ships at a version, as
-// helm never updates the CRDs of an installed release
-func applyChartCRDs(ctx context.Context, clientset KubernetesClient, chart HelmChart, version string) error {
+// helm never updates the CRDs of an installed release. The chart is
+// downloaded unless an already loaded chart is given.
+func applyChartCRDs(ctx context.Context, clientset KubernetesClient, chart HelmChart, version string, loaded *helmchart.Chart) error {
 	common.LogVerbose(fmt.Sprintf("Applying CRDs for %s@%s", chart.ReleaseName, version))
-	loaded, err := loadRemoteChart(ctx, ChartInput{
-		ChartPath: chart.ChartPath,
-		RepoURL:   chart.RepoURL,
-		Version:   version,
-	})
-	if err != nil {
-		return fmt.Errorf("Error loading chart %s@%s: %w", chart.ReleaseName, version, err)
+	if loaded == nil {
+		var err error
+		loaded, err = loadRemoteChart(ctx, ChartInput{
+			ChartPath: chart.ChartPath,
+			RepoURL:   chart.RepoURL,
+			Version:   version,
+		})
+		if err != nil {
+			return fmt.Errorf("Error loading chart %s@%s: %w", chart.ReleaseName, version, err)
+		}
 	}
 
 	files := [][]byte{}

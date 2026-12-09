@@ -1173,7 +1173,21 @@ func TestChartInstallDecision(t *testing.T) {
 				Target:               pinned,
 			},
 			wantInstall: false,
-			wantErr:     "Chart traefik is installed at 41.6.0, which requires Kubernetes >=1.40.0-0, but the cluster runs v1.36.7+k3s1. Upgrade k3s on every node, or pass --allow-downgrade to install 26.0.0",
+			wantErr:     "Chart traefik is installed at 41.6.0, which requires Kubernetes >=1.40.0-0, but the cluster runs v1.36.7+k3s1. Run 'dokku scheduler-k3s:upgrade' to upgrade k3s on every node, or pass --allow-downgrade to install 26.0.0",
+		},
+		{
+			name: "force refusal on an external cluster names generic Kubernetes upgrades",
+			input: ChartInstallDecisionInput{
+				Chart:                traefik,
+				ExternalCluster:      true,
+				ForceChartNames:      []string{"traefik"},
+				IngressClass:         "traefik",
+				InstalledKubeVersion: ">=1.40.0-0",
+				InstalledRevision:    Release{Name: "traefik", Version: "41.6.0"},
+				Target:               pinned,
+			},
+			wantInstall: false,
+			wantErr:     "Chart traefik is installed at 41.6.0, which requires Kubernetes >=1.40.0-0, but the cluster runs v1.36.7+k3s1. Upgrade Kubernetes on every node, or pass --allow-downgrade to install 26.0.0",
 		},
 		{
 			name: "force with allow downgrade moves a release ahead of the target down",

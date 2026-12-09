@@ -2,6 +2,7 @@ package scheduler_k3s
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -171,13 +172,36 @@ func TestGithubVersionCheckerK3sReleaseExists(t *testing.T) {
 }
 
 type fakeVersionChecker struct {
-	calls []string
-	err   error
+	calls       []string
+	err         error
+	imageErr    error
+	published   map[string]time.Time
+	releases    []k3sRelease
+	releasesErr error
 }
 
 func (f *fakeVersionChecker) K3sReleaseExists(ctx context.Context, version string) error {
 	f.calls = append(f.calls, version)
 	return f.err
+}
+
+func (f *fakeVersionChecker) UpgradeImageExists(ctx context.Context, version string) error {
+	f.calls = append(f.calls, "image:"+version)
+	return f.imageErr
+}
+
+func (f *fakeVersionChecker) ListReleases(ctx context.Context) ([]k3sRelease, error) {
+	f.calls = append(f.calls, "releases")
+	return f.releases, f.releasesErr
+}
+
+func (f *fakeVersionChecker) ReleasePublished(ctx context.Context, version string) (time.Time, error) {
+	f.calls = append(f.calls, "published:"+version)
+	published, ok := f.published[version]
+	if !ok {
+		return time.Time{}, fmt.Errorf("k3s version %s has no GitHub release", version)
+	}
+	return published, nil
 }
 
 func TestValidateK3sVersion(t *testing.T) {
@@ -217,6 +241,168 @@ func TestValidateK3sVersion(t *testing.T) {
 		}
 		if len(checker.calls) != 0 {
 			t.Errorf("check ran under skip: %v", checker.calls)
+		}
+	})
+}
+
+// registryHandler serves the manifest of every tag in tags, and a 404 for any other tag
+func registryHandler(tags map[string]bool, requests *atomic.Int32) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.URL.Path == "/v2/" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		prefix := "/v2/rancher/k3s-upgrade/manifests/"
+		if !strings.HasPrefix(r.URL.Path, prefix) {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if !tags[strings.TrimPrefix(r.URL.Path, prefix)] {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.oci.image.index.v1+json")
+		w.Header().Set("Docker-Content-Digest", "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a")
+		w.Header().Set("Content-Length", "2")
+		w.WriteHeader(http.StatusOK)
+	}
+}
+
+func TestGithubVersionCheckerUpgradeImageExists(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(registryHandler(map[string]bool{"v1.36.7-k3s1": true}, &requests))
+	defer server.Close()
+
+	checker := githubVersionChecker{
+		Attempts:        1,
+		ImageRepository: strings.TrimPrefix(server.URL, "http://") + "/rancher/k3s-upgrade",
+		InitialDelay:    time.Millisecond,
+		PlainHTTP:       true,
+	}
+
+	t.Run("tag maps + to -", func(t *testing.T) {
+		if got := upgradeImageTag("v1.36.7+k3s1"); got != "v1.36.7-k3s1" {
+			t.Errorf("upgradeImageTag = %q", got)
+		}
+	})
+
+	t.Run("exists", func(t *testing.T) {
+		if err := checker.UpgradeImageExists(context.Background(), "v1.36.7+k3s1"); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("404", func(t *testing.T) {
+		err := checker.UpgradeImageExists(context.Background(), "v1.36.99+k3s1")
+		if err == nil {
+			t.Fatalf("expected an error")
+		}
+		if !strings.Contains(err.Error(), "does not exist") || !strings.Contains(err.Error(), "--skip-version-check") {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("unreachable", func(t *testing.T) {
+		unreachable := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		host := strings.TrimPrefix(unreachable.URL, "http://")
+		unreachable.Close()
+
+		checker := checker
+		checker.ImageRepository = host + "/rancher/k3s-upgrade"
+		err := checker.UpgradeImageExists(context.Background(), "v1.36.7+k3s1")
+		if err == nil {
+			t.Fatalf("expected an error")
+		}
+		if !strings.Contains(err.Error(), "Unable to check") || !strings.Contains(err.Error(), "--skip-version-check") {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+}
+
+func TestGithubVersionCheckerListReleases(t *testing.T) {
+	var authorization atomic.Value
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authorization.Store(r.Header.Get("Authorization"))
+		if r.URL.Path != "/repos/k3s-io/k3s/releases" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		switch r.URL.Query().Get("page") {
+		case "":
+			w.Header().Set("Link", fmt.Sprintf(`<%s/repos/k3s-io/k3s/releases?per_page=100&page=2>; rel="next", <%s/repos/k3s-io/k3s/releases?per_page=100&page=2>; rel="last"`, server.URL, server.URL))
+			fmt.Fprint(w, `[{"tag_name":"v1.36.7+k3s1","prerelease":false,"published_at":"2026-11-10T00:00:00Z"},{"tag_name":"v1.37.0-rc1+k3s1","prerelease":true,"published_at":"2026-11-20T00:00:00Z"}]`)
+		case "2":
+			w.Header().Set("Link", fmt.Sprintf(`<%s/repos/k3s-io/k3s/releases?per_page=100&page=1>; rel="prev"`, server.URL))
+			fmt.Fprint(w, `[{"tag_name":"v1.35.9+k3s1","prerelease":false,"published_at":"2026-10-01T00:00:00Z"}]`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	checker := githubVersionChecker{APIURL: server.URL, Attempts: 1, InitialDelay: time.Millisecond, Token: "secret"}
+	releases, err := checker.ListReleases(context.Background())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(releases) != 3 {
+		t.Fatalf("releases = %+v, want 3 across both pages", releases)
+	}
+	if releases[0].Tag != "v1.36.7+k3s1" || releases[0].Prerelease || !releases[0].Published.Equal(time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("first release = %+v", releases[0])
+	}
+	if !releases[1].Prerelease {
+		t.Errorf("prerelease flag dropped: %+v", releases[1])
+	}
+	if releases[2].Tag != "v1.35.9+k3s1" {
+		t.Errorf("second page release = %+v", releases[2])
+	}
+	if got := authorization.Load(); got != "Bearer secret" {
+		t.Errorf("authorization = %v", got)
+	}
+}
+
+func TestGithubVersionCheckerReleasePublished(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/k3s-io/k3s/releases/tags/v1.36.7+k3s1":
+			fmt.Fprint(w, `{"tag_name":"v1.36.7+k3s1","published_at":"2026-11-10T12:00:00Z"}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	checker := githubVersionChecker{APIURL: server.URL, Attempts: 1, InitialDelay: time.Millisecond}
+
+	t.Run("parses published_at", func(t *testing.T) {
+		published, err := checker.ReleasePublished(context.Background(), "v1.36.7+k3s1")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !published.Equal(time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)) {
+			t.Errorf("published = %v", published)
+		}
+	})
+
+	t.Run("404", func(t *testing.T) {
+		_, err := checker.ReleasePublished(context.Background(), "v1.36.99+k3s1")
+		if err == nil || !strings.Contains(err.Error(), "--skip-version-check") {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("unreachable", func(t *testing.T) {
+		unreachable := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		unreachableURL := unreachable.URL
+		unreachable.Close()
+
+		checker := githubVersionChecker{APIURL: unreachableURL, Attempts: 1, InitialDelay: time.Millisecond}
+		_, err := checker.ReleasePublished(context.Background(), "v1.36.7+k3s1")
+		if err == nil || !strings.Contains(err.Error(), "Unable to read") {
+			t.Errorf("unexpected error: %v", err)
 		}
 	})
 }

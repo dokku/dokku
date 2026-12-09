@@ -50,7 +50,8 @@ Additional commands:`
     scheduler-k3s:report [<app>|--global] [--format stdout|json] [<flag>], Displays a scheduler-k3s report for one or more apps
     scheduler-k3s:set <app|--global> <property> (<value>), Set or clear a scheduler-k3s property for an app or globally
     scheduler-k3s:show-kubeconfig, Displays the kubeconfig for remote usage
-    scheduler-k3s:uninstall, Uninstalls k3s from the Dokku server`
+    scheduler-k3s:uninstall, Uninstalls k3s from the Dokku server
+    scheduler-k3s:upgrade [--k3s-version K3S_VERSION] [--no-wait] [--timeout DURATION] [--skip-version-check], Upgrades k3s on every node of a Dokku-managed cluster`
 )
 
 func main() {

@@ -210,7 +210,7 @@ jobs:
               ;;
             k3s)
               subject="k3s"
-              notes="New clusters are installed with this k3s release. Release notes: https://github.com/k3s-io/k3s/releases/tag/${NEW/+/%2B}"
+              notes="New clusters are installed with this k3s release, and \`scheduler-k3s:upgrade\` moves existing clusters to it. Release notes: https://github.com/k3s-io/k3s/releases/tag/${NEW/+/%2B}"
               ;;
             github)
               subject="${NAME} manifests"

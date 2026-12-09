@@ -48,6 +48,10 @@ var DeployLogPrinter = func(format string, v ...interface{}) {
 
 // ChartInput is the input for the InstallOrUpgradeChart function
 type ChartInput struct {
+	// Chart is an already loaded chart to install or upgrade, used instead of
+	// locating and loading the chart from ChartPath when set
+	Chart *chart.Chart
+
 	// ChartPath is the path to the chart to install or upgrade
 	ChartPath string
 
@@ -81,11 +85,16 @@ type ChartInput struct {
 
 type Release struct {
 	AppVersion string
-	Name       string
-	Namespace  string
-	Revision   int
-	Status     release.Status
-	Version    string
+
+	// Deployed marks a release that chart path planning carries forward as
+	// deployed at Version, without a real revision behind it
+	Deployed bool
+
+	Name      string
+	Namespace string
+	Revision  int
+	Status    release.Status
+	Version   string
 }
 
 // applyChartPathOptions pins the repository and the version from input onto the
@@ -133,6 +142,32 @@ func locateChart(ctx context.Context, options *action.ChartPathOptions, chartPat
 	})
 
 	return location, err
+}
+
+// requestedChart returns input.Chart when it is set, and otherwise locates and
+// loads the chart named by input
+func requestedChart(ctx context.Context, options *action.ChartPathOptions, input ChartInput) (*chart.Chart, error) {
+	if input.Chart != nil {
+		return input.Chart, nil
+	}
+
+	settings, directory, cleanup, err := newHelmSettings()
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+
+	location, err := locateChart(ctx, options, input.ChartPath, settings, directory)
+	if err != nil {
+		return nil, fmt.Errorf("Error locating chart: %w", err)
+	}
+
+	loaded, err := loader.Load(location)
+	if err != nil {
+		return nil, fmt.Errorf("Error loading chart: %w", err)
+	}
+
+	return loaded, nil
 }
 
 // loadRemoteChart downloads the chart named by input at input.Version and
@@ -323,7 +358,7 @@ func (h *HelmAgent) InstallChart(ctx context.Context, input ChartInput) error {
 		namespace = h.Namespace
 	}
 
-	if input.ChartPath == "" {
+	if input.ChartPath == "" && input.Chart == nil {
 		return fmt.Errorf("Chart path is required")
 	}
 	if input.ReleaseName == "" {
@@ -357,20 +392,9 @@ func (h *HelmAgent) InstallChart(ctx context.Context, input ChartInput) error {
 
 	applyChartPathOptions(&client.ChartPathOptions, input)
 
-	settings, directory, cleanup, err := newHelmSettings()
+	chartRequested, err := requestedChart(ctx, &client.ChartPathOptions, input)
 	if err != nil {
 		return err
-	}
-	defer cleanup()
-
-	chart, err := locateChart(ctx, &client.ChartPathOptions, input.ChartPath, settings, directory)
-	if err != nil {
-		return fmt.Errorf("Error locating chart: %w", err)
-	}
-
-	chartRequested, err := loader.Load(chart)
-	if err != nil {
-		return fmt.Errorf("Error loading chart: %w", err)
 	}
 
 	_, err = client.RunWithContext(ctx, chartRequested, input.Values)
@@ -517,7 +541,7 @@ func (h *HelmAgent) UpgradeChart(ctx context.Context, input ChartInput) error {
 		namespace = h.Namespace
 	}
 
-	if input.ChartPath == "" {
+	if input.ChartPath == "" && input.Chart == nil {
 		return fmt.Errorf("Chart path is required")
 	}
 	if input.ReleaseName == "" {
@@ -550,20 +574,9 @@ func (h *HelmAgent) UpgradeChart(ctx context.Context, input ChartInput) error {
 
 	applyChartPathOptions(&client.ChartPathOptions, input)
 
-	settings, directory, cleanup, err := newHelmSettings()
+	chartRequested, err := requestedChart(ctx, &client.ChartPathOptions, input)
 	if err != nil {
 		return err
-	}
-	defer cleanup()
-
-	chart, err := locateChart(ctx, &client.ChartPathOptions, input.ChartPath, settings, directory)
-	if err != nil {
-		return fmt.Errorf("Error locating chart: %w", err)
-	}
-
-	chartRequested, err := loader.Load(chart)
-	if err != nil {
-		return fmt.Errorf("Error loading chart: %w", err)
 	}
 
 	_, err = client.RunWithContext(ctx, input.ReleaseName, chartRequested, input.Values)

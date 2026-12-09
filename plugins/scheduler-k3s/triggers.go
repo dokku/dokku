@@ -512,6 +512,10 @@ func TriggerSchedulerDeploy(scheduler string, appName string, imageTag string, p
 		return errors.New(pendingReleaseHint(releaseState.Latest))
 	}
 
+	if err := checkDeployBlockedByUpgrade(ctx); err != nil {
+		return err
+	}
+
 	priorValues := releaseValues(helmAgent, appName)
 	chartResult, err := BuildAppChart(ctx, appName, imageTag, BuildOptions{
 		CheckSystemRequirements:   true,
@@ -1592,5 +1596,31 @@ func TriggerSchedulerStop(scheduler string, appName string) error {
 		return fmt.Errorf("Error suspending cron jobs: %w", err)
 	}
 
+	return nil
+}
+
+// checkDeployBlockedByUpgrade refuses a deploy while scheduler-k3s:upgrade has
+// an unfinished upgrade Job, as the API server restarts during it. A failure
+// to list the Jobs is logged as a warning rather than failing the deploy.
+func checkDeployBlockedByUpgrade(ctx context.Context) error {
+	if !isK3sKubernetes() {
+		return nil
+	}
+
+	clientset, err := NewKubernetesClient()
+	if err != nil {
+		common.LogWarn(fmt.Sprintf("Unable to check for an active k3s upgrade: %v", err))
+		return nil
+	}
+
+	jobs, err := clientset.ListUpgradePlanJobs(ctx)
+	if err != nil {
+		common.LogWarn(fmt.Sprintf("Unable to check for an active k3s upgrade: %v", err))
+		return nil
+	}
+
+	if active := deployBlockedByUpgrade(jobs); len(active) > 0 {
+		return fmt.Errorf("Deploys are refused while k3s is being upgraded (active upgrade jobs: %s). Deploy after 'dokku scheduler-k3s:upgrade' finishes", strings.Join(active, ", "))
+	}
 	return nil
 }

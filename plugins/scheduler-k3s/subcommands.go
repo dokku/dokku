@@ -567,7 +567,7 @@ func CommandInitialize(input InitializeInput) error {
 		return fmt.Errorf("Unable to find node after initializing cluster, node will not be annotated/labeled appropriately access registry secrets")
 	}
 
-	if err := applyKubernetesManifests(ctx, clientset); err != nil {
+	if err := applyKubernetesManifests(ctx, clientset, nil); err != nil {
 		return err
 	}
 
@@ -1308,7 +1308,7 @@ func CommandEnsureCharts(forceInstall bool, forceChartNames []string, allowDowng
 		return fmt.Errorf("Unable to install helm charts: %w", err)
 	}
 
-	if err := applyKubernetesManifests(ctx, clientset); err != nil {
+	if err := applyKubernetesManifests(ctx, clientset, nil); err != nil {
 		return err
 	}
 
@@ -1320,6 +1320,28 @@ func CommandEnsureCharts(forceInstall bool, forceChartNames []string, allowDowng
 	common.LogInfo2Quiet("Done")
 
 	return nil
+}
+
+// CommandUpgrade upgrades k3s on every node of a dokku-managed k3s cluster
+func CommandUpgrade(input UpgradeInput) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGHUP,
+		syscall.SIGINT,
+		syscall.SIGQUIT,
+		syscall.SIGTERM)
+	defer signal.Stop(signals)
+	go func() {
+		select {
+		case <-signals:
+			common.LogWarn("The upgrade has been cancelled. Re-run 'dokku scheduler-k3s:upgrade' to resume it")
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+
+	return runK3sUpgrade(ctx, input)
 }
 
 // CommandLabelsSet sets, clears or replaces scheduler-k3s labels for an app
@@ -1564,6 +1586,12 @@ func CommandSet(appName string, property string, value string) error {
 		if err := validateLetsencryptServer(value); err != nil {
 			return err
 		}
+	case "upgrade-concurrency", "upgrade-drain", "upgrade-window-days", "upgrade-window-end-time", "upgrade-window-start-time", "upgrade-window-time-zone":
+		normalized, err := validateUpgradeProperty(property, value)
+		if err != nil {
+			return err
+		}
+		value = normalized
 	}
 
 	common.CommandPropertySet("scheduler-k3s", appName, property, value, validProperties, globalProperties)

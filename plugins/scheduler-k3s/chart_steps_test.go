@@ -279,7 +279,7 @@ func TestManifestPreApplyHooks(t *testing.T) {
 	if len(selected) != 2 {
 		t.Fatalf("expected 2 hooks, got %d", len(selected))
 	}
-	for _, index := range []int{0, 3} {
+	for _, index := range []int{1, 3} {
 		if selected[index] == nil {
 			t.Fatalf("expected a hook at index %d", index)
 		}

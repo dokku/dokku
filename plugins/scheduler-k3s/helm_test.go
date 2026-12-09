@@ -2,6 +2,7 @@ package scheduler_k3s
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,8 +16,11 @@ import (
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/helmpath"
+	kubefake "helm.sh/helm/v3/pkg/kube/fake"
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/repo"
+	"helm.sh/helm/v3/pkg/storage"
+	"helm.sh/helm/v3/pkg/storage/driver"
 )
 
 func TestApplyChartPathOptions(t *testing.T) {
@@ -498,5 +502,47 @@ func TestPendingReleaseHint(t *testing.T) {
 		if !strings.Contains(hint, string(tc.status)) {
 			t.Errorf("pendingReleaseHint(%s) = %q, want it to name the status", tc.status, hint)
 		}
+	}
+}
+
+func TestInstallChartUsesLoadedChart(t *testing.T) {
+	configuration := &action.Configuration{
+		Releases:     storage.Init(driver.NewMemory()),
+		KubeClient:   &kubefake.PrintingKubeClient{Out: io.Discard},
+		Capabilities: chartutil.DefaultCapabilities,
+		Log:          func(string, ...interface{}) {},
+	}
+	agent := &HelmAgent{Configuration: configuration, Namespace: "default"}
+
+	loaded := &chart.Chart{
+		Metadata: &chart.Metadata{
+			APIVersion: chart.APIVersionV2,
+			Name:       "cached",
+			Version:    "1.2.3",
+		},
+	}
+
+	input := ChartInput{
+		Chart:       loaded,
+		ChartPath:   "cached",
+		Namespace:   "default",
+		ReleaseName: "cached",
+		RepoURL:     "http://127.0.0.1:1/unreachable",
+		Version:     "1.2.3",
+	}
+
+	if err := agent.InstallOrUpgradeChart(context.Background(), input); err != nil {
+		t.Fatalf("install with a loaded chart looked up the repository: %v", err)
+	}
+	if err := agent.InstallOrUpgradeChart(context.Background(), input); err != nil {
+		t.Fatalf("upgrade with a loaded chart looked up the repository: %v", err)
+	}
+
+	state, err := agent.ReleaseState("cached")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if state.Deployed.Version != "1.2.3" || state.Deployed.Revision != 2 {
+		t.Errorf("deployed = %+v, want 1.2.3 at revision 2", state.Deployed)
 	}
 }

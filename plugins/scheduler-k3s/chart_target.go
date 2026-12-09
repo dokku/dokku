@@ -10,6 +10,7 @@ import (
 	"github.com/Masterminds/semver/v3"
 	helmchart "helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
+	"helm.sh/helm/v3/pkg/release"
 )
 
 // ChartTarget is the chart version selected for the cluster's Kubernetes version
@@ -176,9 +177,18 @@ type PlanChartInstallsInput struct {
 	// ClusterVersion is the lowest Kubernetes version running in the cluster
 	ClusterVersion string
 
+	// DeferUnavailable is whether a chart that is enabled but not installed,
+	// and has no version supporting ClusterVersion, is deferred rather than
+	// reported as an error, along with every chart that requires it
+	DeferUnavailable bool
+
 	// Enabled returns whether a chart is enabled for the cluster, given its
 	// deployed revision
 	Enabled func(chart HelmChart, deployedRevision Release) (ChartEnabledState, error)
+
+	// ExternalCluster is whether the cluster is not a dokku-managed k3s
+	// cluster, which changes how errors say Kubernetes is upgraded
+	ExternalCluster bool
 
 	// ForceChartNames is the list of release names to install regardless of state
 	ForceChartNames []string
@@ -197,6 +207,11 @@ type PlanChartInstallsInput struct {
 
 	// ReleaseState returns the deployed and newest revisions of a chart's release
 	ReleaseState func(chart HelmChart) (ReleaseState, error)
+
+	// SkipLiveChecks skips the checks that read the live cluster, the hook
+	// preflights and the pending revision check, for release states that are
+	// carried forward rather than real
+	SkipLiveChecks bool
 
 	// Values returns the helm values for a chart before any step transform,
 	// when set
@@ -225,9 +240,17 @@ func planChartInstalls(ctx context.Context, input PlanChartInstallsInput) ([]Cha
 	}
 
 	plans := []ChartInstallPlan{}
+	deferred := map[string]bool{}
 	errs := []error{}
 	for _, chart := range input.Charts {
 		plan, err := planChartInstall(ctx, input, chart, loadChart)
+		if errors.Is(err, errChartDeferred) {
+			deferred[chart.ReleaseName] = true
+			if err := warnDeferredIngressChart(input, chart); err != nil {
+				errs = append(errs, err)
+			}
+			continue
+		}
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -239,6 +262,15 @@ func planChartInstalls(ctx context.Context, input PlanChartInstallsInput) ([]Cha
 
 	satisfied := []ChartInstallPlan{}
 	for _, plan := range plans {
+		if input.DeferUnavailable && requiresDeferredChart(plan.Chart, deferred) {
+			if input.Log != nil {
+				input.Log(plan.Chart, ChartInstallDecision{
+					Reason: "Deferring chart: a chart it requires is deferred until the cluster is upgraded",
+				})
+			}
+			continue
+		}
+
 		if err := checkChartRequirements(input, plan.Chart, plans); err != nil {
 			errs = append(errs, err)
 			continue
@@ -247,6 +279,46 @@ func planChartInstalls(ctx context.Context, input PlanChartInstallsInput) ([]Cha
 	}
 
 	return satisfied, errors.Join(errs...)
+}
+
+// errChartDeferred is returned by planChartInstall for a chart deferred
+// until the cluster runs a Kubernetes version it supports
+var errChartDeferred = errors.New("chart deferred")
+
+// requiresDeferredChart reports whether a chart requires a deferred chart
+func requiresDeferredChart(chart HelmChart, deferred map[string]bool) bool {
+	for _, required := range chart.Requires {
+		if deferred[required] {
+			return true
+		}
+	}
+	return false
+}
+
+// warnDeferredIngressChart warns, through the input's Log, that the ingress
+// chart not selected by ingress-class stays installed while the selected one
+// is deferred
+func warnDeferredIngressChart(input PlanChartInstallsInput, chart HelmChart) error {
+	other, ok := otherIngressChart(chart, input.IngressClass, input.Charts)
+	if !ok {
+		return nil
+	}
+
+	state, err := input.ReleaseState(other)
+	if err != nil {
+		return fmt.Errorf("Unable to get release state for %s: %w", other.ReleaseName, err)
+	}
+	if state.Latest.Name == "" && state.Deployed.Name == "" {
+		return nil
+	}
+
+	if input.Log != nil {
+		input.Log(other, ChartInstallDecision{
+			Reason:  fmt.Sprintf("Keeping chart installed, as ingress-class selects %s, which cannot be installed on Kubernetes %s. The switch completes once %s can be installed", chart.ReleaseName, input.ClusterVersion, chart.ReleaseName),
+			Warning: true,
+		})
+	}
+	return nil
 }
 
 // checkChartRequirements checks that every chart a planned chart requires is
@@ -293,7 +365,7 @@ func chartRequirementSatisfied(input PlanChartInstallsInput, required string, pl
 		return false, nil
 	}
 
-	if state.Deployed.Name != "" {
+	if state.Deployed.Name != "" || state.Deployed.Deployed {
 		return true, nil
 	}
 
@@ -328,6 +400,7 @@ func planChartInstall(ctx context.Context, input PlanChartInstallsInput, chart H
 		AllowDowngrade:    input.AllowDowngrade,
 		Chart:             chart,
 		Disabled:          !enabledState.Enabled,
+		ExternalCluster:   input.ExternalCluster,
 		ForceChartNames:   input.ForceChartNames,
 		ForceInstall:      input.ForceInstall,
 		IngressClass:      input.IngressClass,
@@ -355,6 +428,15 @@ func planChartInstall(ctx context.Context, input PlanChartInstallsInput, chart H
 	}
 
 	decision := chartInstallDecision(decisionInput)
+	if decision.Err != nil && input.DeferUnavailable && enabledState.Enabled && !forced && deployed.Name == "" && !target.Compatible() {
+		if input.Log != nil {
+			input.Log(chart, ChartInstallDecision{
+				Reason: fmt.Sprintf("Deferring chart: no version is compatible with Kubernetes %s, it is installed once the cluster is upgraded", input.ClusterVersion),
+			})
+		}
+		return nil, errChartDeferred
+	}
+
 	if input.Log != nil {
 		input.Log(chart, decision)
 	}
@@ -367,7 +449,7 @@ func planChartInstall(ctx context.Context, input PlanChartInstallsInput, chart H
 		return nil, nil
 	}
 
-	if state.LatestPending() {
+	if !input.SkipLiveChecks && state.LatestPending() {
 		return nil, errors.New(pendingReleaseHint(state.Latest))
 	}
 
@@ -400,7 +482,7 @@ func planChartInstall(ctx context.Context, input PlanChartInstallsInput, chart H
 
 	errs := []error{}
 	for _, hook := range hooks {
-		if hook.Preflight == nil {
+		if hook.Preflight == nil || input.SkipLiveChecks {
 			continue
 		}
 		if err := hook.Preflight(ctx, input.Clientset, chart, deployed); err != nil {
@@ -480,4 +562,47 @@ func validateChartValues(chrt *helmchart.Chart, values map[string]interface{}) e
 	}
 
 	return chartutil.ValidateAgainstSchema(chrt, coalesced)
+}
+
+// planChartPath runs chart planning once per Kubernetes version a k3s
+// upgrade passes through, from the lowest node version to the target, without
+// changing the cluster. Each version starts from the release state the
+// previous version's plans leave, so that a chart the path cannot carry from
+// its installed version to the target is found before any node moves. A chart
+// that is not installed and has no version supporting an intermediate version
+// is deferred, and is only an error when the target cannot install it. Checks
+// that read the live cluster run only at the first version. Every error is
+// prefixed with its Kubernetes version and all are returned together.
+func planChartPath(ctx context.Context, base PlanChartInstallsInput, versions []string) error {
+	carried := map[string]Release{}
+	releaseState := base.ReleaseState
+	errs := []error{}
+	for i, version := range versions {
+		input := base
+		input.ClusterVersion = version
+		input.DeferUnavailable = i < len(versions)-1
+		input.SkipLiveChecks = i > 0
+		input.ReleaseState = func(chart HelmChart) (ReleaseState, error) {
+			if carriedRelease, ok := carried[chart.ReleaseName]; ok {
+				return ReleaseState{Deployed: carriedRelease, Latest: carriedRelease}, nil
+			}
+			return releaseState(chart)
+		}
+
+		plans, err := planChartInstalls(ctx, input)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("Kubernetes %s: %w", version, err))
+		}
+
+		for _, plan := range plans {
+			carried[plan.Chart.ReleaseName] = Release{
+				Deployed:  true,
+				Name:      plan.Chart.ReleaseName,
+				Namespace: plan.Chart.Namespace,
+				Status:    release.StatusDeployed,
+				Version:   plan.Target.Version,
+			}
+		}
+	}
+	return errors.Join(errs...)
 }

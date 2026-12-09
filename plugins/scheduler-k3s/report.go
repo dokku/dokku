@@ -134,6 +134,16 @@ func ReportSingleApp(appName string, format string, infoFlag string) error {
 		}
 	}
 
+	for key := range upgradePropertyDefaults {
+		key := key
+		flags["--scheduler-k3s-computed-"+key] = func(appName string) string {
+			return getComputedUpgradeProperty(key)
+		}
+		flags["--scheduler-k3s-global-"+key] = func(appName string) string {
+			return common.PropertyGet("scheduler-k3s", "--global", key)
+		}
+	}
+
 	if appName == "--global" {
 		for _, chart := range HelmCharts {
 			value := common.PropertyGet("scheduler-k3s", "--global", chartEnabledProperty(chart.ReleaseName))
