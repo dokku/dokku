@@ -84,7 +84,7 @@ The k3s version must be a k3s release tag, such as `v1.35.11+k3s1`. Before anyth
 dokku scheduler-k3s:initialize --k3s-version v1.35.11+k3s1 --skip-version-check
 ```
 
-Nodes added later via `scheduler-k3s:cluster:add` join at the lowest Kubernetes version already running in the cluster, so a cluster stays on a single k3s release until it is upgraded with `scheduler-k3s:upgrade`. See [Upgrading k3s](#upgrading-k3s) for details.
+Nodes added later via `scheduler-k3s:cluster:add` join at the lowest Kubernetes version running on a Ready server node, so a cluster stays on a single k3s release until it is upgraded with `scheduler-k3s:upgrade`. See [Upgrading k3s](#upgrading-k3s) for details.
 
 Installing an older k3s release may cause some charts to be installed at an older version that supports it. If a chart has no version that supports the requested release, `scheduler-k3s:initialize` fails before installing k3s, naming each such chart and the Kubernetes versions it requires. Only the charts that would be installed are checked, so a chart disabled with `scheduler-k3s:charts:disable`, an optional chart that is not enabled, and the ingress chart that `--ingress-class` does not select do not fail the command. The command also fails before installing k3s when a chart that would be installed requires a chart that is disabled, such as `keda-add-ons-http` enabled while `keda` is disabled, or when the chart overrides of a chart that would be installed cannot be applied, such as two overrides where one sets a parent of the other. See [Customizing Helm Chart Properties](#customizing-helm-chart-properties) for how chart versions are selected.
 
