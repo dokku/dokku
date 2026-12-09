@@ -1077,40 +1077,75 @@ export INSTALL_K3S_VERSION=%s
 		return fmt.Errorf("Unable to find node after joining cluster, node will not be annotated/labeled appropriately access registry secrets")
 	}
 
-	labels := nodeLabels(incomingProfile.Role, profileName)
+	err = markJoinedNode(ctx, clientset, markJoinedNodeInput{
+		AllowUnknownHosts: incomingProfile.AllowUknownHosts,
+		Labels:            nodeLabels(incomingProfile.Role, profileName),
+		NodeName:          nodes[0].Name,
+		RemoteHost:        remoteHost,
+	})
+	if err != nil {
+		return err
+	}
 
-	for key, value := range labels {
-		common.LogInfo2Quiet(fmt.Sprintf("Labeling node %s=%s", key, value))
+	common.LogVerboseQuiet("Done")
+	return nil
+}
+
+// markJoinedNodeInput is the input for markJoinedNode
+type markJoinedNodeInput struct {
+	// AllowUnknownHosts is whether ssh to the node's host accepts an unknown host key
+	AllowUnknownHosts bool
+
+	// Labels are the labels set on the node
+	Labels map[string]string
+
+	// NodeName is the name of the node
+	NodeName string
+
+	// RemoteHost is the ssh address of the node's host
+	RemoteHost string
+}
+
+// markJoinedNode annotates a node that joined the cluster with its ssh
+// connection information, then labels it. The annotations come first, so that
+// a node whose labelling fails is still known to be managed by Dokku and can
+// be removed with scheduler-k3s:cluster:remove.
+func markJoinedNode(ctx context.Context, clientset KubernetesClient, input markJoinedNodeInput) error {
+	common.LogInfo2Quiet("Annotating node with connection information")
+	err := clientset.AnnotateNode(ctx, AnnotateNodeInput{
+		Name:  input.NodeName,
+		Key:   "dokku.com/remote-host",
+		Value: input.RemoteHost,
+	})
+	if err != nil {
+		return fmt.Errorf("Unable to patch node: %w", err)
+	}
+
+	err = clientset.AnnotateNode(ctx, AnnotateNodeInput{
+		Name:  input.NodeName,
+		Key:   InsecureAllowUnknownHostsAnnotation,
+		Value: strconv.FormatBool(input.AllowUnknownHosts),
+	})
+	if err != nil {
+		return fmt.Errorf("Unable to patch node: %w", err)
+	}
+
+	keys := make([]string, 0, len(input.Labels))
+	for key := range input.Labels {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		common.LogInfo2Quiet(fmt.Sprintf("Labeling node %s=%s", key, input.Labels[key]))
 		err = clientset.LabelNode(ctx, LabelNodeInput{
-			Name:  nodeName,
+			Name:  input.NodeName,
 			Key:   key,
-			Value: value,
+			Value: input.Labels[key],
 		})
 		if err != nil {
 			return fmt.Errorf("Unable to patch node: %w", err)
 		}
 	}
-
-	common.LogInfo2Quiet("Annotating node with connection information")
-	err = clientset.AnnotateNode(ctx, AnnotateNodeInput{
-		Name:  nodes[0].Name,
-		Key:   "dokku.com/remote-host",
-		Value: remoteHost,
-	})
-	if err != nil {
-		return fmt.Errorf("Unable to patch node: %w", err)
-	}
-
-	err = clientset.AnnotateNode(ctx, AnnotateNodeInput{
-		Name:  nodes[0].Name,
-		Key:   InsecureAllowUnknownHostsAnnotation,
-		Value: strconv.FormatBool(incomingProfile.AllowUknownHosts),
-	})
-	if err != nil {
-		return fmt.Errorf("Unable to patch node: %w", err)
-	}
-
-	common.LogVerboseQuiet("Done")
 	return nil
 }
 

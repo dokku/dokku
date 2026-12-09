@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 func newNode(name string, labels map[string]string, kubeletVersion string) *corev1.Node {
@@ -390,5 +391,39 @@ func TestApplyKubernetesManifestHonoursContext(t *testing.T) {
 	}
 	if elapsed > 10*time.Second {
 		t.Errorf("apply took %s, want it stopped at the context deadline", elapsed)
+	}
+}
+
+func TestMarkJoinedNodeAnnotatesBeforeLabelling(t *testing.T) {
+	node := newNode("node-a", map[string]string{"kubernetes.io/hostname": "node-a"}, "v1.36.0+k3s1")
+	node.Annotations = map[string]string{"k3s.io/hostname": "node-a"}
+	clientset := fake.NewSimpleClientset(node)
+	clientset.PrependReactor("patch", "nodes", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		patch := action.(k8stesting.PatchAction).GetPatch()
+		if strings.Contains(string(patch), "/metadata/labels/") {
+			return true, nil, errors.New("labelling failed")
+		}
+		return false, nil, nil
+	})
+
+	err := markJoinedNode(context.Background(), KubernetesClient{Client: clientset}, markJoinedNodeInput{
+		AllowUnknownHosts: true,
+		Labels:            map[string]string{"node-role.kubernetes.io/worker": "true"},
+		NodeName:          "node-a",
+		RemoteHost:        "root@10.0.0.2",
+	})
+	if err == nil || !strings.Contains(err.Error(), "labelling failed") {
+		t.Fatalf("expected the labelling error, got %v", err)
+	}
+
+	got, err := clientset.CoreV1().Nodes().Get(context.Background(), "node-a", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get node: %v", err)
+	}
+	if got.Annotations["dokku.com/remote-host"] != "root@10.0.0.2" {
+		t.Errorf("remote-host annotation = %q, want it set before labelling", got.Annotations["dokku.com/remote-host"])
+	}
+	if got.Annotations[InsecureAllowUnknownHostsAnnotation] != "true" {
+		t.Errorf("%s annotation = %q, want true", InsecureAllowUnknownHostsAnnotation, got.Annotations[InsecureAllowUnknownHostsAnnotation])
 	}
 }

@@ -15,12 +15,15 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	utilexec "k8s.io/client-go/util/exec"
 	"k8s.io/utils/ptr"
 )
 
 // StorageExecActiveDeadlineSeconds bounds a storage:exec session to 24 hours, so the pod is
-// removed even when the dokku process is killed before it can delete it
+// failed and its container stopped even when the dokku process is killed before it can
+// delete it. The failed pod is kept until pod garbage collection or the next storage:exec
+// of the same entry deletes it.
 const StorageExecActiveDeadlineSeconds = int64(86400)
 
 // StorageExecInput captures the inputs forwarded by the storage plugin
@@ -74,6 +77,10 @@ func TriggerSchedulerStorageExec(ctx context.Context, scheduler string, input St
 			return fmt.Errorf("PVC %s not found in namespace %s", entry.Name, namespace)
 		}
 		return fmt.Errorf("error reading PVC %s in namespace %s: %w", entry.Name, namespace, err)
+	}
+
+	if err := deleteFinishedStorageExecPods(ctx, clientset, namespace, entry.Name); err != nil {
+		common.LogWarn(fmt.Sprintf("Unable to delete finished exec pods of storage entry %s: %v", entry.Name, err))
 	}
 
 	podName := fmt.Sprintf("dokku-storage-exec-%s-%d", entry.Name, time.Now().UnixNano()/int64(time.Millisecond)%1000000)
@@ -133,6 +140,33 @@ func TriggerSchedulerStorageExec(ctx context.Context, scheduler string, input St
 		return &common.ExitCodeError{Code: coded.Code}
 	}
 	return execErr
+}
+
+// deleteFinishedStorageExecPods deletes the storage:exec pods of a storage
+// entry that have failed or succeeded, such as a pod failed by its active
+// deadline after the dokku process that created it was killed
+func deleteFinishedStorageExecPods(ctx context.Context, clientset KubernetesClient, namespace string, entryName string) error {
+	selector := labels.SelectorFromSet(labels.Set{
+		"dokku.com/purpose":       "storage-exec",
+		"dokku.com/storage-entry": entryName,
+	})
+	pods, err := clientset.Client.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector.String()})
+	if err != nil {
+		return err
+	}
+
+	errs := []error{}
+	for _, pod := range pods.Items {
+		if pod.Status.Phase != corev1.PodFailed && pod.Status.Phase != corev1.PodSucceeded {
+			continue
+		}
+		common.LogVerboseQuiet(fmt.Sprintf("Deleting finished exec pod %s/%s", namespace, pod.Name))
+		err := clientset.Client.CoreV1().Pods(namespace).Delete(ctx, pod.Name, metav1.DeleteOptions{})
+		if err != nil && !apierrors.IsNotFound(err) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // buildStoragePodSpec assembles the throwaway Pod that mounts the PVC

@@ -1,9 +1,14 @@
 package scheduler_k3s
 
 import (
+	"context"
+	"sort"
 	"testing"
 
 	"github.com/dokku/dokku/plugins/storage"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
 )
 
 func TestBuildStoragePodSpec(t *testing.T) {
@@ -102,5 +107,41 @@ func TestBuildStoragePodSpecChownFalseLeavesDefaultUser(t *testing.T) {
 	}
 	if pod.Spec.SecurityContext != nil {
 		t.Fatalf("expected no SecurityContext when chown=false, got %+v", pod.Spec.SecurityContext)
+	}
+}
+
+func TestDeleteFinishedStorageExecPods(t *testing.T) {
+	pod := func(name string, entry string, phase corev1.PodPhase) *corev1.Pod {
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      name,
+				Namespace: "default",
+				Labels:    map[string]string{"dokku.com/purpose": "storage-exec", "dokku.com/storage-entry": entry},
+			},
+			Status: corev1.PodStatus{Phase: phase},
+		}
+	}
+	client := fake.NewSimpleClientset(
+		pod("failed", "data", corev1.PodFailed),
+		pod("succeeded", "data", corev1.PodSucceeded),
+		pod("running", "data", corev1.PodRunning),
+		pod("other-entry", "other", corev1.PodFailed),
+	)
+
+	if err := deleteFinishedStorageExecPods(context.Background(), KubernetesClient{Client: client}, "default", "data"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	pods, err := client.CoreV1().Pods("default").List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	remaining := []string{}
+	for _, pod := range pods.Items {
+		remaining = append(remaining, pod.Name)
+	}
+	sort.Strings(remaining)
+	if !equalStrings(remaining, []string{"other-entry", "running"}) {
+		t.Errorf("remaining pods = %v, want the running pod and the other entry's pod", remaining)
 	}
 }
