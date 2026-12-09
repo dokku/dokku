@@ -13,6 +13,16 @@ teardown() {
   global_teardown
 }
 
+@test "(scheduler-k3s) [root] initialize and uninstall require root through the k3s alias" {
+  for command in scheduler-k3s:initialize k3s:initialize scheduler-k3s:uninstall k3s:uninstall; do
+    run /bin/bash -c "sudo -u dokku dokku $command"
+    echo "output: $output"
+    echo "status: $status"
+    assert_failure
+    assert_output_contains "This command must be run as root"
+  done
+}
+
 @test "(scheduler-k3s:initialize) rejects invalid k3s versions" {
   run /bin/bash -c "dokku scheduler-k3s:initialize --k3s-version 1.36.7"
   echo "output: $output"
