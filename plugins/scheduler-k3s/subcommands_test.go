@@ -514,23 +514,183 @@ func TestClusterRemovePinnedHostPathVolumes(t *testing.T) {
 	})
 }
 
-func TestNodePinnedHostPathBlockers(t *testing.T) {
-	onNode := hostPathTestPV(hostnameNodeAffinity("node-a"))
-	elsewhere := hostPathTestPV(hostnameNodeAffinity("node-b"))
-	elsewhere.Name = "elsewhere-data"
-	unbound := hostPathTestPV(hostnameNodeAffinity("node-a"))
-	unbound.Name = "unbound-data"
-	unbound.Spec.ClaimRef = nil
-	notHostPath := hostPathTestPV(hostnameNodeAffinity("node-a"))
-	notHostPath.Name = "nfs-data"
-	notHostPath.Spec.HostPath = nil
-	unpinned := hostPathTestPV(nil)
-	unpinned.Name = "unpinned-data"
+// selectorAffinity returns a required node affinity with one term per entry
+// of terms
+func selectorAffinity(terms ...corev1.NodeSelectorTerm) *corev1.VolumeNodeAffinity {
+	return &corev1.VolumeNodeAffinity{Required: &corev1.NodeSelector{NodeSelectorTerms: terms}}
+}
 
-	got := nodePinnedHostPathBlockers("node-a", []corev1.PersistentVolume{onNode, elsewhere, unbound, notHostPath, unpinned})
-	want := []string{"hostPath PersistentVolume demo-data, bound to claim default/demo-data"}
-	if !equalStrings(got, want) {
-		t.Errorf("nodePinnedHostPathBlockers = %q, want %q", got, want)
+// expressionTerm returns a node selector term with a single match expression
+func expressionTerm(key string, operator corev1.NodeSelectorOperator, values ...string) corev1.NodeSelectorTerm {
+	return corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{{Key: key, Operator: operator, Values: values}}}
+}
+
+// fieldTerm returns a node selector term with a single match field
+func fieldTerm(key string, operator corev1.NodeSelectorOperator, values ...string) corev1.NodeSelectorTerm {
+	return corev1.NodeSelectorTerm{MatchFields: []corev1.NodeSelectorRequirement{{Key: key, Operator: operator, Values: values}}}
+}
+
+func TestNodePinnedHostPathBlockers(t *testing.T) {
+	cases := []struct {
+		name     string
+		affinity *corev1.VolumeNodeAffinity
+		modify   func(pv *corev1.PersistentVolume)
+		want     bool
+	}{
+		{name: "a hostname expression naming the node", affinity: hostnameNodeAffinity("node-a-host"), want: true},
+		{name: "a hostname expression naming another node", affinity: hostnameNodeAffinity("node-b-host")},
+		{name: "a hostname expression naming the node name rather than its hostname label", affinity: hostnameNodeAffinity("node-a")},
+		{name: "a NotIn hostname expression is ignored", affinity: selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpNotIn, "node-a-host"))},
+		{name: "a match in a second term", affinity: selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-b-host"), expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-a-host")), want: true},
+		{name: "an expression with several values", affinity: selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpIn, "node-b-host", "node-a-host")), want: true},
+		{name: "a metadata.name field naming the node", affinity: selectorAffinity(fieldTerm("metadata.name", corev1.NodeSelectorOpIn, "node-a")), want: true},
+		{name: "a metadata.name field naming another node", affinity: selectorAffinity(fieldTerm("metadata.name", corev1.NodeSelectorOpIn, "node-b"))},
+		{name: "a NotIn metadata.name field is ignored", affinity: selectorAffinity(fieldTerm("metadata.name", corev1.NodeSelectorOpNotIn, "node-a"))},
+		{name: "a custom node label is left to the pod check", affinity: selectorAffinity(expressionTerm("example.com/disk", corev1.NodeSelectorOpIn, "ssd"))},
+		{name: "a failed volume", affinity: hostnameNodeAffinity("node-a-host"), modify: func(pv *corev1.PersistentVolume) { pv.Status.Phase = corev1.VolumeFailed }},
+		{name: "a released volume", affinity: hostnameNodeAffinity("node-a-host"), modify: func(pv *corev1.PersistentVolume) { pv.Status.Phase = corev1.VolumeReleased }},
+		{name: "an unbound volume", affinity: hostnameNodeAffinity("node-a-host"), modify: func(pv *corev1.PersistentVolume) { pv.Spec.ClaimRef = nil }},
+		{name: "a volume that is not a hostPath volume", affinity: hostnameNodeAffinity("node-a-host"), modify: func(pv *corev1.PersistentVolume) { pv.Spec.HostPath = nil }},
+		{name: "an unpinned volume"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pv := hostPathTestPV(tc.affinity)
+			if tc.modify != nil {
+				tc.modify(&pv)
+			}
+
+			got := nodePinnedHostPathBlockers("node-a", "node-a-host", []corev1.PersistentVolume{pv})
+			want := []string{}
+			if tc.want {
+				want = []string{"hostPath PersistentVolume demo-data, bound to claim default/demo-data"}
+			}
+			if !equalStrings(got, want) {
+				t.Errorf("nodePinnedHostPathBlockers = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestNodeUnknownAffinityHostPathBlockers(t *testing.T) {
+	customLabel := selectorAffinity(expressionTerm("example.com/disk", corev1.NodeSelectorOpIn, "ssd"))
+	cases := []struct {
+		name     string
+		affinity *corev1.VolumeNodeAffinity
+		modify   func(pv *corev1.PersistentVolume)
+		podNode  string
+		want     bool
+	}{
+		{name: "a custom node label mounted on the node", affinity: customLabel, podNode: "old", want: true},
+		{name: "a NotIn hostname expression mounted on the node", affinity: selectorAffinity(expressionTerm("kubernetes.io/hostname", corev1.NodeSelectorOpNotIn, "other")), podNode: "old", want: true},
+		{name: "an affinity without required terms mounted on the node", affinity: &corev1.VolumeNodeAffinity{}, podNode: "old", want: true},
+		{name: "a custom node label mounted on another node", affinity: customLabel, podNode: "other"},
+		{name: "a hostname pin is left to the pinned check", affinity: hostnameNodeAffinity("old"), podNode: "old"},
+		{name: "a metadata.name pin is left to the pinned check", affinity: selectorAffinity(fieldTerm("metadata.name", corev1.NodeSelectorOpIn, "old")), podNode: "old"},
+		{name: "an unpinned volume is left to the unpinned check", podNode: "old"},
+		{name: "a shared volume", affinity: customLabel, podNode: "old", modify: func(pv *corev1.PersistentVolume) {
+			pv.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany}
+		}},
+		{name: "a released volume", affinity: customLabel, podNode: "old", modify: func(pv *corev1.PersistentVolume) { pv.Status.Phase = corev1.VolumeReleased }},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pv := hostPathTestPV(tc.affinity)
+			if tc.modify != nil {
+				tc.modify(&pv)
+			}
+			pod := hostPathTestPod("web-1", tc.podNode, corev1.PodRunning, "demo-data")
+
+			got := nodeUnknownAffinityHostPathBlockers("old", []corev1.Pod{pod}, []corev1.PersistentVolume{pv})
+			want := []string{}
+			if tc.want {
+				want = []string{"pod default/web-1 mounts hostPath PersistentVolume demo-data"}
+			}
+			if !equalStrings(got, want) {
+				t.Errorf("nodeUnknownAffinityHostPathBlockers = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestClusterRemoveOtherHostPathAffinities(t *testing.T) {
+	nodes := func() []*corev1.Node {
+		return []*corev1.Node{removeNode("old", "ssh://root@node-a", "10.0.0.2"), removeNode("other", "ssh://root@node-b", "10.0.0.3")}
+	}
+
+	t.Run("a volume pinned by metadata.name is refused without --force", func(t *testing.T) {
+		pinned := hostPathTestPV(selectorAffinity(fieldTerm("metadata.name", corev1.NodeSelectorOpIn, "old")))
+		client, _, left, err := clusterRemoveFixtureWithClient(t, nodes(), clusterRemoveInput{NodeName: "old"}, &pinned)
+		if err == nil || !strings.Contains(err.Error(), "hostPath PersistentVolume demo-data, bound to claim default/demo-data") || !strings.Contains(err.Error(), "--force") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(left) != 2 || clusterRemoveNodeUnschedulable(t, client, "old") {
+			t.Errorf("left = %v, node old cordoned = %v", left, clusterRemoveNodeUnschedulable(t, client, "old"))
+		}
+	})
+
+	customLabel := hostPathTestPV(selectorAffinity(expressionTerm("example.com/disk", corev1.NodeSelectorOpIn, "ssd")))
+	onNode := hostPathTestPod("web-1", "old", corev1.PodRunning, "demo-data")
+	onNode.OwnerReferences = []metav1.OwnerReference{{Kind: "ReplicaSet", Name: "web", Controller: ptr.To(true)}}
+
+	t.Run("a pod mounting a volume with a custom node affinity is refused without --force", func(t *testing.T) {
+		client, _, left, err := clusterRemoveFixtureWithClient(t, nodes(), clusterRemoveInput{NodeName: "old"}, &customLabel, &onNode)
+		if err == nil || !strings.Contains(err.Error(), "pod default/web-1 mounts hostPath PersistentVolume demo-data") || !strings.Contains(err.Error(), "does not name a node") || !strings.Contains(err.Error(), "--force") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(left) != 2 || clusterRemoveNodeUnschedulable(t, client, "old") {
+			t.Errorf("left = %v, node old cordoned = %v", left, clusterRemoveNodeUnschedulable(t, client, "old"))
+		}
+	})
+
+	t.Run("a pod mounting a volume with a custom node affinity is removed with a warning under --force", func(t *testing.T) {
+		_, left, err := clusterRemoveFixture(t, nodes(), clusterRemoveInput{NodeName: "old", Force: true}, &customLabel, &onNode)
+		if err != nil || !equalStrings(left, []string{"other"}) {
+			t.Errorf("err = %v, left = %v", err, left)
+		}
+	})
+}
+
+func TestClusterRemoveEvictsPods(t *testing.T) {
+	shared := hostPathTestPV(nil)
+	shared.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany}
+	plain := corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "api-1", Namespace: "default"},
+		Spec:       corev1.PodSpec{NodeName: "old"},
+		Status:     corev1.PodStatus{Phase: corev1.PodRunning},
+	}
+	sharedPod := hostPathTestPod("web-1", "old", corev1.PodRunning, "demo-data")
+	for _, pod := range []*corev1.Pod{&plain, &sharedPod} {
+		pod.OwnerReferences = []metav1.OwnerReference{{Kind: "ReplicaSet", Name: "web", Controller: ptr.To(true)}}
+	}
+	nodes := []*corev1.Node{removeNode("old", "ssh://root@node-a", "10.0.0.2"), removeNode("other", "ssh://root@node-b", "10.0.0.3")}
+
+	client, commands, left, err := clusterRemoveFixtureWithClient(t, nodes, clusterRemoveInput{NodeName: "old"}, &shared, &plain, &sharedPod)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !equalStrings(left, []string{"other"}) || len(commands) != 2 || commands[1] != k3sUninstallScriptPath {
+		t.Errorf("commands = %v, left = %v", commands, left)
+	}
+
+	pods, err := client.CoreV1().Pods("default").List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(pods.Items) != 0 {
+		t.Errorf("pods left = %d, want 0", len(pods.Items))
+	}
+
+	evictions := 0
+	for _, action := range client.Actions() {
+		if action.GetVerb() == "create" && action.GetSubresource() == "eviction" {
+			evictions++
+		}
+	}
+	if evictions != 2 {
+		t.Errorf("evictions = %d, want 2", evictions)
 	}
 }
 

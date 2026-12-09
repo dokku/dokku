@@ -216,12 +216,18 @@ func hostPathPinnable(pv corev1.PersistentVolume) bool {
 		return false
 	}
 
+	return !hostPathShared(pv)
+}
+
+// hostPathShared reports whether a hostPath PersistentVolume is ReadWriteMany
+// or ReadOnlyMany, so its path is expected to be shared between nodes
+func hostPathShared(pv corev1.PersistentVolume) bool {
 	for _, mode := range pv.Spec.AccessModes {
 		if mode == corev1.ReadWriteMany || mode == corev1.ReadOnlyMany {
-			return false
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 // hostPathPinNode returns the node a hostPath PersistentVolume should be pinned to: the single
