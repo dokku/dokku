@@ -225,6 +225,14 @@ var nodeSysctlsChangeGuard = clusterChangeGuard{
 	NewClient: NewKubernetesClient,
 }
 
+// profilesRemoveChangeGuard is the guard scheduler-k3s:profiles:remove runs
+// before it deletes a profile and its node sysctls
+var profilesRemoveChangeGuard = clusterChangeGuard{
+	Available: isKubernetesAvailable,
+	Lock:      acquireClusterLock,
+	NewClient: NewKubernetesClient,
+}
+
 // acquire takes the cluster lock and refuses the change while an upgrade Job
 // of scheduler-k3s:upgrade is unfinished, returning a function that releases
 // the lock. When the cluster cannot be reached nothing is checked, as the
@@ -241,18 +249,36 @@ func (g clusterChangeGuard) acquire(ctx context.Context, commandName string) (fu
 		return nil, err
 	}
 
-	clientset, err := g.NewClient()
-	if err != nil {
-		release()
-		return nil, fmt.Errorf("Unable to create kubernetes client: %w", err)
-	}
-
-	if err := checkClusterChangeBlockedByUpgrade(ctx, clientset, commandName, false); err != nil {
+	if err := g.checkUpgradeJobs(ctx, commandName); err != nil {
 		release()
 		return nil, err
 	}
 
 	return release, nil
+}
+
+// refuseDuringUpgrade refuses the change while an upgrade Job of
+// scheduler-k3s:upgrade is unfinished. When the cluster cannot be reached
+// nothing is checked, as there is then no upgrade Job to wait for.
+func (g clusterChangeGuard) refuseDuringUpgrade(ctx context.Context, commandName string) error {
+	if err := g.Available(); err != nil {
+		common.LogDebug(fmt.Sprintf("kubernetes not available, skipping the upgrade job check: %s", err))
+		return nil
+	}
+
+	return g.checkUpgradeJobs(ctx, commandName)
+}
+
+// checkUpgradeJobs refuses the change while an upgrade Job of
+// scheduler-k3s:upgrade is unfinished, without checking whether the cluster
+// can be reached
+func (g clusterChangeGuard) checkUpgradeJobs(ctx context.Context, commandName string) error {
+	clientset, err := g.NewClient()
+	if err != nil {
+		return fmt.Errorf("Unable to create kubernetes client: %w", err)
+	}
+
+	return checkClusterChangeBlockedByUpgrade(ctx, clientset, commandName, false)
 }
 
 // applyNodeSysctlsChange runs write, which changes the stored sysctls, and

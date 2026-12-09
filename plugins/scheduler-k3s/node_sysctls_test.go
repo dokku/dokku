@@ -513,6 +513,13 @@ func TestInstallNodeSysctlsChartRefusesPendingRelease(t *testing.T) {
 // directory and an unreachable kubeconfig, and installs guard as their guard
 func nodeSysctlsGuardTest(t *testing.T, guard clusterChangeGuard) {
 	t.Helper()
+	clusterChangeGuardTest(t, &nodeSysctlsChangeGuard, guard)
+}
+
+// clusterChangeGuardTest points a command at a temporary data directory and
+// an unreachable kubeconfig, and replaces the guard at target with guard
+func clusterChangeGuardTest(t *testing.T, target *clusterChangeGuard, guard clusterChangeGuard) {
+	t.Helper()
 	t.Setenv("DOKKU_LIB_ROOT", t.TempDir())
 	if err := common.PropertyWrite("scheduler-k3s", "--global", "kubeconfig-path", filepath.Join(t.TempDir(), "missing.yaml")); err != nil {
 		t.Fatalf("PropertyWrite: %v", err)
@@ -525,9 +532,9 @@ func nodeSysctlsGuardTest(t *testing.T, guard clusterChangeGuard) {
 		t.Fatalf("unable to create lock file: %v", err)
 	}
 
-	previous := nodeSysctlsChangeGuard
-	nodeSysctlsChangeGuard = guard
-	t.Cleanup(func() { nodeSysctlsChangeGuard = previous })
+	previous := *target
+	*target = guard
+	t.Cleanup(func() { *target = previous })
 }
 
 func TestNodeSysctlsCommandsHoldClusterLock(t *testing.T) {

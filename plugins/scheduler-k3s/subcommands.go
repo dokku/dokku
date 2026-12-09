@@ -2191,11 +2191,16 @@ func CommandProfilesRemove(profileName string) error {
 		return err
 	}
 
-	releaseLock, err := acquireClusterLock("scheduler-k3s:profiles:remove")
+	commandName := "scheduler-k3s:profiles:remove"
+	releaseLock, err := profilesRemoveChangeGuard.Lock(commandName)
 	if err != nil {
 		return err
 	}
 	defer releaseLock()
+
+	if err := profilesRemoveChangeGuard.refuseDuringUpgrade(context.Background(), commandName); err != nil {
+		return err
+	}
 
 	if err := verifyNodeProfileUnused(context.Background(), profileName); err != nil {
 		return err

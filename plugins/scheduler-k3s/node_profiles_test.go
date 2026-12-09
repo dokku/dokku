@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dokku/dokku/plugins/common"
 	"helm.sh/helm/v3/pkg/chartutil"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -158,4 +160,61 @@ func TestCheckNodeProfileUnused(t *testing.T) {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	})
+}
+
+func TestCommandProfilesRemoveDuringUpgrade(t *testing.T) {
+	activeJob := testJob("agent", upgradeAgentPlanName, "b", testTarget, 1, "paused")
+	cases := []struct {
+		name        string
+		available   error
+		jobs        []batchv1.Job
+		wantErr     string
+		wantRemoved bool
+	}{
+		{name: "the removal is refused while an upgrade job is unfinished", jobs: []batchv1.Job{activeJob}, wantErr: "active upgrade jobs: agent"},
+		{name: "the profile is removed when nothing blocks it", wantRemoved: true},
+		{name: "without a cluster the profile is removed", available: errors.New("unreachable"), jobs: []batchv1.Job{activeJob}, wantRemoved: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			objects := []runtime.Object{}
+			for i := range tc.jobs {
+				objects = append(objects, &tc.jobs[i])
+			}
+			client := fake.NewSimpleClientset(objects...)
+			clusterChangeGuardTest(t, &profilesRemoveChangeGuard, clusterChangeGuard{
+				Available: func() error { return tc.available },
+				Lock:      acquireClusterLock,
+				NewClient: func() (KubernetesClient, error) { return KubernetesClient{Client: client}, nil },
+			})
+
+			profileProperty := "node-profile-edge-workers.json"
+			if err := common.PropertyWrite("scheduler-k3s", "--global", profileProperty, "{}"); err != nil {
+				t.Fatalf("PropertyWrite: %v", err)
+			}
+			if err := common.PropertyMapSet("scheduler-k3s", "--global", getNodeSysctlsProperty("edge-workers"), "vm.swappiness", "10"); err != nil {
+				t.Fatalf("PropertyMapSet: %v", err)
+			}
+
+			err := CommandProfilesRemove("edge-workers")
+			if tc.wantErr == "" && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), "scheduler-k3s:profiles:remove")) {
+				t.Fatalf("error = %v, want it to contain %q and the command", err, tc.wantErr)
+			}
+
+			if exists := common.PropertyExists("scheduler-k3s", "--global", profileProperty); exists == tc.wantRemoved {
+				t.Errorf("profile stored = %v, want %v", exists, !tc.wantRemoved)
+			}
+			sysctls, err := common.PropertyMapGet("scheduler-k3s", "--global", getNodeSysctlsProperty("edge-workers"))
+			if err != nil {
+				t.Fatalf("PropertyMapGet: %v", err)
+			}
+			if stored := len(sysctls) > 0; stored == tc.wantRemoved {
+				t.Errorf("profile sysctls stored = %v, want %v", stored, !tc.wantRemoved)
+			}
+		})
+	}
 }

@@ -322,7 +322,7 @@ Delete a profile once it’s no longer required.
 dokku scheduler-k3s:profiles:remove edge-workers
 ```
 
-Removal only deletes the stored definition. The command refuses to remove a profile while any node carries its `dokku.com/node-profile` label, listing those nodes, as they would otherwise be excluded from the global [non-namespaced sysctls](#non-namespaced-sysctls) without being covered by any profile. Remove those nodes with `scheduler-k3s:cluster:remove` first. The command holds the same lock as `scheduler-k3s:cluster:add` while it checks and removes the profile, so a node cannot join with the profile in between. The check is skipped when no kubeconfig exists, such as before `scheduler-k3s:initialize` runs, and the command fails when the Kubernetes API cannot be reached.
+Removal deletes the stored definition and the profile's stored [non-namespaced sysctls](#non-namespaced-sysctls), and uninstalls the helm release of the profile's sysctls DaemonSet. The command refuses to remove a profile while any node carries its `dokku.com/node-profile` label, listing those nodes, as they would otherwise be excluded from the global [non-namespaced sysctls](#non-namespaced-sysctls) without being covered by any profile. Remove those nodes with `scheduler-k3s:cluster:remove` first. The command holds the same lock as `scheduler-k3s:cluster:add` while it checks and removes the profile, so a node cannot join with the profile in between, and when the cluster can be reached, it is refused while an [upgrade Job](#upgrading-k3s) is running. The node label check is skipped when no kubeconfig exists, such as before `scheduler-k3s:initialize` runs, and the command fails when the Kubernetes API cannot be reached.
 
 #### The node profile label
 
@@ -387,7 +387,7 @@ With the `--no-wait` flag, the command returns once the upgrade Plans are applie
 dokku scheduler-k3s:upgrade --no-wait
 ```
 
-Deploys, `scheduler-k3s:ensure-charts`, `scheduler-k3s:cluster:remove`, `scheduler-k3s:node-sysctls:set` and `scheduler-k3s:node-sysctls:clear` are refused while an upgrade Job is running, as the Kubernetes API server restarts while k3s is upgraded and would interrupt them, such as leaving a helm release in a pending state. Wait for the upgrade Jobs to finish, or re-run `scheduler-k3s:upgrade` to complete the upgrade. `scheduler-k3s:cluster:remove --force` only warns, so that a node whose upgrade Job cannot finish can still be removed. When the upgrade Jobs cannot be listed, a warning is logged and the command continues.
+Deploys, `scheduler-k3s:ensure-charts`, `scheduler-k3s:cluster:remove`, `scheduler-k3s:node-sysctls:set`, `scheduler-k3s:node-sysctls:clear` and `scheduler-k3s:profiles:remove` are refused while an upgrade Job is running, as the Kubernetes API server restarts while k3s is upgraded and would interrupt them, such as leaving a helm release in a pending state. Wait for the upgrade Jobs to finish, or re-run `scheduler-k3s:upgrade` to complete the upgrade. `scheduler-k3s:cluster:remove --force` only warns, so that a node whose upgrade Job cannot finish can still be removed. When the upgrade Jobs cannot be listed, a warning is logged and the command continues.
 
 #### Upgrade settings
 
