@@ -18,15 +18,23 @@ import (
 )
 
 // hangingSshServer is an in-process ssh server whose exec requests never
-// finish, recording the signals sent to them
+// finish unless handleExec is set, recording the signals sent to them
 type hangingSshServer struct {
-	addr    *net.TCPAddr
-	started chan struct{}
-	signals chan string
+	addr       *net.TCPAddr
+	started    chan struct{}
+	signals    chan string
+	handleExec func(channel ssh.Channel)
 }
 
 // startHangingSshServer starts a hangingSshServer accepting any public key
 func startHangingSshServer(t *testing.T) *hangingSshServer {
+	t.Helper()
+	return startSshServer(t, nil)
+}
+
+// startSshServer starts a hangingSshServer accepting any public key, calling
+// handleExec with the channel of each exec request when it is set
+func startSshServer(t *testing.T, handleExec func(channel ssh.Channel)) *hangingSshServer {
 	t.Helper()
 	_, hostKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -50,9 +58,10 @@ func startHangingSshServer(t *testing.T) *hangingSshServer {
 	t.Cleanup(func() { listener.Close() })
 
 	server := &hangingSshServer{
-		addr:    listener.Addr().(*net.TCPAddr),
-		started: make(chan struct{}, 1),
-		signals: make(chan string, 4),
+		addr:       listener.Addr().(*net.TCPAddr),
+		started:    make(chan struct{}, 1),
+		signals:    make(chan string, 4),
+		handleExec: handleExec,
 	}
 	go func() {
 		for {
@@ -86,6 +95,9 @@ func (s *hangingSshServer) serve(conn net.Conn, config *ssh.ServerConfig) {
 				case "exec":
 					request.Reply(true, nil)
 					s.started <- struct{}{}
+					if s.handleExec != nil {
+						go s.handleExec(channel)
+					}
 				case "signal":
 					var payload struct{ Signal string }
 					_ = ssh.Unmarshal(request.Payload, &payload)

@@ -166,10 +166,10 @@ func CallSshCommandWithContext(ctx context.Context, input SshCommandInput) (SshR
 		cmd.StreamStdio = true
 	}
 	if input.StreamStdout {
-		cmd.StdOutWriter = os.Stdout
+		cmd.StdOutWriter = streamStdout()
 	}
 	if input.StreamStderr {
-		cmd.StdErrWriter = os.Stderr
+		cmd.StdErrWriter = streamStderr()
 	}
 
 	res, err := cmd.Execute(ctx)
@@ -374,8 +374,8 @@ func (task SshTask) Execute(ctx context.Context) (SshResult, error) {
 	}
 
 	if task.StreamStdio {
-		stdoutWriters = append(stdoutWriters, os.Stdout)
-		stderrWriters = append(stderrWriters, os.Stderr)
+		stdoutWriters = append(stdoutWriters, streamStdout())
+		stderrWriters = append(stderrWriters, streamStderr())
 	}
 
 	if task.StdOutWriter != nil {

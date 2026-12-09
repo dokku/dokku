@@ -158,21 +158,22 @@ func CallExecCommandWithContext(ctx context.Context, input ExecCommandInput) (Ex
 		cmd.Stdin = os.Stdin
 	}
 
-	if input.StreamStdio {
-		cmd.StreamStdio = true
-	}
+	var stdoutWriter io.Writer
+	var stderrWriter io.Writer
 	if input.StreamStdout {
-		cmd.StdOutWriter = os.Stdout
+		stdoutWriter = streamStdout()
 	}
 	if input.StreamStderr {
-		cmd.StdErrWriter = os.Stderr
+		stderrWriter = streamStderr()
 	}
 	if input.StdoutWriter != nil {
-		cmd.StdOutWriter = input.StdoutWriter
+		stdoutWriter = input.StdoutWriter
 	}
 	if input.StderrWriter != nil {
-		cmd.StdErrWriter = input.StderrWriter
+		stderrWriter = input.StderrWriter
 	}
+	cmd.StdOutWriter = withStdioStream(input.StreamStdio, streamStdout, stdoutWriter)
+	cmd.StdErrWriter = withStdioStream(input.StreamStdio, streamStderr, stderrWriter)
 
 	res, err := cmd.Execute(ctx)
 	if err != nil {
@@ -199,4 +200,16 @@ func CallExecCommandWithContext(ctx context.Context, input ExecCommandInput) (Ex
 		ExitCode:  res.ExitCode,
 		Cancelled: res.Cancelled,
 	}, nil
+}
+
+// withStdioStream returns writer, preceded by a stream from newStream when
+// stream is true
+func withStdioStream(stream bool, newStream func() io.Writer, writer io.Writer) io.Writer {
+	if !stream {
+		return writer
+	}
+	if writer == nil {
+		return newStream()
+	}
+	return io.MultiWriter(newStream(), writer)
 }
