@@ -221,7 +221,7 @@ dokku scheduler-k3s:cluster:remove ip-10-0-0-2-abcdef1234
 The node is removed in the following order:
 
 1. The command checks over ssh, with the same host key and sudo settings as the uninstall, that `/usr/local/bin/k3s-uninstall.sh` can be run on the node. When the check fails, such as when the host is unreachable, its host key is unknown or sudo asks for a password, the command fails before the node is changed.
-2. The command checks that no pod on the node mounts a hostPath PersistentVolume that is not pinned to a node, as the drain would start such a pod on another node with an empty directory. When one does, the command fails before the node is changed, naming each pod and PersistentVolume. Redeploy the app first, so that its volume is pinned to the node, or pass `--force` to remove the node anyway. See [persistent storage](/docs/advanced-usage/persistent-storage.md) for how hostPath volumes are pinned.
+2. The command checks that no pod on the node mounts a hostPath PersistentVolume that is not pinned to a node, as the drain would start such a pod on another node with an empty directory. When one does, the command fails before the node is changed, naming each pod and PersistentVolume. Redeploy the app first, so that its volume is pinned to the node, or pass `--force` to remove the node anyway. The command also fails before the node is changed while a hostPath PersistentVolume bound to a claim is pinned to the node, whether or not a pod mounts it, as pods using it could not start on another node and its data would stay on the removed host. Move the data to another node and recreate the storage entry first, or pass `--force` to remove the node anyway. See [persistent storage](/docs/advanced-usage/persistent-storage.md) for how hostPath volumes are pinned.
 3. The node is cordoned, so no new pods are scheduled on it.
 4. The node is drained: its pods are evicted, ignoring DaemonSet pods and deleting `emptyDir` data. The drain gives up after 5 minutes.
 5. The node is deleted from the cluster.
@@ -232,7 +232,7 @@ If the drain fails, such as when a PodDisruptionBudget does not allow a pod to b
 
 The command refuses to remove a node whose `dokku.com/remote-host` annotation is shared with another node, as uninstalling k3s from the host would also remove the other node. It also refuses a node without the annotation, such as one left behind by a `scheduler-k3s:cluster:add` that failed or was interrupted after the node registered itself. With `--force`, both are removed from the cluster without the ssh uninstall, and k3s must be removed from the host by hand. The node of the Dokku host itself is never removed.
 
-A host that is no longer reachable, or whose pods cannot be drained, can be removed with the `--force` flag. This skips the ssh check, only warns about pods mounting hostPath PersistentVolumes that are not pinned to a node, deletes pods rather than evicting them, including pods without a controller, so that a PodDisruptionBudget does not hold the drain, does not wait for pods that are already terminating, such as those on a `NotReady` node, continues when the drain fails, and skips the ssh uninstall. Stop k3s on the host if it is still running, as the node may otherwise re-register itself.
+A host that is no longer reachable, or whose pods cannot be drained, can be removed with the `--force` flag. This skips the ssh check, only warns about pods mounting hostPath PersistentVolumes that are not pinned to a node and about hostPath PersistentVolumes pinned to the node, deletes pods rather than evicting them, including pods without a controller, so that a PodDisruptionBudget does not hold the drain, does not wait for pods that are already terminating, such as those on a `NotReady` node, continues when the drain fails, and skips the ssh uninstall. Stop k3s on the host if it is still running, as the node may otherwise re-register itself.
 
 ```shell
 dokku scheduler-k3s:cluster:remove --force ip-10-0-0-2-abcdef1234
@@ -248,7 +248,7 @@ The ssh connection checks the host key of the node in the following order:
 dokku scheduler-k3s:cluster:remove --insecure-allow-unknown-hosts ip-10-0-0-2-abcdef1234
 ```
 
-A node holding the data of a [hostPath-backed storage entry](#persistent-storage) pinned to it cannot be replaced by another node. Move the data to another node and recreate the storage entry before removing the node.
+A node holding the data of a [hostPath-backed storage entry](#persistent-storage) pinned to it cannot be replaced by another node, and `scheduler-k3s:cluster:remove` refuses to remove it without `--force`. Move the data to another node and recreate the storage entry before removing the node.
 
 #### Removing the bundled traefik from server nodes
 

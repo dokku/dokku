@@ -1582,8 +1582,9 @@ func clusterRemove(ctx context.Context, clientset KubernetesClient, input cluste
 }
 
 // drainAndDeleteNode drains a node and deletes it from the cluster. A forced
-// removal continues when the drain fails, and when pods on the node mount
-// hostPath PersistentVolumes that are not pinned to it.
+// removal continues when the drain fails, when pods on the node mount
+// hostPath PersistentVolumes that are not pinned to it, and when hostPath
+// PersistentVolumes are pinned to it.
 func drainAndDeleteNode(ctx context.Context, clientset KubernetesClient, nodeName string, force bool) error {
 	if err := checkNodeHostPathVolumes(ctx, clientset, nodeName, force); err != nil {
 		return err
@@ -1607,13 +1608,22 @@ func drainAndDeleteNode(ctx context.Context, clientset KubernetesClient, nodeNam
 
 // checkNodeHostPathVolumes refuses to remove a node, unless force is set, while
 // pods on it mount hostPath PersistentVolumes that are not pinned to a node,
-// as a drain would start those pods on another node with an empty directory.
+// as a drain would start those pods on another node with an empty directory,
+// or while bound hostPath PersistentVolumes are pinned to it, as their pods
+// could not start on any other node and their data would stay on its host.
 // A forced removal warns instead.
 func checkNodeHostPathVolumes(ctx context.Context, clientset KubernetesClient, nodeName string, force bool) error {
-	common.LogVerboseQuiet("Checking for unpinned hostPath volumes on node")
-	pods, err := clientset.ListPods(ctx, ListPodsInput{})
+	common.LogVerboseQuiet("Checking for hostPath volumes on node")
+	node, err := clientset.GetNode(ctx, GetNodeInput{Name: nodeName})
 	if err != nil {
-		err = fmt.Errorf("Unable to list pods: %w", err)
+		err = fmt.Errorf("Unable to get node: %w", err)
+	}
+	var pods []corev1.Pod
+	if err == nil {
+		pods, err = clientset.ListPods(ctx, ListPodsInput{})
+		if err != nil {
+			err = fmt.Errorf("Unable to list pods: %w", err)
+		}
 	}
 	var pvs []corev1.PersistentVolume
 	if err == nil {
@@ -1624,22 +1634,73 @@ func checkNodeHostPathVolumes(ctx context.Context, clientset KubernetesClient, n
 	}
 	if err != nil {
 		if !force {
-			return fmt.Errorf("Unable to check node %s for unpinned hostPath volumes, pass --force to remove it anyway: %w", nodeName, err)
+			return fmt.Errorf("Unable to check node %s for hostPath volumes, pass --force to remove it anyway: %w", nodeName, err)
 		}
-		common.LogWarn(fmt.Sprintf("Unable to check node %s for unpinned hostPath volumes, continuing due to --force: %v", nodeName, err))
+		common.LogWarn(fmt.Sprintf("Unable to check node %s for hostPath volumes, continuing due to --force: %v", nodeName, err))
 		return nil
 	}
 
-	blockers := nodeHostPathBlockers(nodeName, pods, pvs)
-	if len(blockers) == 0 {
+	hostname := nodeName
+	if value := node.Labels["kubernetes.io/hostname"]; value != "" {
+		hostname = value
+	}
+
+	problems := []string{}
+	if unpinned := nodeHostPathBlockers(nodeName, pods, pvs); len(unpinned) > 0 {
+		problems = append(problems, fmt.Sprintf("Pods on node %s mount hostPath PersistentVolumes that are not pinned to a node, so draining the node would start them on another node with an empty directory:\n  %s\nRedeploy the apps first so their volumes are pinned to the node", nodeName, strings.Join(unpinned, "\n  ")))
+	}
+	if pinned := nodePinnedHostPathBlockers(hostname, pvs); len(pinned) > 0 {
+		problems = append(problems, fmt.Sprintf("Bound hostPath PersistentVolumes are pinned to node %s, so pods mounting them could not start on another node and their data would stay on its host:\n  %s\nMove the data to another node and recreate the storage entries first", nodeName, strings.Join(pinned, "\n  ")))
+	}
+	if len(problems) == 0 {
 		return nil
 	}
 
 	if !force {
-		return fmt.Errorf("Pods on node %s mount hostPath PersistentVolumes that are not pinned to a node, so draining the node would start them on another node with an empty directory:\n  %s\nRedeploy the apps first so their volumes are pinned to the node, or pass --force to remove the node anyway", nodeName, strings.Join(blockers, "\n  "))
+		return fmt.Errorf("%s\nPass --force to remove the node anyway", strings.Join(problems, "\n"))
 	}
-	common.LogWarn(fmt.Sprintf("Pods on node %s mount hostPath PersistentVolumes that are not pinned to a node, and will start on another node with an empty directory, continuing due to --force:\n  %s", nodeName, strings.Join(blockers, "\n  ")))
+	common.LogWarn(fmt.Sprintf("%s\nContinuing due to --force", strings.Join(problems, "\n")))
 	return nil
+}
+
+// nodePinnedHostPathBlockers returns a line for each hostPath
+// PersistentVolume bound to a claim whose required node affinity selects the
+// given kubernetes.io/hostname, whether or not a pod mounts it
+func nodePinnedHostPathBlockers(hostname string, pvs []corev1.PersistentVolume) []string {
+	blockers := []string{}
+	for _, pv := range pvs {
+		if pv.Spec.HostPath == nil || pv.Spec.ClaimRef == nil || pv.Status.Phase == corev1.VolumeReleased || pv.Status.Phase == corev1.VolumeFailed {
+			continue
+		}
+		if !persistentVolumePinnedToHostname(pv, hostname) {
+			continue
+		}
+		blockers = append(blockers, fmt.Sprintf("hostPath PersistentVolume %s, bound to claim %s/%s", pv.Name, pv.Spec.ClaimRef.Namespace, pv.Spec.ClaimRef.Name))
+	}
+	sort.Strings(blockers)
+	return blockers
+}
+
+// persistentVolumePinnedToHostname reports whether a PersistentVolume's
+// required node affinity has a kubernetes.io/hostname In expression naming
+// the given hostname
+func persistentVolumePinnedToHostname(pv corev1.PersistentVolume, hostname string) bool {
+	if pv.Spec.NodeAffinity == nil || pv.Spec.NodeAffinity.Required == nil {
+		return false
+	}
+	for _, term := range pv.Spec.NodeAffinity.Required.NodeSelectorTerms {
+		for _, expression := range term.MatchExpressions {
+			if expression.Key != "kubernetes.io/hostname" || expression.Operator != corev1.NodeSelectorOpIn {
+				continue
+			}
+			for _, value := range expression.Values {
+				if value == hostname {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // nodeHostPathBlockers returns a line for each hostPath PersistentVolume that

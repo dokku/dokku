@@ -172,11 +172,42 @@ func removeNode(name string, remoteHost string, address string) *corev1.Node {
 // the ssh commands it ran, the nodes left and its error
 func clusterRemoveFixture(t *testing.T, nodes []*corev1.Node, input clusterRemoveInput, extra ...runtime.Object) ([]string, []string, error) {
 	t.Helper()
+	_, commands, left, err := clusterRemoveFixtureWithClient(t, nodes, input, extra...)
+	return commands, left, err
+}
+
+// clusterRemoveNodeUnschedulable returns whether a node left by
+// clusterRemoveFixtureWithClient is cordoned
+func clusterRemoveNodeUnschedulable(t *testing.T, client *fake.Clientset, name string) bool {
+	t.Helper()
+	node, err := client.CoreV1().Nodes().Get(context.Background(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	return node.Spec.Unschedulable
+}
+
+// clusterRemoveFixtureWithClient runs clusterRemove like clusterRemoveFixture,
+// also returning the fake client
+func clusterRemoveFixtureWithClient(t *testing.T, nodes []*corev1.Node, input clusterRemoveInput, extra ...runtime.Object) (*fake.Clientset, []string, []string, error) {
+	t.Helper()
 	objects := append([]runtime.Object{}, extra...)
 	for _, node := range nodes {
 		objects = append(objects, node)
 	}
 	client := fake.NewSimpleClientset(objects...)
+	client.Resources = []*metav1.APIResourceList{{
+		GroupVersion: "v1",
+		APIResources: []metav1.APIResource{{Name: "pods/eviction", Kind: "Eviction", Group: "policy", Version: "v1"}},
+	}}
+	client.PrependReactor("create", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		create := action.(k8stesting.CreateAction)
+		if create.GetSubresource() != "eviction" {
+			return false, nil, nil
+		}
+		name := create.GetObject().(metav1.Object).GetName()
+		return true, nil, client.Tracker().Delete(schema.GroupVersionResource{Version: "v1", Resource: "pods"}, create.GetNamespace(), name)
+	})
 
 	commands := []string{}
 	input.RunSsh = func(ctx context.Context, sshInput common.SshCommandInput) (common.SshResult, error) {
@@ -197,7 +228,7 @@ func clusterRemoveFixture(t *testing.T, nodes []*corev1.Node, input clusterRemov
 	for _, node := range list.Items {
 		left = append(left, node.Name)
 	}
-	return commands, left, err
+	return client, commands, left, err
 }
 
 func TestClusterRemove(t *testing.T) {
@@ -403,11 +434,11 @@ func TestAcquireInitializeLock(t *testing.T) {
 
 func TestClusterRemoveUnpinnedHostPathVolumes(t *testing.T) {
 	unpinned := hostPathTestPV(nil)
-	pinned := hostPathTestPV(&corev1.VolumeNodeAffinity{})
+	pinned := hostPathTestPV(hostnameNodeAffinity("other"))
 	pinned.Name = "pinned-data"
 	pinned.Spec.ClaimRef = &corev1.ObjectReference{Namespace: "default", Name: "pinned-data"}
 	onNode := hostPathTestPod("web-1", "old", corev1.PodRunning, "demo-data")
-	pinnedPod := hostPathTestPod("pinned-1", "old", corev1.PodRunning, "pinned-data")
+	pinnedPod := hostPathTestPod("pinned-1", "other", corev1.PodRunning, "pinned-data")
 	elsewhere := hostPathTestPod("web-2", "other", corev1.PodRunning, "demo-data")
 	for _, pod := range []*corev1.Pod{&onNode, &pinnedPod, &elsewhere} {
 		pod.OwnerReferences = []metav1.OwnerReference{{Kind: "ReplicaSet", Name: "web", Controller: ptr.To(true)}}
@@ -417,12 +448,15 @@ func TestClusterRemoveUnpinnedHostPathVolumes(t *testing.T) {
 	}
 
 	t.Run("is refused without --force before the node is changed", func(t *testing.T) {
-		commands, left, err := clusterRemoveFixture(t, nodes(), clusterRemoveInput{NodeName: "old"}, &unpinned, &onNode)
+		client, commands, left, err := clusterRemoveFixtureWithClient(t, nodes(), clusterRemoveInput{NodeName: "old"}, &unpinned, &onNode)
 		if err == nil || !strings.Contains(err.Error(), "pod default/web-1 mounts hostPath PersistentVolume demo-data") || !strings.Contains(err.Error(), "--force") || !strings.Contains(err.Error(), "Redeploy") {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if len(left) != 2 || len(commands) != 1 || commands[0] == k3sUninstallScriptPath {
 			t.Errorf("commands = %v, left = %v", commands, left)
+		}
+		if clusterRemoveNodeUnschedulable(t, client, "old") {
+			t.Error("node old was cordoned")
 		}
 	})
 
@@ -434,11 +468,69 @@ func TestClusterRemoveUnpinnedHostPathVolumes(t *testing.T) {
 	})
 
 	t.Run("pinned volumes and pods on other nodes do not block", func(t *testing.T) {
-		_, _, err := clusterRemoveFixture(t, nodes(), clusterRemoveInput{NodeName: "old"}, &unpinned, &pinned, &pinnedPod, &elsewhere)
-		if err != nil && strings.Contains(err.Error(), "hostPath") {
-			t.Errorf("unexpected error: %v", err)
+		_, left, err := clusterRemoveFixture(t, nodes(), clusterRemoveInput{NodeName: "old"}, &unpinned, &pinned, &pinnedPod, &elsewhere)
+		if err != nil || !equalStrings(left, []string{"other"}) {
+			t.Errorf("err = %v, left = %v", err, left)
 		}
 	})
+}
+
+func TestClusterRemovePinnedHostPathVolumes(t *testing.T) {
+	pinned := hostPathTestPV(hostnameNodeAffinity("node-a-host"))
+	nodes := func() []*corev1.Node {
+		old := removeNode("old", "ssh://root@node-a", "10.0.0.2")
+		old.Labels = map[string]string{"kubernetes.io/hostname": "node-a-host"}
+		return []*corev1.Node{old, removeNode("other", "ssh://root@node-b", "10.0.0.3")}
+	}
+
+	t.Run("is refused without --force before the node is changed, even when no pod mounts it", func(t *testing.T) {
+		client, commands, left, err := clusterRemoveFixtureWithClient(t, nodes(), clusterRemoveInput{NodeName: "old"}, &pinned)
+		if err == nil || !strings.Contains(err.Error(), "hostPath PersistentVolume demo-data, bound to claim default/demo-data") || !strings.Contains(err.Error(), "recreate the storage entries") || !strings.Contains(err.Error(), "--force") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(left) != 2 || len(commands) != 1 || commands[0] == k3sUninstallScriptPath {
+			t.Errorf("commands = %v, left = %v", commands, left)
+		}
+		if clusterRemoveNodeUnschedulable(t, client, "old") {
+			t.Error("node old was cordoned")
+		}
+	})
+
+	t.Run("is removed with a warning under --force", func(t *testing.T) {
+		_, left, err := clusterRemoveFixture(t, nodes(), clusterRemoveInput{NodeName: "old", Force: true}, &pinned)
+		if err != nil || !equalStrings(left, []string{"other"}) {
+			t.Errorf("err = %v, left = %v", err, left)
+		}
+	})
+
+	t.Run("a released volume does not block", func(t *testing.T) {
+		released := pinned.DeepCopy()
+		released.Status.Phase = corev1.VolumeReleased
+		_, left, err := clusterRemoveFixture(t, nodes(), clusterRemoveInput{NodeName: "old"}, released)
+		if err != nil || !equalStrings(left, []string{"other"}) {
+			t.Errorf("err = %v, left = %v", err, left)
+		}
+	})
+}
+
+func TestNodePinnedHostPathBlockers(t *testing.T) {
+	onNode := hostPathTestPV(hostnameNodeAffinity("node-a"))
+	elsewhere := hostPathTestPV(hostnameNodeAffinity("node-b"))
+	elsewhere.Name = "elsewhere-data"
+	unbound := hostPathTestPV(hostnameNodeAffinity("node-a"))
+	unbound.Name = "unbound-data"
+	unbound.Spec.ClaimRef = nil
+	notHostPath := hostPathTestPV(hostnameNodeAffinity("node-a"))
+	notHostPath.Name = "nfs-data"
+	notHostPath.Spec.HostPath = nil
+	unpinned := hostPathTestPV(nil)
+	unpinned.Name = "unpinned-data"
+
+	got := nodePinnedHostPathBlockers("node-a", []corev1.PersistentVolume{onNode, elsewhere, unbound, notHostPath, unpinned})
+	want := []string{"hostPath PersistentVolume demo-data, bound to claim default/demo-data"}
+	if !equalStrings(got, want) {
+		t.Errorf("nodePinnedHostPathBlockers = %q, want %q", got, want)
+	}
 }
 
 func TestNodeHostPathBlockers(t *testing.T) {
