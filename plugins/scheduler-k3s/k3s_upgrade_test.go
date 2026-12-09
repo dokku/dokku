@@ -958,10 +958,7 @@ func TestBuildK3sUpgradePlan(t *testing.T) {
 		if len(expressions) != 2 || expressions[1].(map[string]interface{})["key"] != upgradeNodeLabel {
 			t.Errorf("selector = %v", expressions)
 		}
-		tolerations, _, _ := unstructured.NestedSlice(plan.Object, "spec", "tolerations")
-		if len(tolerations) != 2 {
-			t.Errorf("tolerations = %v", tolerations)
-		}
+		assertTolerateEveryTaint(t, plan)
 		if s["prepare"] != nil || s["window"] != nil {
 			t.Errorf("unexpected prepare or window: %v", s)
 		}
@@ -1003,10 +1000,7 @@ func TestBuildK3sUpgradePlan(t *testing.T) {
 		if s["prepare"] != nil {
 			t.Errorf("prepare set without the flag")
 		}
-		tolerations, _, _ := unstructured.NestedSlice(plan.Object, "spec", "tolerations")
-		if len(tolerations) != 1 || tolerations[0].(map[string]interface{})["key"] != "CriticalAddonsOnly" || tolerations[0].(map[string]interface{})["operator"] != "Exists" {
-			t.Errorf("tolerations = %v", tolerations)
-		}
+		assertTolerateEveryTaint(t, plan)
 	})
 
 	t.Run("prepare only with --no-wait and an applied server phase", func(t *testing.T) {
@@ -1051,6 +1045,20 @@ func TestBuildK3sUpgradePlan(t *testing.T) {
 			t.Errorf("unprepared agent plan has jobActiveDeadlineSecs")
 		}
 	})
+}
+
+// assertTolerateEveryTaint checks that a Plan has a single toleration with
+// no key and no effect, which tolerates every taint
+func assertTolerateEveryTaint(t *testing.T, plan *unstructured.Unstructured) {
+	t.Helper()
+	tolerations, _, _ := unstructured.NestedSlice(plan.Object, "spec", "tolerations")
+	if len(tolerations) != 1 {
+		t.Fatalf("tolerations = %v, want a single toleration", tolerations)
+	}
+	toleration := tolerations[0].(map[string]interface{})
+	if toleration["operator"] != "Exists" || toleration["key"] != nil || toleration["effect"] != nil {
+		t.Errorf("toleration = %v, want operator Exists without a key or effect", toleration)
+	}
 }
 
 func TestPostSettleDeadline(t *testing.T) {
@@ -1135,6 +1143,23 @@ func TestNodesToLabel(t *testing.T) {
 	}
 	if got := nodesToLabel(nodes, upgradeRoleAgent, "v1.36.7+k3s1"); len(got) != 0 {
 		t.Errorf("nothing to label = %v", got)
+	}
+}
+
+func TestCordonedNodesToUncordon(t *testing.T) {
+	nodes := []corev1.Node{
+		testNode("s1", upgradeRoleServer, "v1.35.4+k3s1", cordoned),
+		testNode("s2", upgradeRoleServer, "v1.35.4+k3s1"),
+		testNode("a1", upgradeRoleAgent, "v1.35.4+k3s1", cordoned),
+		testNode("a2", upgradeRoleAgent, testTarget, cordoned),
+		testNode("a3", upgradeRoleAgent, "v1.35.4+k3s1", cordoned, upgradeLabelled),
+	}
+
+	if got := cordonedNodesToUncordon(nodes, testTarget); !equalStrings(got, []string{"a1", "s1"}) {
+		t.Errorf("cordoned nodes = %v, want [a1 s1]", got)
+	}
+	if got := cordonedNodesToUncordon(nodes, "v1.35.4+k3s1"); len(got) != 0 {
+		t.Errorf("cordoned nodes at the version = %v, want none", got)
 	}
 }
 
@@ -1335,16 +1360,43 @@ func TestDrainBlockers(t *testing.T) {
 		initFailing.Name = "web-init"
 		initFailing.Status.Phase = corev1.PodPending
 		initFailing.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "init", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CreateContainerConfigError"}}}}
-		_, unschedulable := drainFixture()
-		unschedulable.Name = "web-unschedulable"
-		unschedulable.Status.Phase = corev1.PodPending
-		unschedulable.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable}}
 		_, terminating := drainFixture()
 		terminating.Name = "web-terminating"
 		terminating.DeletionTimestamp = ptr.To(metav1.Now())
-		blockers, immediate := drainBlockers([]policyv1.PodDisruptionBudget{pdb(0)}, []corev1.Pod{pulling, initFailing, unschedulable, terminating}, nil, nodes, testTarget)
+		blockers, immediate := drainBlockers([]policyv1.PodDisruptionBudget{pdb(0)}, []corev1.Pod{pulling, initFailing, terminating}, nil, nodes, testTarget)
 		if len(blockers) != 0 || len(immediate) != 0 {
 			t.Errorf("blockers = %v, immediate = %v", blockers, immediate)
+		}
+	})
+
+	t.Run("pods kept pending by an image or init container failure are not blocked by a PDB", func(t *testing.T) {
+		nodes, _ := drainFixture()
+		pods := []corev1.Pod{}
+		for _, reason := range []string{"ErrImageNeverPull", "ImageInspectError", "RegistryUnavailable"} {
+			_, pod := drainFixture()
+			pod.Name = "web-" + strings.ToLower(reason)
+			pod.Status.Phase = corev1.PodPending
+			pod.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "web", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: reason}}}}
+			pods = append(pods, pod)
+		}
+		_, crashingInit := drainFixture()
+		crashingInit.Name = "web-crashing-init"
+		crashingInit.Status.Phase = corev1.PodPending
+		crashingInit.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "init", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}}}}
+		pods = append(pods, crashingInit)
+		blockers, immediate := drainBlockers([]policyv1.PodDisruptionBudget{pdb(0)}, pods, nil, nodes, testTarget)
+		if len(blockers) != 0 || len(immediate) != 0 {
+			t.Errorf("blockers = %v, immediate = %v", blockers, immediate)
+		}
+	})
+
+	t.Run("a pending pod with a crashing app container is blocked by a PDB", func(t *testing.T) {
+		nodes, pod := drainFixture()
+		pod.Status.Phase = corev1.PodPending
+		pod.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "web", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}}}}
+		blockers, _ := drainBlockers([]policyv1.PodDisruptionBudget{pdb(0)}, []corev1.Pod{pod}, nil, nodes, testTarget)
+		if len(blockers) != 1 {
+			t.Errorf("blockers = %v", blockers)
 		}
 	})
 

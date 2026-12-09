@@ -556,28 +556,37 @@ func checkNodeVersions(nodeVersions []NodeVersion, plans []UpgradePlan, target s
 var stuckPendingReasons = map[string]bool{
 	"CreateContainerConfigError": true,
 	"CreateContainerError":       true,
+	"ErrImageNeverPull":          true,
 	"ErrImagePull":               true,
+	"ImageInspectError":          true,
 	"ImagePullBackOff":           true,
 	"InvalidImageName":           true,
+	"RegistryUnavailable":        true,
 }
 
-// podStuckPending returns whether a pod is pending and is expected to stay
-// pending, as a container cannot start or the pod cannot be scheduled, so
-// eviction still finds it pending and removes it regardless of
-// PodDisruptionBudgets. A pod that is only briefly pending, such as one
-// pulling its image, may be running by the time it is evicted
+// stuckPendingInitReasons are the init container waiting reasons that keep a
+// pod pending until someone intervenes, in addition to stuckPendingReasons. An
+// init container that keeps crashing keeps its pod pending, while an app
+// container that keeps crashing leaves its pod running.
+var stuckPendingInitReasons = map[string]bool{
+	"CrashLoopBackOff": true,
+}
+
+// podStuckPending returns whether a pod bound to a node is pending and is
+// expected to stay pending, as a container cannot start, so eviction still
+// finds it pending and removes it regardless of PodDisruptionBudgets. A pod
+// that is only briefly pending, such as one pulling its image, may be running
+// by the time it is evicted
 func podStuckPending(pod corev1.Pod) bool {
 	if pod.Status.Phase != corev1.PodPending {
 		return false
 	}
-	for _, condition := range pod.Status.Conditions {
-		if condition.Type == corev1.PodScheduled && condition.Status == corev1.ConditionFalse && condition.Reason == corev1.PodReasonUnschedulable {
+	for _, status := range pod.Status.InitContainerStatuses {
+		if status.State.Waiting != nil && (stuckPendingReasons[status.State.Waiting.Reason] || stuckPendingInitReasons[status.State.Waiting.Reason]) {
 			return true
 		}
 	}
-	statuses := append([]corev1.ContainerStatus{}, pod.Status.InitContainerStatuses...)
-	statuses = append(statuses, pod.Status.ContainerStatuses...)
-	for _, status := range statuses {
+	for _, status := range pod.Status.ContainerStatuses {
 		if status.State.Waiting != nil && stuckPendingReasons[status.State.Waiting.Reason] {
 			return true
 		}
@@ -920,8 +929,10 @@ func prepareJobActiveDeadlineSecs(timeout time.Duration) int64 {
 }
 
 // buildK3sUpgradePlan builds the system-upgrade-controller Plan upgrading the
-// nodes of a role that carry the upgrade label. Both Plans tolerate the
-// CriticalAddonsOnly taint that nodes added with --taint-scheduling carry
+// nodes of a role that carry the upgrade label. Both Plans tolerate every
+// taint, such as the CriticalAddonsOnly taint that nodes added with
+// --taint-scheduling carry or taints set with kubelet arguments or kubectl,
+// as the system-upgrade-controller pins each upgrade Job to its node
 func buildK3sUpgradePlan(role string, input upgradePlanInput) *unstructured.Unstructured {
 	roleExpression := map[string]interface{}{
 		"key":      controlPlaneLabel,
@@ -970,13 +981,9 @@ func buildK3sUpgradePlan(role string, input upgradePlanInput) *unstructured.Unst
 		spec["cordon"] = true
 	}
 
-	tolerations := []interface{}{
-		map[string]interface{}{"key": "CriticalAddonsOnly", "operator": "Exists"},
+	spec["tolerations"] = []interface{}{
+		map[string]interface{}{"operator": "Exists"},
 	}
-	if role == upgradeRoleServer {
-		tolerations = append(tolerations, map[string]interface{}{"key": controlPlaneLabel, "operator": "Exists", "effect": "NoSchedule"})
-	}
-	spec["tolerations"] = tolerations
 
 	if role == upgradeRoleAgent && input.Prepare {
 		spec["prepare"] = map[string]interface{}{
@@ -1029,6 +1036,36 @@ func nodesToLabel(nodes []corev1.Node, role string, step string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// cordonedNodesToUncordon returns the nodes below version that are already
+// unschedulable and do not carry the upgrade label, such as nodes an operator
+// cordoned. The system-upgrade-controller uncordons a node after its upgrade
+// Job succeeds, so these nodes become schedulable once they are upgraded.
+// Labelled nodes are left out, as a re-run already uncordons them.
+func cordonedNodesToUncordon(nodes []corev1.Node, version string) []string {
+	out := []string{}
+	for _, node := range nodes {
+		if !node.Spec.Unschedulable {
+			continue
+		}
+		if _, labelled := node.Labels[upgradeNodeLabel]; labelled {
+			continue
+		}
+		if comparison, err := compareK3sVersions(node.Status.NodeInfo.KubeletVersion, version); err == nil && comparison < 0 {
+			out = append(out, node.Name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// warnCordonedNodes warns that cordoned nodes are uncordoned once upgraded
+func warnCordonedNodes(names []string) {
+	if len(names) == 0 {
+		return
+	}
+	common.LogWarn(fmt.Sprintf("These nodes are already unschedulable and will be uncordoned after their upgrade: %s. Cordon them again once the upgrade finishes to keep them unschedulable", strings.Join(names, ", ")))
 }
 
 // upgradeSettled reports whether a Plan's phase is done: every node of its
@@ -2159,6 +2196,7 @@ func (r *k3sUpgradeRun) validate(ctx context.Context, nodeVersions []NodeVersion
 	if err != nil {
 		return upgradeValidation{}, err
 	}
+	warnCordonedNodes(cordonedNodesToUncordon(state.Nodes, r.target))
 
 	return upgradeValidation{Exempt: result.Exempt, Steps: steps}, nil
 }
@@ -2584,6 +2622,13 @@ func (r *k3sUpgradeRun) upgradeSteps(ctx context.Context, steps []string) (bool,
 				common.LogVerbose(fmt.Sprintf("No %s node runs a version below %s", role, step))
 				continue
 			}
+			roleNodes := []corev1.Node{}
+			for _, node := range nodes {
+				if nodeHasRole(node, role) {
+					roleNodes = append(roleNodes, node)
+				}
+			}
+			warnCordonedNodes(cordonedNodesToUncordon(roleNodes, step))
 
 			common.LogInfo2Quiet(fmt.Sprintf("Upgrading %s nodes to %s: %s", role, step, strings.Join(names, ", ")))
 			prepare := r.input.NoWait && role == upgradeRoleAgent && serverApplied
