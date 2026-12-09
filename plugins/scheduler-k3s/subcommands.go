@@ -2280,8 +2280,12 @@ func CommandProfilesRemove(profileName string) error {
 	}
 	defer releaseLock()
 
-	if err := profilesRemoveChangeGuard.refuseDuringUpgrade(context.Background(), commandName); err != nil {
+	reachable, err := profilesRemoveChangeGuard.refuseDuringUpgrade(context.Background(), commandName)
+	if err != nil {
 		return err
+	}
+	if !reachable && common.FileExists(getComputedKubeconfigPath()) {
+		return fmt.Errorf("Unable to reach the kubernetes cluster to remove the node sysctls of node profile %s, re-run %s once the cluster can be reached", profileName, commandName)
 	}
 
 	if err := verifyNodeProfileUnused(context.Background(), profileName); err != nil {
@@ -2292,7 +2296,7 @@ func CommandProfilesRemove(profileName string) error {
 		return fmt.Errorf("Unable to delete node profile: %w", err)
 	}
 
-	if err := DeleteNodeSysctls(context.Background(), profileName); err != nil {
+	if err := deleteNodeSysctls(profileName, reachable, commandName); err != nil {
 		return err
 	}
 

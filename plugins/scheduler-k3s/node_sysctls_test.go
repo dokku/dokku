@@ -510,16 +510,35 @@ func TestInstallNodeSysctlsChartRefusesPendingRelease(t *testing.T) {
 }
 
 // nodeSysctlsGuardTest points the node-sysctls commands at a temporary data
-// directory and an unreachable kubeconfig, and installs guard as their guard
-func nodeSysctlsGuardTest(t *testing.T, guard clusterChangeGuard) {
+// directory and an unreachable kubeconfig, and installs guard as their guard,
+// returning the node sysctls cluster changes the command makes
+func nodeSysctlsGuardTest(t *testing.T, guard clusterChangeGuard) *[]string {
 	t.Helper()
-	clusterChangeGuardTest(t, &nodeSysctlsChangeGuard, guard)
+	return clusterChangeGuardTest(t, &nodeSysctlsChangeGuard, guard)
 }
 
 // clusterChangeGuardTest points a command at a temporary data directory and
-// an unreachable kubeconfig, and replaces the guard at target with guard
-func clusterChangeGuardTest(t *testing.T, target *clusterChangeGuard, guard clusterChangeGuard) {
+// an unreachable kubeconfig, and replaces the guard at target with guard. It
+// returns the node sysctls cluster changes the command makes, which are
+// recorded rather than run.
+func clusterChangeGuardTest(t *testing.T, target *clusterChangeGuard, guard clusterChangeGuard) *[]string {
 	t.Helper()
+	changes := []string{}
+	previousReconcile := nodeSysctlsReconcile
+	previousRemove := nodeSysctlsReleaseRemove
+	nodeSysctlsReconcile = func(ctx context.Context) error {
+		changes = append(changes, "reconcile")
+		return nil
+	}
+	nodeSysctlsReleaseRemove = func(releaseName string) error {
+		changes = append(changes, "remove "+releaseName)
+		return nil
+	}
+	t.Cleanup(func() {
+		nodeSysctlsReconcile = previousReconcile
+		nodeSysctlsReleaseRemove = previousRemove
+	})
+
 	t.Setenv("DOKKU_LIB_ROOT", t.TempDir())
 	if err := common.PropertyWrite("scheduler-k3s", "--global", "kubeconfig-path", filepath.Join(t.TempDir(), "missing.yaml")); err != nil {
 		t.Fatalf("PropertyWrite: %v", err)
@@ -535,22 +554,41 @@ func clusterChangeGuardTest(t *testing.T, target *clusterChangeGuard, guard clus
 	previous := *target
 	*target = guard
 	t.Cleanup(func() { *target = previous })
+	return &changes
+}
+
+// unreachableAfterFirstCheck returns an Available function that reports the
+// cluster as unreachable on its first call and reachable afterwards, as when
+// the API server comes back while a command runs
+func unreachableAfterFirstCheck() func() error {
+	calls := 0
+	return func() error {
+		calls++
+		if calls == 1 {
+			return errors.New("unreachable")
+		}
+		return nil
+	}
 }
 
 func TestNodeSysctlsCommandsHoldClusterLock(t *testing.T) {
 	activeJob := testJob("agent", upgradeAgentPlanName, "b", testTarget, 1, "paused")
 	cases := []struct {
-		name      string
-		available error
-		jobs      []batchv1.Job
-		holdLock  bool
-		wantErr   string
-		wantWrite bool
+		name          string
+		available     error
+		recovers      bool
+		jobs          []batchv1.Job
+		holdLock      bool
+		wantErr       string
+		wantWrite     bool
+		wantReconcile bool
 	}{
 		{name: "the change is refused while another command holds the lock", holdLock: true, wantErr: "Another scheduler-k3s command"},
 		{name: "the change is refused while an upgrade job is unfinished", jobs: []batchv1.Job{activeJob}, wantErr: "active upgrade jobs: agent"},
-		{name: "the change is written when nothing blocks it", wantWrite: true},
-		{name: "without a cluster only the properties change, with no lock", available: errors.New("unreachable"), holdLock: true, jobs: []batchv1.Job{activeJob}, wantWrite: true},
+		{name: "the change is written when nothing blocks it", wantWrite: true, wantReconcile: true},
+		{name: "without a cluster the change is refused while another command holds the lock", available: errors.New("unreachable"), holdLock: true, wantErr: "Another scheduler-k3s command"},
+		{name: "without a cluster only the properties change", available: errors.New("unreachable"), jobs: []batchv1.Job{activeJob}, wantWrite: true},
+		{name: "a cluster that becomes reachable after the check is left unchanged", recovers: true, jobs: []batchv1.Job{activeJob}, wantWrite: true},
 	}
 
 	commands := []struct {
@@ -596,8 +634,12 @@ func TestNodeSysctlsCommandsHoldClusterLock(t *testing.T) {
 					objects = append(objects, &tc.jobs[i])
 				}
 				client := fake.NewSimpleClientset(objects...)
-				nodeSysctlsGuardTest(t, clusterChangeGuard{
-					Available: func() error { return tc.available },
+				available := func() error { return tc.available }
+				if tc.recovers {
+					available = unreachableAfterFirstCheck()
+				}
+				changes := nodeSysctlsGuardTest(t, clusterChangeGuard{
+					Available: available,
 					Lock:      acquireClusterLock,
 					NewClient: func() (KubernetesClient, error) { return KubernetesClient{Client: client}, nil },
 				})
@@ -630,6 +672,9 @@ func TestNodeSysctlsCommandsHoldClusterLock(t *testing.T) {
 				}
 				if got := command.written(values); got != tc.wantWrite {
 					t.Errorf("property written = %v, want %v (values %v)", got, tc.wantWrite, values)
+				}
+				if reconciled := len(*changes) > 0; reconciled != tc.wantReconcile {
+					t.Errorf("cluster changes = %v, want reconciled = %v", *changes, tc.wantReconcile)
 				}
 
 				if !tc.holdLock {

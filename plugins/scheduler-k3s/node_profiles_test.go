@@ -3,6 +3,9 @@ package scheduler_k3s
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -167,13 +170,18 @@ func TestCommandProfilesRemoveDuringUpgrade(t *testing.T) {
 	cases := []struct {
 		name        string
 		available   error
+		recovers    bool
+		kubeconfig  bool
 		jobs        []batchv1.Job
 		wantErr     string
 		wantRemoved bool
+		wantChanges []string
 	}{
 		{name: "the removal is refused while an upgrade job is unfinished", jobs: []batchv1.Job{activeJob}, wantErr: "active upgrade jobs: agent"},
-		{name: "the profile is removed when nothing blocks it", wantRemoved: true},
-		{name: "without a cluster the profile is removed", available: errors.New("unreachable"), jobs: []batchv1.Job{activeJob}, wantRemoved: true},
+		{name: "the profile and its node sysctls release are removed when nothing blocks it", wantRemoved: true, wantChanges: []string{"remove dokku-node-sysctls-profile-edge-workers"}},
+		{name: "without a kubeconfig only the profile is removed", available: errors.New("unreachable"), jobs: []batchv1.Job{activeJob}, wantRemoved: true},
+		{name: "an unreachable cluster with a kubeconfig is refused", available: errors.New("unreachable"), kubeconfig: true, jobs: []batchv1.Job{activeJob}, wantErr: "Unable to reach the kubernetes cluster"},
+		{name: "a cluster that becomes reachable after the check is refused", recovers: true, kubeconfig: true, jobs: []batchv1.Job{activeJob}, wantErr: "Unable to reach the kubernetes cluster"},
 	}
 
 	for _, tc := range cases {
@@ -183,11 +191,18 @@ func TestCommandProfilesRemoveDuringUpgrade(t *testing.T) {
 				objects = append(objects, &tc.jobs[i])
 			}
 			client := fake.NewSimpleClientset(objects...)
-			clusterChangeGuardTest(t, &profilesRemoveChangeGuard, clusterChangeGuard{
-				Available: func() error { return tc.available },
+			available := func() error { return tc.available }
+			if tc.recovers {
+				available = unreachableAfterFirstCheck()
+			}
+			changes := clusterChangeGuardTest(t, &profilesRemoveChangeGuard, clusterChangeGuard{
+				Available: available,
 				Lock:      acquireClusterLock,
 				NewClient: func() (KubernetesClient, error) { return KubernetesClient{Client: client}, nil },
 			})
+			if tc.kubeconfig {
+				writeEmptyClusterKubeconfig(t, getComputedKubeconfigPath())
+			}
 
 			profileProperty := "node-profile-edge-workers.json"
 			if err := common.PropertyWrite("scheduler-k3s", "--global", profileProperty, "{}"); err != nil {
@@ -215,6 +230,40 @@ func TestCommandProfilesRemoveDuringUpgrade(t *testing.T) {
 			if stored := len(sysctls) > 0; stored == tc.wantRemoved {
 				t.Errorf("profile sysctls stored = %v, want %v", stored, !tc.wantRemoved)
 			}
+			if !equalStrings(*changes, tc.wantChanges) {
+				t.Errorf("cluster changes = %v, want %v", *changes, tc.wantChanges)
+			}
 		})
+	}
+}
+
+// writeEmptyClusterKubeconfig writes a kubeconfig at path for an API server
+// that has no nodes, so that a command listing nodes finds none
+func writeEmptyClusterKubeconfig(t *testing.T, path string) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"kind":"NodeList","apiVersion":"v1","items":[]}`)
+	}))
+	t.Cleanup(server.Close)
+
+	kubeconfig := fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: test
+  cluster:
+    server: %s
+contexts:
+- name: test
+  context:
+    cluster: test
+    user: test
+current-context: test
+users:
+- name: test
+  user: {}
+`, server.URL)
+	if err := os.WriteFile(path, []byte(kubeconfig), 0600); err != nil {
+		t.Fatalf("unable to write kubeconfig: %v", err)
 	}
 }

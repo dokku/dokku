@@ -233,40 +233,38 @@ var profilesRemoveChangeGuard = clusterChangeGuard{
 	NewClient: NewKubernetesClient,
 }
 
-// acquire takes the cluster lock and refuses the change while an upgrade Job
-// of scheduler-k3s:upgrade is unfinished, returning a function that releases
-// the lock. When the cluster cannot be reached nothing is checked, as the
-// change then only updates the stored properties, and the returned function
-// does nothing.
-func (g clusterChangeGuard) acquire(ctx context.Context, commandName string) (func(), error) {
-	if err := g.Available(); err != nil {
-		common.LogDebug(fmt.Sprintf("kubernetes not available, skipping the cluster lock: %s", err))
-		return func() {}, nil
-	}
-
+// acquire takes the cluster lock and, when the cluster can be reached,
+// refuses the change while an upgrade Job of scheduler-k3s:upgrade is
+// unfinished. It returns a function that releases the lock and whether the
+// cluster could be reached, which the command then relies on instead of
+// checking again, so that the cluster is never changed without the upgrade
+// Job check having run.
+func (g clusterChangeGuard) acquire(ctx context.Context, commandName string) (func(), bool, error) {
 	release, err := g.Lock(commandName)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
-	if err := g.checkUpgradeJobs(ctx, commandName); err != nil {
+	reachable, err := g.refuseDuringUpgrade(ctx, commandName)
+	if err != nil {
 		release()
-		return nil, err
+		return nil, false, err
 	}
 
-	return release, nil
+	return release, reachable, nil
 }
 
 // refuseDuringUpgrade refuses the change while an upgrade Job of
-// scheduler-k3s:upgrade is unfinished. When the cluster cannot be reached
-// nothing is checked, as there is then no upgrade Job to wait for.
-func (g clusterChangeGuard) refuseDuringUpgrade(ctx context.Context, commandName string) error {
+// scheduler-k3s:upgrade is unfinished, and returns whether the cluster could
+// be reached. When it cannot be reached nothing is checked, and the command
+// must then leave the cluster unchanged.
+func (g clusterChangeGuard) refuseDuringUpgrade(ctx context.Context, commandName string) (bool, error) {
 	if err := g.Available(); err != nil {
 		common.LogDebug(fmt.Sprintf("kubernetes not available, skipping the upgrade job check: %s", err))
-		return nil
+		return false, nil
 	}
 
-	return g.checkUpgradeJobs(ctx, commandName)
+	return true, g.checkUpgradeJobs(ctx, commandName)
 }
 
 // checkUpgradeJobs refuses the change while an upgrade Job of
@@ -281,13 +279,34 @@ func (g clusterChangeGuard) checkUpgradeJobs(ctx context.Context, commandName st
 	return checkClusterChangeBlockedByUpgrade(ctx, clientset, commandName, false)
 }
 
+// warnClusterUnreachable tells the operator that a command only changed the
+// stored properties, as the cluster could not be reached. Nothing is shown
+// when there is no kubeconfig, as there is then no cluster to change.
+func warnClusterUnreachable(commandName string) {
+	if !common.FileExists(getComputedKubeconfigPath()) {
+		common.LogDebug(fmt.Sprintf("kubernetes not available, %s only changed the stored properties", commandName))
+		return
+	}
+
+	common.LogWarn(fmt.Sprintf("Unable to reach the kubernetes cluster, so %s only changed the stored properties. Re-run it, or run scheduler-k3s:ensure-charts, once the cluster can be reached", commandName))
+}
+
+// nodeSysctlsReconcile reconciles the node sysctls DaemonSets once the
+// cluster is known to be reachable
+var nodeSysctlsReconcile = reconcileNodeSysctls
+
+// nodeSysctlsReleaseRemove removes the node sysctls DaemonSet of a release
+// once the cluster is known to be reachable
+var nodeSysctlsReleaseRemove = deleteNodeSysctlsRelease
+
 // applyNodeSysctlsChange runs write, which changes the stored sysctls, and
 // then reconciles the node sysctls DaemonSets, while holding the cluster lock.
 // The change is refused before anything is written when another command holds
-// the lock or an upgrade Job is unfinished.
+// the lock or an upgrade Job is unfinished. When the cluster cannot be
+// reached only the stored sysctls change.
 func applyNodeSysctlsChange(commandName string, write func() error) error {
 	ctx := context.Background()
-	release, err := nodeSysctlsChangeGuard.acquire(ctx, commandName)
+	release, reachable, err := nodeSysctlsChangeGuard.acquire(ctx, commandName)
 	if err != nil {
 		return err
 	}
@@ -297,19 +316,31 @@ func applyNodeSysctlsChange(commandName string, write func() error) error {
 		return err
 	}
 
-	return CreateOrUpdateNodeSysctls(ctx)
+	if !reachable {
+		warnClusterUnreachable(commandName)
+		return nil
+	}
+
+	return nodeSysctlsReconcile(ctx)
 }
 
 // CreateOrUpdateNodeSysctls reconciles every node sysctls DaemonSet against the
-// stored properties. All scopes are reconciled on every call rather than only the
-// mutated one, since profile scopes inherit the global sysctls at render time and
-// would otherwise serve a stale value after a global change.
+// stored properties when the cluster can be reached
 func CreateOrUpdateNodeSysctls(ctx context.Context) error {
 	if err := isKubernetesAvailable(); err != nil {
 		common.LogDebug("kubernetes not available, skipping node sysctls sync")
 		return nil
 	}
 
+	return reconcileNodeSysctls(ctx)
+}
+
+// reconcileNodeSysctls reconciles every node sysctls DaemonSet against the
+// stored properties, without checking whether the cluster can be reached. All
+// scopes are reconciled on every call rather than only the mutated one, since
+// profile scopes inherit the global sysctls at render time and would otherwise
+// serve a stale value after a global change.
+func reconcileNodeSysctls(ctx context.Context) error {
 	scopes, err := resolveNodeSysctlScopes()
 	if err != nil {
 		return err
@@ -543,18 +574,19 @@ func deleteNodeSysctlsRelease(releaseName string) error {
 	return nil
 }
 
-// DeleteNodeSysctls removes the stored sysctls and DaemonSet for a single node profile
-func DeleteNodeSysctls(ctx context.Context, profileName string) error {
+// deleteNodeSysctls removes the stored sysctls for a single node profile and,
+// when the cluster was reachable as the command's guard found, its DaemonSet
+func deleteNodeSysctls(profileName string, reachable bool, commandName string) error {
 	if err := common.PropertyDelete("scheduler-k3s", "--global", getNodeSysctlsProperty(profileName)); err != nil {
 		return fmt.Errorf("Unable to delete node sysctls: %w", err)
 	}
 
-	if err := isKubernetesAvailable(); err != nil {
-		common.LogDebug("kubernetes not available, skipping node sysctls deletion")
+	if !reachable {
+		warnClusterUnreachable(commandName)
 		return nil
 	}
 
-	return deleteNodeSysctlsRelease(getNodeSysctlsReleaseName(profileName))
+	return nodeSysctlsReleaseRemove(getNodeSysctlsReleaseName(profileName))
 }
 
 // nodeSysctlsScopeKey returns the key a report addresses a node sysctls scope by,
