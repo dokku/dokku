@@ -1171,7 +1171,7 @@ export INSTALL_K3S_VERSION=%s
 	}
 	nodeName = strings.ReplaceAll(strings.ToLower(fmt.Sprintf("ip-%s-%s", nodeName, fmt.Sprintf("%X", b))), ".", "-")
 
-	args := joinInstallerArgs(JoinInstallerArgsInput{
+	args := clusterAddInstallerArgs(JoinInstallerArgsInput{
 		KubeletArgs:     incomingProfile.KubeletArgs,
 		NodeName:        nodeName,
 		Role:            incomingProfile.Role,

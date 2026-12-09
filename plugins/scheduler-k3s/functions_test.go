@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
@@ -210,6 +211,55 @@ func TestInstallerArgsDisableBundledComponents(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// shellWords runs words through sh as one command line, as the remote shell
+// runs an ssh command, and returns the arguments sh passes on
+func shellWords(t *testing.T, words []string) []string {
+	t.Helper()
+	dir := t.TempDir()
+	output, err := exec.Command("sh", "-c", "cd "+dir+" && printf '%s\\0' "+strings.Join(words, " ")).Output()
+	if err != nil {
+		t.Fatalf("sh failed: %v", err)
+	}
+	parts := strings.Split(string(output), "\x00")
+	return parts[:len(parts)-1]
+}
+
+func TestShellQuote(t *testing.T) {
+	values := []string{
+		"plain",
+		"",
+		"eviction-hard=memory.available<200Mi",
+		"a b",
+		"it's",
+		"'''",
+		"$(touch pwned) `id` $HOME",
+		"semi;colon|pipe&amp>out",
+		`back\slash`,
+		"new\nline",
+	}
+	for _, value := range values {
+		got := shellWords(t, []string{shellQuote(value)})
+		if len(got) != 1 || got[0] != value {
+			t.Errorf("shellQuote(%q) is read by sh as %q", value, got)
+		}
+	}
+}
+
+func TestClusterAddInstallerArgs(t *testing.T) {
+	input := JoinInstallerArgsInput{
+		KubeletArgs: []string{"protect-kernel-defaults=true", "eviction-hard=memory.available<200Mi"},
+		NodeName:    "ip-10-0-0-2-abcde",
+		Role:        "worker",
+		ServerIP:    "10.0.0.1",
+		Token:       "token",
+	}
+	want := joinInstallerArgs(input)
+	got := shellWords(t, clusterAddInstallerArgs(input))
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("sh reads the installer arguments as %q, want %q", got, want)
 	}
 }
 

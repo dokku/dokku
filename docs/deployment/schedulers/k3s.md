@@ -308,7 +308,7 @@ Create or update a profile that defines how new nodes should be prepared before 
 dokku scheduler-k3s:profiles:add edge-workers \
   --role worker \
   --insecure-allow-unknown-hosts \
-  --kubelet-args protect-kernel-defaults=true,eviction-hard=memory.available<200Mi
+  --kubelet-args 'protect-kernel-defaults=true,eviction-hard=memory.available<200Mi'
 ```
 
 Profile names must be lowercase alphanumeric, may include internal dashes, cannot start/end with a dash, and must be ≤26 characters. The limit is not arbitrary: the name becomes part of the helm release backing that profile's [non-namespaced sysctls](#non-namespaced-sysctls), and helm caps a release name at 53 characters. Other than the `--server-ip` flag, all flags used for `scheduler-k3s:cluster:add` are valid for the `scheduler-k3s:profiles:add` command.

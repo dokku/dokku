@@ -1773,6 +1773,31 @@ func joinInstallerArgs(input JoinInstallerArgsInput) []string {
 	return append(args, nodeInstallerArgs(input.TaintScheduling, input.KubeletArgs)...)
 }
 
+// clusterAddInstallerArgs returns the arguments cluster:add runs the k3s
+// installer with over ssh. The ssh command is run by the remote shell as one
+// string, so each argument is quoted for it, as a kubelet argument such as
+// eviction-hard=memory.available<200Mi would otherwise be read as a
+// redirect.
+func clusterAddInstallerArgs(input JoinInstallerArgsInput) []string {
+	return shellQuoteArgs(joinInstallerArgs(input))
+}
+
+// shellQuote quotes a value for a POSIX shell, wrapping it in single quotes.
+// Each single quote it contains closes the quoting, is written escaped with a
+// backslash, and reopens the quoting.
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+}
+
+// shellQuoteArgs quotes each argument for a POSIX shell with shellQuote
+func shellQuoteArgs(args []string) []string {
+	quoted := make([]string, 0, len(args))
+	for _, arg := range args {
+		quoted = append(quoted, shellQuote(arg))
+	}
+	return quoted
+}
+
 // sharedInstallerArgs returns the installer arguments used by every node,
 // whether it initializes the cluster or joins it
 func sharedInstallerArgs(nodeName string, token string) []string {
