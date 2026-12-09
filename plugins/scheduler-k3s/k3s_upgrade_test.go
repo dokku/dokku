@@ -2,6 +2,7 @@ package scheduler_k3s
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -9,19 +10,27 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	autoscalingv1 "k8s.io/api/autoscaling/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/client-go/dynamic"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/utils/ptr"
 )
 
@@ -1647,5 +1656,254 @@ func TestBundledTraefikWarnings(t *testing.T) {
 	got = bundledTraefikWarnings([]unstructured.Unstructured{helmChart}, []unstructured.Unstructured{dokkuCRD, bundledCRD})
 	if len(got) != 2 || !strings.Contains(got[1], "middlewares.traefik.io") || !strings.Contains(got[1], "Detach") {
 		t.Errorf("detach warning = %v", got)
+	}
+}
+
+// fakeSUC serves the system-upgrade-controller Deployment from a fake
+// clientset, recording every scale and failing the first scale-ups
+type fakeSUC struct {
+	// mu guards the fields below
+	mu sync.Mutex
+
+	// replicas is the Deployment's current replica count
+	replicas int32
+
+	// scales are the replica counts of every successful scale
+	scales []int32
+
+	// failScaleUps is how many scales to 1 fail before one succeeds
+	failScaleUps int
+
+	// jobLists counts the upgrade Job lists
+	jobLists int
+
+	// onRelist runs on the second upgrade Job list, the step 6 re-list, and
+	// returns the error that list fails with
+	onRelist func() error
+}
+
+// clientset builds a KubernetesClient backed by the fake Deployment and an
+// empty cluster
+func (f *fakeSUC) clientset() KubernetesClient {
+	client := fake.NewSimpleClientset()
+	client.PrependReactor("get", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return true, &appsv1.Deployment{
+			ObjectMeta: metav1.ObjectMeta{Name: sucDeploymentName, Namespace: upgradeNamespace},
+			Spec: appsv1.DeploymentSpec{
+				Replicas: ptr.To(f.replicas),
+				Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Tolerations: []corev1.Toleration{sucUnschedulableToleration}}},
+			},
+			Status: appsv1.DeploymentStatus{ReadyReplicas: f.replicas},
+		}, nil
+	})
+	client.PrependReactor("update", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if action.GetSubresource() != "scale" {
+			return false, nil, nil
+		}
+		scale := action.(k8stesting.UpdateAction).GetObject().(*autoscalingv1.Scale)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if scale.Spec.Replicas == 1 && f.failScaleUps > 0 {
+			f.failScaleUps--
+			return true, nil, k8serrors.NewForbidden(schema.GroupResource{Group: "apps", Resource: "deployments"}, sucDeploymentName, errors.New("denied"))
+		}
+		f.replicas = scale.Spec.Replicas
+		f.scales = append(f.scales, scale.Spec.Replicas)
+		return true, scale, nil
+	})
+	client.PrependReactor("list", "jobs", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		f.mu.Lock()
+		f.jobLists++
+		relist := f.jobLists == 2 && f.onRelist != nil
+		f.mu.Unlock()
+		if relist {
+			return true, nil, f.onRelist()
+		}
+		return false, nil, nil
+	})
+
+	listKinds := map[schema.GroupVersionResource]string{upgradePlanGVR: "PlanList"}
+	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds)
+	return KubernetesClient{Client: client, DynamicClient: dynamicClient}
+}
+
+func TestSettleEarlierWorkRestoresSUC(t *testing.T) {
+	fastPolls(t)
+	unavailable := func() error { return k8serrors.NewServiceUnavailable("the API server is restarting") }
+
+	cases := []struct {
+		name         string
+		cancelRelist bool
+		failRelist   bool
+		failScaleUps int
+		wantCanceled bool
+	}{
+		{
+			name:         "a context cancelled during the re-list restores without a scale-up on the cancelled context",
+			cancelRelist: true,
+			failRelist:   true,
+			wantCanceled: true,
+		},
+		{
+			name:         "a failed scale-back in the re-list loop restores",
+			failRelist:   true,
+			failScaleUps: 1,
+		},
+		{
+			name:         "a failed scale-up after cleanup restores",
+			failScaleUps: 1,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			suc := &fakeSUC{replicas: 1, failScaleUps: tc.failScaleUps}
+			if tc.failRelist {
+				suc.onRelist = func() error {
+					if tc.cancelRelist {
+						cancel()
+					}
+					return unavailable()
+				}
+			}
+			run := &k3sUpgradeRun{clientset: suc.clientset(), timeout: 5 * time.Second}
+
+			_, err := run.settleEarlierWork(ctx, true, nil)
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			if tc.wantCanceled {
+				if !errors.Is(err, context.Canceled) {
+					t.Errorf("error = %v, want context.Canceled", err)
+				}
+				if strings.Contains(err.Error(), "to 1") {
+					t.Errorf("error = %v, want no scale-up on the cancelled context", err)
+				}
+			}
+
+			suc.mu.Lock()
+			defer suc.mu.Unlock()
+			if suc.replicas != 1 {
+				t.Errorf("replicas = %d, want 1, scales = %v, error = %v", suc.replicas, suc.scales, err)
+			}
+			if len(suc.scales) != 2 || suc.scales[0] != 0 || suc.scales[1] != 1 {
+				t.Errorf("scales = %v, want [0 1]", suc.scales)
+			}
+		})
+	}
+}
+
+// cleanupAPIServer serves the cluster calls cleanUpSettled makes, honouring
+// each request's context as a real API server does, and records them
+type cleanupAPIServer struct {
+	// mu guards requests
+	mu sync.Mutex
+
+	// requests are the method and path of every request served
+	requests []string
+}
+
+// ServeHTTP answers a cleanUpSettled request with a minimal object
+func (s *cleanupAPIServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	s.requests = append(s.requests, r.Method+" "+r.URL.Path)
+	s.mu.Unlock()
+
+	var body interface{}
+	switch {
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/deployments/"+sucDeploymentName):
+		body = appsv1.Deployment{
+			TypeMeta:   metav1.TypeMeta{APIVersion: "apps/v1", Kind: "Deployment"},
+			ObjectMeta: metav1.ObjectMeta{Name: sucDeploymentName, Namespace: upgradeNamespace},
+			Spec:       appsv1.DeploymentSpec{Replicas: ptr.To(int32(0))},
+		}
+	case strings.HasPrefix(r.URL.Path, "/api/v1/nodes/"):
+		body = corev1.Node{
+			TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Node"},
+			ObjectMeta: metav1.ObjectMeta{Name: strings.TrimPrefix(r.URL.Path, "/api/v1/nodes/")},
+		}
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/plans"):
+		body = map[string]interface{}{"apiVersion": "upgrade.cattle.io/v1", "kind": "PlanList", "metadata": map[string]interface{}{}, "items": []interface{}{}}
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/jobs"):
+		body = batchv1.JobList{TypeMeta: metav1.TypeMeta{APIVersion: "batch/v1", Kind: "JobList"}}
+	case r.Method == http.MethodDelete:
+		body = metav1.Status{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Status"}, Status: metav1.StatusSuccess}
+	default:
+		http.NotFound(w, r)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(body); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+func TestCleanUpSettledPerCallTimeouts(t *testing.T) {
+	fastPolls(t)
+	api := &cleanupAPIServer{}
+	server := httptest.NewServer(api)
+	defer server.Close()
+
+	config := &rest.Config{Host: server.URL}
+	client, err := kubernetes.NewForConfig(config)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	dynamicClient, err := dynamic.NewForConfig(config)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	old := "v1.35.4+k3s1"
+	state := upgradeState{
+		Plans: []UpgradePlan{testPlan(upgradeServerPlanName, testTarget)},
+		Jobs:  []batchv1.Job{testJob("failed", upgradeServerPlanName, "a", testTarget, 1, "failed")},
+		Nodes: []corev1.Node{
+			testNode("a", upgradeRoleServer, old, cordoned, upgradeLabelled),
+			testNode("b", upgradeRoleServer, old, annotated(upgradeUncordonAnnotation, "true")),
+		},
+	}
+	run := &k3sUpgradeRun{
+		clientset: KubernetesClient{Client: client, DynamicClient: dynamicClient},
+		deadline:  time.Now().Add(-time.Minute),
+	}
+
+	if err := run.cleanUpSettled(context.Background(), state); err != nil {
+		t.Fatalf("cleanup past the step deadline failed: %v", err)
+	}
+
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	want := []string{
+		"PATCH /api/v1/nodes/a",
+		"PATCH /api/v1/nodes/b",
+		"DELETE /apis/batch/v1/namespaces/" + upgradeNamespace + "/jobs/failed",
+		"DELETE /apis/upgrade.cattle.io/v1/namespaces/" + upgradeNamespace + "/plans/" + upgradeServerPlanName,
+	}
+	for _, request := range want {
+		found := false
+		for _, served := range api.requests {
+			if served == request {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("request %q not served, served %v", request, api.requests)
+		}
+	}
+	patches := 0
+	for _, served := range api.requests {
+		if served == "PATCH /api/v1/nodes/a" {
+			patches++
+		}
+	}
+	if patches != 3 {
+		t.Errorf("node a patches = %d, want 3 (annotate, label removal, uncordon), served %v", patches, api.requests)
 	}
 }
