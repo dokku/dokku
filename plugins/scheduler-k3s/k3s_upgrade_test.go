@@ -1064,6 +1064,28 @@ func TestPostSettleDeadline(t *testing.T) {
 	}
 }
 
+func TestWaitForDrainBlockersRetriesTransientErrors(t *testing.T) {
+	fastPolls(t)
+	client := fake.NewSimpleClientset()
+	lists := 0
+	client.PrependReactor("list", "poddisruptionbudgets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		lists++
+		if lists == 1 {
+			return true, nil, k8serrors.NewServiceUnavailable("restarting")
+		}
+		return false, nil, nil
+	})
+	run := &k3sUpgradeRun{clientset: KubernetesClient{Client: client}, deadline: time.Now().Add(time.Minute), target: testTarget}
+
+	nodeVersions := []NodeVersion{{Name: "old", Version: "v1.35.4+k3s1"}}
+	if err := run.waitForDrainBlockers(context.Background(), nodeVersions); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if lists != 2 {
+		t.Errorf("pod disruption budget lists = %d, want 2", lists)
+	}
+}
+
 func TestStopSUCPastDeadline(t *testing.T) {
 	fastPolls(t)
 	suc := &fakeSUC{replicas: 1}
@@ -1297,6 +1319,32 @@ func TestDrainBlockers(t *testing.T) {
 		pod.OwnerReferences = nil
 		_, immediate := drainBlockers(nil, []corev1.Pod{pod}, nil, nodes, testTarget)
 		if len(immediate) != 1 || !strings.Contains(immediate[0], "no controller") {
+			t.Errorf("immediate = %v", immediate)
+		}
+	})
+
+	t.Run("a pending or terminating pod is not blocked by a PDB", func(t *testing.T) {
+		nodes, pending := drainFixture()
+		pending.Status.Phase = corev1.PodPending
+		_, terminating := drainFixture()
+		terminating.Name = "web-terminating"
+		terminating.DeletionTimestamp = ptr.To(metav1.Now())
+		blockers, immediate := drainBlockers([]policyv1.PodDisruptionBudget{pdb(0)}, []corev1.Pod{pending, terminating}, nil, nodes, testTarget)
+		if len(blockers) != 0 || len(immediate) != 0 {
+			t.Errorf("blockers = %v, immediate = %v", blockers, immediate)
+		}
+	})
+
+	t.Run("a pending or terminating ownerless pod is still listed", func(t *testing.T) {
+		nodes, pending := drainFixture()
+		pending.Status.Phase = corev1.PodPending
+		pending.OwnerReferences = nil
+		_, terminating := drainFixture()
+		terminating.Name = "web-terminating"
+		terminating.DeletionTimestamp = ptr.To(metav1.Now())
+		terminating.OwnerReferences = nil
+		_, immediate := drainBlockers(nil, []corev1.Pod{pending, terminating}, nil, nodes, testTarget)
+		if len(immediate) != 2 {
 			t.Errorf("immediate = %v", immediate)
 		}
 	})

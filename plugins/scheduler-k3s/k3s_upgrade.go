@@ -554,7 +554,8 @@ func checkNodeVersions(nodeVersions []NodeVersion, plans []UpgradePlan, target s
 // drainBlockers returns the pods that would stop a drain of a node below the
 // target: pods selected by a PodDisruptionBudget allowing no disruptions are
 // returned in pdbBlockers, apart from DaemonSet pods, which a drain does not
-// evict, while pods without a controller and pods mounting
+// evict, and pending or terminating pods, which eviction removes regardless of
+// PodDisruptionBudgets, while pods without a controller and pods mounting
 // a hostPath PersistentVolume that is not yet pinned to a node are returned
 // in immediate, as waiting does not resolve them
 func drainBlockers(pdbs []policyv1.PodDisruptionBudget, pods []corev1.Pod, pvs []corev1.PersistentVolume, nodeVersions []NodeVersion, target string) ([]string, []string) {
@@ -609,6 +610,10 @@ func drainBlockers(pdbs []policyv1.PodDisruptionBudget, pods []corev1.Pod, pvs [
 		if controller == nil {
 			immediate = append(immediate, fmt.Sprintf("pod %s on node %s has no controller, so a drain cannot evict it", podName, pod.Spec.NodeName))
 		} else if controller.Kind == "DaemonSet" {
+			continue
+		}
+
+		if pod.Status.Phase == corev1.PodPending || pod.DeletionTimestamp != nil {
 			continue
 		}
 
@@ -2213,14 +2218,24 @@ func (r *k3sUpgradeRun) revalidate(ctx context.Context) (upgradeValidation, erro
 
 // waitForDrainBlockers refuses at once on drain blockers waiting does not
 // resolve, and waits until the post-settle deadline for PodDisruptionBudgets to
-// allow disruptions, as pods let back onto uncordoned nodes may still be starting
+// allow disruptions, as pods let back onto uncordoned nodes may still be
+// starting. Errors listing the cluster that isRetryableUpgradeError accepts
+// are retried until the deadline.
 func (r *k3sUpgradeRun) waitForDrainBlockers(ctx context.Context, nodeVersions []NodeVersion) error {
+	restarting := restartLogger{}
 	lastBlockers := []string{}
+	var lastErr error
 	err := waitUntil(ctx, r.postSettleDeadline(), func(ctx context.Context) (bool, error) {
 		pdbs, pods, pvs, err := r.listDrainState(ctx)
 		if err != nil {
+			if isRetryableUpgradeError(err) {
+				restarting.log(err)
+				lastErr = err
+				return false, nil
+			}
 			return false, err
 		}
+		lastErr = nil
 		pdbBlockers, immediate := drainBlockers(pdbs, pods, pvs, nodeVersions, r.target)
 		if len(immediate) > 0 {
 			return false, drainBlockerError(append(immediate, pdbBlockers...))
@@ -2228,6 +2243,9 @@ func (r *k3sUpgradeRun) waitForDrainBlockers(ctx context.Context, nodeVersions [
 		lastBlockers = pdbBlockers
 		return len(pdbBlockers) == 0, nil
 	})
+	if errors.Is(err, errWaitTimeout) && lastErr != nil {
+		return lastErr
+	}
 	if errors.Is(err, errWaitTimeout) {
 		return drainBlockerError(lastBlockers)
 	}
