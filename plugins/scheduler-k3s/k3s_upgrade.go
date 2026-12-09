@@ -2294,9 +2294,6 @@ func (r *k3sUpgradeRun) revalidate(ctx context.Context) (upgradeValidation, erro
 	if err != nil {
 		return upgradeValidation{}, err
 	}
-	if len(result.Exempt) > 0 {
-		return upgradeValidation{}, fmt.Errorf("Nodes are NotReady: %s\nFix the node, or remove a dead host with 'dokku scheduler-k3s:cluster:remove --force <node>', before upgrading", strings.Join(result.Exempt, ", "))
-	}
 
 	if r.drainEnabled() {
 		common.LogWarn(drainTrafficWarning)

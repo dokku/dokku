@@ -154,7 +154,7 @@ assert_no_dokku_upgrade_plans() {
 }
 
 previous_minor_release() {
-  declare desc="prints the newest k3s release of the minor before the given version published no later than its month"
+  declare desc="prints the newest k3s release of the minor before the given version published in an earlier month, or else no later than its month"
   local pinned_version="$1"
   local pinned_minor previous_minor pinned_month page page_releases newer_count
   local releases="[]"
@@ -177,8 +177,8 @@ previous_minor_release() {
   done
 
   echo "$releases" | jq -r --arg month "$pinned_month" --arg pattern "^v1\\.${previous_minor}\\.[0-9]+\\+k3s[0-9]+$" '
-    [.[] | select(.prerelease == false) | select(.tag_name | test($pattern)) | select(.published_at[0:7] <= $month)]
-    | sort_by(.tag_name | capture("^v1\\.[0-9]+\\.(?<patch>[0-9]+)\\+k3s(?<respin>[0-9]+)$") | [(.patch | tonumber), (.respin | tonumber)])
-    | last
+    def newest: sort_by(.tag_name | capture("^v1\\.[0-9]+\\.(?<patch>[0-9]+)\\+k3s(?<respin>[0-9]+)$") | [(.patch | tonumber), (.respin | tonumber)]) | last;
+    [.[] | select(.prerelease == false) | select(.tag_name | test($pattern))] as $candidates
+    | ([$candidates[] | select(.published_at[0:7] < $month)] | newest) // ([$candidates[] | select(.published_at[0:7] <= $month)] | newest)
     | .tag_name // empty'
 }
