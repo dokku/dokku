@@ -86,7 +86,7 @@ dokku scheduler-k3s:initialize --k3s-version v1.35.11+k3s1 --skip-version-check
 
 Nodes added later via `scheduler-k3s:cluster:add` join at the lowest Kubernetes version already running in the cluster, so a cluster stays on a single k3s release until it is upgraded with `scheduler-k3s:upgrade`. See [Upgrading k3s](#upgrading-k3s) for details.
 
-Installing an older k3s release may cause some charts to be installed at an older version that supports it. If a chart has no version that supports the requested release, `scheduler-k3s:initialize` fails before installing any charts. See [Customizing Helm Chart Properties](#customizing-helm-chart-properties) for how chart versions are selected.
+Installing an older k3s release may cause some charts to be installed at an older version that supports it. If a chart has no version that supports the requested release, `scheduler-k3s:initialize` fails before installing k3s, naming each such chart and the Kubernetes versions it requires. Only the charts that would be installed are checked, so a chart disabled with `scheduler-k3s:charts:disable`, an optional chart that is not enabled, and the ingress chart that `--ingress-class` does not select do not fail the command. See [Customizing Helm Chart Properties](#customizing-helm-chart-properties) for how chart versions are selected.
 
 Initializing a cluster downloads and installs a number of components, many of which are served from GitHub releases. To ride out transient download errors, the apt package installs, the k3s installer download and run, the system manifests, the helm chart downloads, and the helper command downloads are each retried up to 5 times with exponential backoff before the command fails.
 
@@ -1064,7 +1064,7 @@ dokku scheduler-k3s:ensure-charts
 > Users who wish to use this functionality on a cluster not managed by Dokku will need to manually install the `keda-http-add-on` into the `keda` namespace. Please consult the `keda-http-add-on` [install documentation](https://kedacore.github.io/http-add-on/install.html) for further details.
 
 > [!WARNING]
-> If the `keda-http-add-on` chart is not installed, then this trigger will be ignored.
+> If the cluster does not serve the Keda HTTP add-on's `http.keda.sh/v1alpha1` API, such as when the `keda-add-ons-http` chart is not installed, deploying an app with this trigger fails before anything is installed. See [Compatibility with installed system charts](#compatibility-with-installed-system-charts).
 
 Once the chart is configured, an `http` trigger can be specified like so:
 

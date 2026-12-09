@@ -532,6 +532,38 @@ func TestPlanChartInstallsForcedNewerRelease(t *testing.T) {
 	})
 }
 
+func TestPlanChartInstallsForcedUnselectedIngressChart(t *testing.T) {
+	chart := HelmChart{
+		ReleaseName:    "traefik",
+		ChartPath:      "traefik",
+		Version:        "3.0.0",
+		KubeVersion:    ">=1.33.0-0",
+		DefaultEnabled: true,
+		Fallbacks:      []HelmChartVersion{{Version: "2.0.0", KubeVersion: ">=1.29.0-0"}},
+	}
+	installed := map[string]Release{"traefik": {Name: "traefik", Version: "3.0.0"}}
+
+	input := planFixture([]HelmChart{chart}, "v1.30.0", installed, nil)
+	input.ForceInstall = true
+	input.IngressClass = "nginx"
+	loads := 0
+	input.LoadChart = func(chart HelmChart, version string) (*helmchart.Chart, error) {
+		loads++
+		return nil, errors.New("unexpected chart download " + chart.ReleaseName + "@" + version)
+	}
+
+	plans, err := planChartInstalls(context.Background(), input)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(plans) != 0 {
+		t.Errorf("expected the unselected ingress chart to be skipped, got %+v", plans)
+	}
+	if loads != 0 {
+		t.Errorf("expected no chart download for the unselected ingress chart, got %d", loads)
+	}
+}
+
 func TestPlanChartInstallsRunsHookPreflight(t *testing.T) {
 	previous := ChartHooks
 	t.Cleanup(func() { ChartHooks = previous })

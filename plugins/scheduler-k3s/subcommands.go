@@ -452,6 +452,12 @@ func CommandInitialize(input InitializeInput) error {
 		return err
 	}
 
+	if err := checkInitializeChartCompatibility(HelmCharts, k3sVersion, ingressClass, func(chart HelmChart) string {
+		return common.PropertyGet("scheduler-k3s", "--global", chartEnabledProperty(chart.ReleaseName))
+	}); err != nil {
+		return err
+	}
+
 	if serverIP == "" {
 		var err error
 		serverIP, err = getServerIP()
@@ -615,6 +621,36 @@ func CommandInitialize(input InitializeInput) error {
 	common.LogVerboseQuiet("Done")
 
 	return nil
+}
+
+// checkInitializeChartCompatibility returns an error naming every chart that
+// initialize would install, as it is enabled and selected by the ingress
+// class, when no known version of the chart supports the Kubernetes version of
+// the k3s release, so initialize fails before installing k3s
+func checkInitializeChartCompatibility(charts []HelmChart, k3sVersion string, ingressClass string, enabledProperty func(chart HelmChart) string) error {
+	problems := []string{}
+	for _, chart := range charts {
+		enabledState, err := resolveChartEnabled(chart, enabledProperty(chart), false)
+		if err != nil {
+			return err
+		}
+		if !enabledState.Enabled || !chartSelectedByIngressClass(chart, ingressClass) {
+			continue
+		}
+
+		target, err := resolveChartTarget(chart, k3sVersion)
+		if err != nil {
+			return err
+		}
+		if !target.Compatible() {
+			problems = append(problems, fmt.Sprintf("Chart %s requires Kubernetes %s", chart.ReleaseName, target.LowestKubeVersion))
+		}
+	}
+
+	if len(problems) == 0 {
+		return nil
+	}
+	return fmt.Errorf("k3s %s is not supported by every chart to install:\n  %s\nPass a newer release with '--k3s-version', or disable the chart with 'dokku scheduler-k3s:charts:disable' where possible", k3sVersion, strings.Join(problems, "\n  "))
 }
 
 // ChartsSetInput captures the inputs accepted by charts:set.

@@ -273,3 +273,58 @@ func TestValidateEnsureChartsFlags(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckInitializeChartCompatibility(t *testing.T) {
+	charts := []HelmChart{
+		{ReleaseName: "modern", ChartPath: "modern", Version: "2.0.0", KubeVersion: ">=1.33.0-0", DefaultEnabled: true},
+		{ReleaseName: "optional", ChartPath: "optional", Version: "2.0.0", KubeVersion: ">=1.33.0-0"},
+		{ReleaseName: "turned-off", ChartPath: "turned-off", Version: "2.0.0", KubeVersion: ">=1.33.0-0", DefaultEnabled: true},
+		{ReleaseName: "turned-on", ChartPath: "turned-on", Version: "2.0.0", KubeVersion: ">=1.33.0-0"},
+		{ReleaseName: "traefik", ChartPath: "traefik", Version: "2.0.0", KubeVersion: ">=1.33.0-0", DefaultEnabled: true},
+		{ReleaseName: "capped", ChartPath: "capped", Version: "2.0.0", KubeVersion: ">=1.33.0-0", DefaultEnabled: true, Fallbacks: []HelmChartVersion{{Version: "1.0.0", KubeVersion: ">=1.29.0-0"}}},
+	}
+	properties := map[string]string{"turned-off": "false", "turned-on": "true"}
+	property := func(chart HelmChart) string {
+		return properties[chart.ReleaseName]
+	}
+
+	t.Run("names every enabled and selected chart without a supporting version", func(t *testing.T) {
+		err := checkInitializeChartCompatibility(charts, "v1.30.0+k3s1", "nginx", property)
+		if err == nil {
+			t.Fatal("expected an error")
+		}
+		for _, want := range []string{"Chart modern requires Kubernetes >=1.33.0-0", "Chart turned-on requires", "v1.30.0+k3s1", "--k3s-version"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error %q does not mention %q", err.Error(), want)
+			}
+		}
+		for _, unwanted := range []string{"optional", "turned-off", "traefik", "capped"} {
+			if strings.Contains(err.Error(), "Chart "+unwanted+" ") {
+				t.Errorf("error %q names chart %s", err.Error(), unwanted)
+			}
+		}
+	})
+
+	t.Run("passes when every chart has a supporting version", func(t *testing.T) {
+		if err := checkInitializeChartCompatibility(charts, "v1.34.1+k3s1", "nginx", property); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("the pinned k3s release supports every default chart", func(t *testing.T) {
+		for _, ingressClass := range []string{"nginx", "traefik"} {
+			if err := checkInitializeChartCompatibility(HelmCharts, DefaultK3sVersion, ingressClass, func(chart HelmChart) string { return "" }); err != nil {
+				t.Errorf("ingress class %s: unexpected error: %v", ingressClass, err)
+			}
+		}
+	})
+
+	t.Run("an invalid enabled property is an error", func(t *testing.T) {
+		err := checkInitializeChartCompatibility(charts, "v1.34.1+k3s1", "nginx", func(chart HelmChart) string {
+			return "maybe"
+		})
+		if err == nil || !strings.Contains(err.Error(), "maybe") {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+}

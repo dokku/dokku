@@ -530,7 +530,7 @@ func planChartInstall(ctx context.Context, input PlanChartInstallsInput, chart H
 	}
 
 	forced := input.ForceInstall || slices.Contains(input.ForceChartNames, chart.ReleaseName)
-	if enabledState.Enabled && forced && !input.AllowDowngrade && deployed.Name != "" && target.Compatible() {
+	if enabledState.Enabled && chartSelectedByIngressClass(chart, input.IngressClass) && forced && !input.AllowDowngrade && deployed.Name != "" && target.Compatible() {
 		if comparison, err := compareChartVersions(deployed.Version, target.Version); err == nil && comparison > 0 {
 			chrt, err := loadChart(chart, deployed.Version)
 			if err != nil {
