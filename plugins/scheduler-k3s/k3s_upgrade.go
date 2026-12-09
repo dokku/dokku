@@ -551,13 +551,48 @@ func checkNodeVersions(nodeVersions []NodeVersion, plans []UpgradePlan, target s
 	return lowest, nil
 }
 
+// stuckPendingReasons are the container waiting reasons that keep a pod
+// pending until someone intervenes
+var stuckPendingReasons = map[string]bool{
+	"CreateContainerConfigError": true,
+	"CreateContainerError":       true,
+	"ErrImagePull":               true,
+	"ImagePullBackOff":           true,
+	"InvalidImageName":           true,
+}
+
+// podStuckPending returns whether a pod is pending and is expected to stay
+// pending, as a container cannot start or the pod cannot be scheduled, so
+// eviction still finds it pending and removes it regardless of
+// PodDisruptionBudgets. A pod that is only briefly pending, such as one
+// pulling its image, may be running by the time it is evicted
+func podStuckPending(pod corev1.Pod) bool {
+	if pod.Status.Phase != corev1.PodPending {
+		return false
+	}
+	for _, condition := range pod.Status.Conditions {
+		if condition.Type == corev1.PodScheduled && condition.Status == corev1.ConditionFalse && condition.Reason == corev1.PodReasonUnschedulable {
+			return true
+		}
+	}
+	statuses := append([]corev1.ContainerStatus{}, pod.Status.InitContainerStatuses...)
+	statuses = append(statuses, pod.Status.ContainerStatuses...)
+	for _, status := range statuses {
+		if status.State.Waiting != nil && stuckPendingReasons[status.State.Waiting.Reason] {
+			return true
+		}
+	}
+	return false
+}
+
 // drainBlockers returns the pods that would stop a drain of a node below the
 // target: pods selected by a PodDisruptionBudget allowing no disruptions are
 // returned in pdbBlockers, apart from DaemonSet pods, which a drain does not
-// evict, and pending or terminating pods, which eviction removes regardless of
-// PodDisruptionBudgets, while pods without a controller and pods mounting
-// a hostPath PersistentVolume that is not yet pinned to a node are returned
-// in immediate, as waiting does not resolve them
+// evict, terminating pods, whose replacement is checked on its own, and pods
+// stuck pending, which eviction removes regardless of PodDisruptionBudgets,
+// while pods without a controller and pods mounting a hostPath
+// PersistentVolume that is not yet pinned to a node are returned in
+// immediate, as waiting does not resolve them
 func drainBlockers(pdbs []policyv1.PodDisruptionBudget, pods []corev1.Pod, pvs []corev1.PersistentVolume, nodeVersions []NodeVersion, target string) ([]string, []string) {
 	below := map[string]bool{}
 	for _, node := range nodeVersions {
@@ -613,7 +648,7 @@ func drainBlockers(pdbs []policyv1.PodDisruptionBudget, pods []corev1.Pod, pvs [
 			continue
 		}
 
-		if pod.Status.Phase == corev1.PodPending || pod.DeletionTimestamp != nil {
+		if pod.DeletionTimestamp != nil || podStuckPending(pod) {
 			continue
 		}
 
@@ -768,6 +803,9 @@ func validateUpgradeProperty(key string, value string) (string, error) {
 			return "", fmt.Errorf("Invalid value for %s: must be a time of day in HH:MM format", key)
 		}
 	case "upgrade-window-time-zone":
+		if value == "Local" {
+			return "", fmt.Errorf("Invalid value for %s: Local is the time zone of the host, which the system-upgrade-controller does not use, so set an IANA time zone name such as Europe/Paris, or UTC", key)
+		}
 		if _, err := time.LoadLocation(value); err != nil {
 			return "", fmt.Errorf("Invalid value for %s: %w", key, err)
 		}
@@ -882,7 +920,8 @@ func prepareJobActiveDeadlineSecs(timeout time.Duration) int64 {
 }
 
 // buildK3sUpgradePlan builds the system-upgrade-controller Plan upgrading the
-// nodes of a role that carry the upgrade label
+// nodes of a role that carry the upgrade label. Both Plans tolerate the
+// CriticalAddonsOnly taint that nodes added with --taint-scheduling carry
 func buildK3sUpgradePlan(role string, input upgradePlanInput) *unstructured.Unstructured {
 	roleExpression := map[string]interface{}{
 		"key":      controlPlaneLabel,
@@ -931,12 +970,13 @@ func buildK3sUpgradePlan(role string, input upgradePlanInput) *unstructured.Unst
 		spec["cordon"] = true
 	}
 
-	if role == upgradeRoleServer {
-		spec["tolerations"] = []interface{}{
-			map[string]interface{}{"key": "CriticalAddonsOnly", "operator": "Exists"},
-			map[string]interface{}{"key": controlPlaneLabel, "operator": "Exists", "effect": "NoSchedule"},
-		}
+	tolerations := []interface{}{
+		map[string]interface{}{"key": "CriticalAddonsOnly", "operator": "Exists"},
 	}
+	if role == upgradeRoleServer {
+		tolerations = append(tolerations, map[string]interface{}{"key": controlPlaneLabel, "operator": "Exists", "effect": "NoSchedule"})
+	}
+	spec["tolerations"] = tolerations
 
 	if role == upgradeRoleAgent && input.Prepare {
 		spec["prepare"] = map[string]interface{}{

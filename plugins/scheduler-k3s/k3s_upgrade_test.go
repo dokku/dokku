@@ -1003,6 +1003,10 @@ func TestBuildK3sUpgradePlan(t *testing.T) {
 		if s["prepare"] != nil {
 			t.Errorf("prepare set without the flag")
 		}
+		tolerations, _, _ := unstructured.NestedSlice(plan.Object, "spec", "tolerations")
+		if len(tolerations) != 1 || tolerations[0].(map[string]interface{})["key"] != "CriticalAddonsOnly" || tolerations[0].(map[string]interface{})["operator"] != "Exists" {
+			t.Errorf("tolerations = %v", tolerations)
+		}
 	})
 
 	t.Run("prepare only with --no-wait and an applied server phase", func(t *testing.T) {
@@ -1216,7 +1220,7 @@ func TestValidateUpgradeProperty(t *testing.T) {
 		"upgrade-window-days":       {"7", "funday", "mon,"},
 		"upgrade-window-start-time": {"24:00", "1:00", "noon"},
 		"upgrade-window-end-time":   {"12:60"},
-		"upgrade-window-time-zone":  {"Not/AZone"},
+		"upgrade-window-time-zone":  {"Not/AZone", "Local"},
 	}
 
 	for key, values := range valid {
@@ -1323,15 +1327,37 @@ func TestDrainBlockers(t *testing.T) {
 		}
 	})
 
-	t.Run("a pending or terminating pod is not blocked by a PDB", func(t *testing.T) {
-		nodes, pending := drainFixture()
-		pending.Status.Phase = corev1.PodPending
+	t.Run("a stuck pending or terminating pod is not blocked by a PDB", func(t *testing.T) {
+		nodes, pulling := drainFixture()
+		pulling.Status.Phase = corev1.PodPending
+		pulling.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "web", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff"}}}}
+		_, initFailing := drainFixture()
+		initFailing.Name = "web-init"
+		initFailing.Status.Phase = corev1.PodPending
+		initFailing.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "init", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CreateContainerConfigError"}}}}
+		_, unschedulable := drainFixture()
+		unschedulable.Name = "web-unschedulable"
+		unschedulable.Status.Phase = corev1.PodPending
+		unschedulable.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable}}
 		_, terminating := drainFixture()
 		terminating.Name = "web-terminating"
 		terminating.DeletionTimestamp = ptr.To(metav1.Now())
-		blockers, immediate := drainBlockers([]policyv1.PodDisruptionBudget{pdb(0)}, []corev1.Pod{pending, terminating}, nil, nodes, testTarget)
+		blockers, immediate := drainBlockers([]policyv1.PodDisruptionBudget{pdb(0)}, []corev1.Pod{pulling, initFailing, unschedulable, terminating}, nil, nodes, testTarget)
 		if len(blockers) != 0 || len(immediate) != 0 {
 			t.Errorf("blockers = %v, immediate = %v", blockers, immediate)
+		}
+	})
+
+	t.Run("a briefly pending pod is blocked by a PDB", func(t *testing.T) {
+		nodes, creating := drainFixture()
+		creating.Status.Phase = corev1.PodPending
+		creating.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "web", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ContainerCreating"}}}}
+		_, fresh := drainFixture()
+		fresh.Name = "web-fresh"
+		fresh.Status.Phase = corev1.PodPending
+		blockers, _ := drainBlockers([]policyv1.PodDisruptionBudget{pdb(0)}, []corev1.Pod{creating, fresh}, nil, nodes, testTarget)
+		if len(blockers) != 2 {
+			t.Errorf("blockers = %v", blockers)
 		}
 	})
 

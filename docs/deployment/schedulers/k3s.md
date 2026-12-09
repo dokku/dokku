@@ -387,7 +387,7 @@ Nodes are cordoned while they are upgraded, which stops new pods from being sche
 dokku scheduler-k3s:set --global upgrade-drain true
 ```
 
-Draining a node evicts its pods, so in drain mode the command refuses to start when a PodDisruptionBudget allows no disruptions of a pod on a node that will be upgraded, other than a DaemonSet pod, which a drain leaves in place, or a pending or terminating pod, which eviction removes regardless of the budget, when such a node runs a pod without a controller, which a drain cannot evict, or when a pod mounts a hostPath-backed storage entry that is not yet pinned to a node, as the evicted pod would mount an empty directory on another node. Redeploy the app to pin its hostPath storage, or keep the default cordon mode. The command also logs a warning in drain mode, as draining a node that runs the single-replica ingress controller or the keda HTTP add-on interceptor or scaler interrupts HTTP traffic until the pod is rescheduled. Cordon mode evicts nothing.
+Draining a node evicts its pods, so in drain mode the command refuses to start when a PodDisruptionBudget allows no disruptions of a pod on a node that will be upgraded, other than a DaemonSet pod, which a drain leaves in place, a terminating pod, or a pending pod that cannot start, such as one whose image cannot be pulled or that cannot be scheduled, which eviction removes regardless of the budget, when such a node runs a pod without a controller, which a drain cannot evict, or when a pod mounts a hostPath-backed storage entry that is not yet pinned to a node, as the evicted pod would mount an empty directory on another node. Redeploy the app to pin its hostPath storage, or keep the default cordon mode. The command also logs a warning in drain mode, as draining a node that runs the single-replica ingress controller or the keda HTTP add-on interceptor or scaler interrupts HTTP traffic until the pod is rescheduled. Cordon mode evicts nothing.
 
 Agent nodes are upgraded one at a time by default. The `upgrade-concurrency` property sets how many agent nodes are upgraded at once:
 
@@ -395,7 +395,7 @@ Agent nodes are upgraded one at a time by default. The `upgrade-concurrency` pro
 dokku scheduler-k3s:set --global upgrade-concurrency 2
 ```
 
-Upgrades can be limited to a maintenance window with the `upgrade-window-days`, `upgrade-window-start-time` and `upgrade-window-end-time` properties, which must be set together, and the optional `upgrade-window-time-zone` property, which defaults to UTC. Day names are stored lowercased. A node outside the window waits for the window to open, which can push a phase past `--timeout`.
+Upgrades can be limited to a maintenance window with the `upgrade-window-days`, `upgrade-window-start-time` and `upgrade-window-end-time` properties, which must be set together, and the optional `upgrade-window-time-zone` property, which defaults to UTC and takes an IANA time zone name such as `Europe/Paris`. `Local` is rejected, as the system-upgrade-controller does not run in the host's time zone. Day names are stored lowercased. A node outside the window waits for the window to open, which can push a phase past `--timeout`.
 
 ```shell
 dokku scheduler-k3s:set --global upgrade-window-days mon,tue,wed,thu
