@@ -131,6 +131,10 @@ dokku scheduler-k3s:initialize \
 
 When adding a node, the remote apt package installs, the k3s installer download, and the k3s installer run are each retried up to 5 times with exponential backoff before the command fails.
 
+The command refuses to add a node while a [k3s upgrade](#upgrading-k3s) is in progress, which is the case while the `dokku-k3s-server` or `dokku-k3s-agent` upgrade Plan exists, as the upgrade would not upgrade the new node. Finish the upgrade by re-running `scheduler-k3s:upgrade` first. It also checks over ssh whether `/usr/local/bin/k3s` already exists on the host, and refuses to install k3s again, as that would register the host a second time under a new node name. Remove the existing node with `scheduler-k3s:cluster:remove`, or uninstall k3s from the host with `/usr/local/bin/k3s-uninstall.sh` or `/usr/local/bin/k3s-agent-uninstall.sh`, before adding it again.
+
+The node joins as a worker unless the `--role` flag or the role of the node profile passed with `--profile` says otherwise. The `--role` flag takes precedence over the profile's role.
+
 #### Adding a worker node
 
 Nodes that run app workloads can be added via the `scheduler-k3s:cluster:add` command. This will ssh onto the specified server, install k3s, and join it to the current Dokku node in worker mode. Workers are typically used to run app workloads.
@@ -224,6 +228,8 @@ The node is removed in the following order:
 6. The node is deleted again, as a running k3s re-registers it until it is stopped.
 
 If the drain fails, such as when a PodDisruptionBudget does not allow a pod to be evicted or a pod has no controller, the node is uncordoned and the command fails, leaving the cluster as it was. A node that was already cordoned before the command stays cordoned. If the ssh uninstall fails, the command fails after the node was deleted. Clean up the host by hand, as the node may re-register itself, schedulable, until k3s is stopped there.
+
+The command refuses to remove a node whose `dokku.com/remote-host` annotation is shared with another node, as uninstalling k3s from the host would also remove the other node. It also refuses a node without the annotation, such as one left behind by a `scheduler-k3s:cluster:add` that failed or was interrupted after the node registered itself. With `--force`, both are removed from the cluster without the ssh uninstall, and k3s must be removed from the host by hand. The node of the Dokku host itself is never removed.
 
 A host that is no longer reachable, or whose pods cannot be drained, can be removed with the `--force` flag. This skips the ssh check, deletes pods rather than evicting them, including pods without a controller, so that a PodDisruptionBudget does not hold the drain, does not wait for pods that are already terminating, such as those on a `NotReady` node, continues when the drain fails, and skips the ssh uninstall. Stop k3s on the host if it is still running, as the node may otherwise re-register itself.
 

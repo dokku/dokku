@@ -89,6 +89,22 @@ func TriggerSchedulerStorageExec(ctx context.Context, scheduler string, input St
 		return err
 	}
 
+	command := input.Command
+	if len(command) == 0 {
+		command = []string{"sh", "-c", "command -v bash >/dev/null 2>&1 && exec bash || exec sh"}
+	}
+
+	return runStorageExecPod(ctx, clientset, pod, command)
+}
+
+// runStorageExecPod creates the storage:exec pod, waits for it to run, runs
+// the command in it and deletes the pod. The delete is deferred before the pod
+// is created, so a pod persisted by a create that a signal interrupted is
+// deleted too.
+func runStorageExecPod(ctx context.Context, clientset KubernetesClient, pod *corev1.Pod, command []string) error {
+	namespace := pod.Namespace
+	podName := pod.Name
+
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -109,20 +125,15 @@ func TriggerSchedulerStorageExec(ctx context.Context, scheduler string, input St
 		}
 	}()
 
+	defer deletePod()
+
 	common.LogVerboseQuiet(fmt.Sprintf("Creating exec pod %s/%s", namespace, podName))
 	if _, err := clientset.Client.CoreV1().Pods(namespace).Create(ctx, pod, metav1.CreateOptions{}); err != nil {
 		return fmt.Errorf("error creating exec pod %s/%s: %w", namespace, podName, err)
 	}
 
-	defer deletePod()
-
 	if err := waitForPodRunning(ctx, clientset, namespace, podName, 60*time.Second); err != nil {
 		return err
-	}
-
-	command := input.Command
-	if len(command) == 0 {
-		command = []string{"sh", "-c", "command -v bash >/dev/null 2>&1 && exec bash || exec sh"}
 	}
 
 	execErr := clientset.ExecCommand(ctx, ExecCommandInput{

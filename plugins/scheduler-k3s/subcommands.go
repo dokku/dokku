@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"os/signal"
@@ -17,7 +18,9 @@ import (
 	"github.com/dokku/dokku/plugins/common"
 	"github.com/ryanuber/columnize"
 	"helm.sh/helm/v3/pkg/chartutil"
+	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // CommandAnnotationsSet sets, clears or replaces scheduler-k3s annotations for an app
@@ -831,9 +834,7 @@ func CommandClusterAdd(profileName string, role string, remoteHost string, serve
 		}
 	}
 
-	if role != "" {
-		incomingProfile.Role = role
-	}
+	incomingProfile.Role = resolveClusterAddRole(role, incomingProfile.Role)
 
 	if allowUknownHosts {
 		incomingProfile.AllowUknownHosts = allowUknownHosts
@@ -881,7 +882,9 @@ func CommandClusterAdd(profileName string, role string, remoteHost string, serve
 		cancel()
 	}()
 
-	// todo: check if k3s is installed on the remote host
+	if err := clusterAddPreflight(ctx, clientset, remoteHost, incomingProfile.AllowUknownHosts, common.CallSshCommandWithContext); err != nil {
+		return err
+	}
 
 	k3sVersionCmd, err := common.CallExecCommand(common.ExecCommandInput{
 		Command: "k3s",
@@ -1091,6 +1094,77 @@ export INSTALL_K3S_VERSION=%s
 	return nil
 }
 
+// sshRunner runs a command over ssh, as common.CallSshCommandWithContext does
+type sshRunner func(ctx context.Context, input common.SshCommandInput) (common.SshResult, error)
+
+// resolveClusterAddRole returns the role a node joins the cluster with: the
+// --role flag when set, then the role of the node profile, then worker
+func resolveClusterAddRole(flagRole string, profileRole string) string {
+	if flagRole != "" {
+		return flagRole
+	}
+	if profileRole != "" {
+		return profileRole
+	}
+	return "worker"
+}
+
+// clusterAddPreflight refuses to add a node while a k3s upgrade is in
+// progress, as a node joining mid-upgrade is never upgraded by it, and when
+// the remote host already runs k3s, as installing again would register the
+// host a second time under a new node name
+func clusterAddPreflight(ctx context.Context, clientset KubernetesClient, remoteHost string, allowUnknownHosts bool, run sshRunner) error {
+	if err := ensureNoUpgradeInProgress(ctx, clientset); err != nil {
+		return err
+	}
+
+	return ensureK3sNotInstalled(ctx, remoteHost, allowUnknownHosts, run)
+}
+
+// ensureNoUpgradeInProgress returns an error when a dokku k3s upgrade Plan
+// exists, which is only the case while an upgrade is in progress. A missing
+// Plan CRD means no upgrade is in progress.
+func ensureNoUpgradeInProgress(ctx context.Context, clientset KubernetesClient) error {
+	plans, err := clientset.ListUpgradePlans(ctx)
+	if errors.Is(err, errPlanCRDNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("Unable to check for a k3s upgrade in progress: %w", err)
+	}
+
+	for _, plan := range dokkuUpgradePlans(plans) {
+		if isDokkuUpgradePlanName(plan.Name) {
+			return fmt.Errorf("A k3s upgrade is in progress (upgrade Plan %s/%s exists), and a node added now would not be upgraded by it. Finish the upgrade by re-running 'dokku scheduler-k3s:upgrade' first", upgradeNamespace, plan.Name)
+		}
+	}
+	return nil
+}
+
+// ensureK3sNotInstalled checks over ssh, with the same settings the k3s
+// installer uses, that k3s is not already installed on a remote host
+func ensureK3sNotInstalled(ctx context.Context, remoteHost string, allowUnknownHosts bool, run sshRunner) error {
+	result, err := run(ctx, common.SshCommandInput{
+		Command:          "test",
+		Args:             []string{"-e", k3sBinaryPath},
+		AllowUknownHosts: allowUnknownHosts,
+		RemoteHost:       remoteHost,
+		Sudo:             true,
+	})
+	if err == nil && result.ExitCode == 0 {
+		return fmt.Errorf("k3s is already installed on %s. Remove the node it runs with 'dokku scheduler-k3s:cluster:remove', or uninstall k3s there with %s or %s, before adding it again", remoteHost, k3sUninstallScriptPath, k3sAgentUninstallScriptPath)
+	}
+	if result.ExitCode == 1 && strings.TrimSpace(result.Stderr) == "" {
+		return nil
+	}
+
+	detail := fmt.Sprintf("exit code %d", result.ExitCode)
+	if err != nil && strings.TrimSpace(err.Error()) != "" {
+		detail = strings.TrimSpace(err.Error())
+	}
+	return fmt.Errorf("Unable to check for an existing k3s install on %s over ssh: %s", remoteHost, detail)
+}
+
 // markJoinedNodeInput is the input for markJoinedNode
 type markJoinedNodeInput struct {
 	// AllowUnknownHosts is whether ssh to the node's host accepts an unknown host key
@@ -1114,7 +1188,7 @@ func markJoinedNode(ctx context.Context, clientset KubernetesClient, input markJ
 	common.LogInfo2Quiet("Annotating node with connection information")
 	err := clientset.AnnotateNode(ctx, AnnotateNodeInput{
 		Name:  input.NodeName,
-		Key:   "dokku.com/remote-host",
+		Key:   remoteHostAnnotation,
 		Value: input.RemoteHost,
 	})
 	if err != nil {
@@ -1232,6 +1306,41 @@ func CommandClusterRemove(nodeName string, force bool, allowUnknownHosts bool) e
 		return fmt.Errorf("kubernetes api not available: %w", err)
 	}
 
+	return clusterRemove(ctx, clientset, clusterRemoveInput{
+		AllowUnknownHosts: allowUnknownHosts,
+		Force:             force,
+		LocalAddresses:    localInterfaceAddresses,
+		NodeName:          nodeName,
+		RunSsh:            common.CallSshCommandWithContext,
+	})
+}
+
+// clusterRemoveInput is the input for clusterRemove
+type clusterRemoveInput struct {
+	// AllowUnknownHosts is whether ssh to the node's host accepts an unknown host key
+	AllowUnknownHosts bool
+
+	// Force removes the node even when it cannot be drained, skipping the k3s uninstall over ssh
+	Force bool
+
+	// LocalAddresses returns the addresses of this host
+	LocalAddresses func() ([]string, error)
+
+	// NodeName is the name of the node to remove
+	NodeName string
+
+	// RunSsh runs a command over ssh
+	RunSsh sshRunner
+}
+
+// clusterRemove drains a node, deletes it from the cluster and uninstalls
+// k3s from its host over ssh. A node without the remote host annotation, such
+// as one left by an interrupted cluster:add, and a node whose host is shared
+// with another node are only removed with --force, which skips the uninstall
+func clusterRemove(ctx context.Context, clientset KubernetesClient, input clusterRemoveInput) error {
+	nodeName := input.NodeName
+	force := input.Force
+
 	common.LogVerboseQuiet("Getting node remote connection information")
 	node, err := clientset.GetNode(ctx, GetNodeInput{
 		Name: nodeName,
@@ -1242,40 +1351,56 @@ func CommandClusterRemove(nodeName string, force bool, allowUnknownHosts bool) e
 
 	common.LogVerboseQuiet("Checking if node is a remote node managed by Dokku")
 	if node.RemoteHost == "" {
-		return fmt.Errorf("Node %s is not a remote node managed by Dokku", nodeName)
+		if !force {
+			return fmt.Errorf("Node %s is not a remote node managed by Dokku. Pass --force to remove it from the cluster without uninstalling k3s from its host, such as a node left by an interrupted scheduler-k3s:cluster:add", nodeName)
+		}
+
+		local, err := isLocalNode(ctx, clientset, nodeName, input.LocalAddresses)
+		if err != nil {
+			return err
+		}
+		if local {
+			return fmt.Errorf("Node %s runs on this host, so it cannot be removed", nodeName)
+		}
+
+		common.LogWarn(fmt.Sprintf("Node %s has no %s annotation, so k3s is not uninstalled from its host. Remove k3s from that host by hand, as the node may otherwise re-register itself", nodeName, remoteHostAnnotation))
+		return drainAndDeleteNode(ctx, clientset, nodeName, force)
 	}
 
-	allowUnknownHosts = resolveAllowUnknownHosts(allowUnknownHosts, node)
+	sharedWith, err := nodesSharingRemoteHost(ctx, clientset, nodeName, node.RemoteHost)
+	if err != nil {
+		return err
+	}
+	if len(sharedWith) > 0 {
+		if !force {
+			return fmt.Errorf("Nodes %s use the same remote host %s as node %s, so uninstalling k3s there would also remove them. Pass --force to remove %s from the cluster without uninstalling k3s", strings.Join(sharedWith, ", "), node.RemoteHost, nodeName, nodeName)
+		}
+		common.LogWarn(fmt.Sprintf("Nodes %s use the same remote host %s, so k3s is not uninstalled there", strings.Join(sharedWith, ", "), node.RemoteHost))
+	}
+
+	allowUnknownHosts := resolveAllowUnknownHosts(input.AllowUnknownHosts, node)
 	if !force {
 		common.LogVerboseQuiet("Checking ssh access to remote host")
-		if err := clusterRemoveSshPreflight(ctx, node.RemoteHost, allowUnknownHosts, common.CallSshCommandWithContext); err != nil {
+		if err := clusterRemoveSshPreflight(ctx, node.RemoteHost, allowUnknownHosts, input.RunSsh); err != nil {
 			return err
 		}
 	}
 
-	common.LogVerboseQuiet("Cordoning and draining node")
-	err = clientset.DrainNode(ctx, clusterRemoveDrainInput(nodeName, force))
-	if err != nil {
-		if !force {
-			return fmt.Errorf("Unable to drain node, pass --force to remove it anyway: %w", err)
-		}
-		common.LogWarn(fmt.Sprintf("Unable to drain node, continuing due to --force: %v", err))
-	}
-
-	common.LogVerboseQuiet("Deleting node from k3s cluster")
-	if err := deleteNodeIgnoringNotFound(ctx, clientset, nodeName); err != nil {
-		return fmt.Errorf("Unable to delete node: %w", err)
+	if err := drainAndDeleteNode(ctx, clientset, nodeName, force); err != nil {
+		return err
 	}
 
 	reRegisterNote := fmt.Sprintf("Remove k3s from %s by hand, as the node may re-register itself (schedulable) until k3s is stopped there", node.RemoteHost)
 	if force {
-		common.LogWarn(fmt.Sprintf("Skipping k3s uninstall due to --force. %s", reRegisterNote))
+		if len(sharedWith) == 0 {
+			common.LogWarn(fmt.Sprintf("Skipping k3s uninstall due to --force. %s", reRegisterNote))
+		}
 		common.LogVerboseQuiet("Done")
 		return nil
 	}
 
 	common.LogVerboseQuiet("Uninstalling k3s on remote host")
-	removeCmd, err := common.CallSshCommand(common.SshCommandInput{
+	removeCmd, err := input.RunSsh(ctx, common.SshCommandInput{
 		Command:          k3sUninstallScriptPath,
 		Args:             []string{},
 		AllowUknownHosts: allowUnknownHosts,
@@ -1301,10 +1426,98 @@ func CommandClusterRemove(nodeName string, force bool, allowUnknownHosts bool) e
 	return nil
 }
 
+// drainAndDeleteNode drains a node and deletes it from the cluster. A forced
+// removal continues when the drain fails.
+func drainAndDeleteNode(ctx context.Context, clientset KubernetesClient, nodeName string, force bool) error {
+	common.LogVerboseQuiet("Cordoning and draining node")
+	err := clientset.DrainNode(ctx, clusterRemoveDrainInput(nodeName, force))
+	if err != nil {
+		if !force {
+			return fmt.Errorf("Unable to drain node, pass --force to remove it anyway: %w", err)
+		}
+		common.LogWarn(fmt.Sprintf("Unable to drain node, continuing due to --force: %v", err))
+	}
+
+	common.LogVerboseQuiet("Deleting node from k3s cluster")
+	if err := deleteNodeIgnoringNotFound(ctx, clientset, nodeName); err != nil {
+		return fmt.Errorf("Unable to delete node: %w", err)
+	}
+	return nil
+}
+
+// nodesSharingRemoteHost returns the names of the nodes other than nodeName
+// whose remote host annotation is remoteHost
+func nodesSharingRemoteHost(ctx context.Context, clientset KubernetesClient, nodeName string, remoteHost string) ([]string, error) {
+	nodes, err := clientset.ListNodes(ctx, ListNodesInput{})
+	if err != nil {
+		return nil, fmt.Errorf("Unable to list nodes: %w", err)
+	}
+
+	names := []string{}
+	for _, node := range nodes {
+		if node.Name != nodeName && node.Annotations[remoteHostAnnotation] == remoteHost {
+			names = append(names, node.Name)
+		}
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+// isLocalNode returns whether one of a node's addresses belongs to this host
+func isLocalNode(ctx context.Context, clientset KubernetesClient, nodeName string, localAddresses func() ([]string, error)) (bool, error) {
+	node, err := clientset.Client.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{})
+	if err != nil {
+		return false, fmt.Errorf("Unable to get node: %w", err)
+	}
+
+	addresses, err := localAddresses()
+	if err != nil {
+		return false, fmt.Errorf("Unable to list the addresses of this host: %w", err)
+	}
+	local := map[string]bool{}
+	for _, address := range addresses {
+		local[address] = true
+	}
+
+	for _, address := range node.Status.Addresses {
+		if (address.Type == corev1.NodeInternalIP || address.Type == corev1.NodeExternalIP) && local[address.Address] {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// localInterfaceAddresses returns the IP addresses of this host's network interfaces
+func localInterfaceAddresses() ([]string, error) {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil, err
+	}
+
+	addresses := []string{}
+	for _, addr := range addrs {
+		if ipNet, ok := addr.(*net.IPNet); ok {
+			addresses = append(addresses, ipNet.IP.String())
+		}
+	}
+	return addresses, nil
+}
+
 const (
+	// remoteHostAnnotation is the node annotation holding the ssh address of
+	// the host a node added with cluster:add runs on
+	remoteHostAnnotation = "dokku.com/remote-host"
+
+	// k3sBinaryPath is the k3s binary the k3s installer leaves on a node
+	k3sBinaryPath = "/usr/local/bin/k3s"
+
 	// k3sUninstallScriptPath is the script the k3s installer leaves on a node
 	// to uninstall k3s
 	k3sUninstallScriptPath = "/usr/local/bin/k3s-uninstall.sh"
+
+	// k3sAgentUninstallScriptPath is the script the k3s installer leaves on an
+	// agent node to uninstall k3s
+	k3sAgentUninstallScriptPath = "/usr/local/bin/k3s-agent-uninstall.sh"
 
 	// forceDrainSkipWaitForDeleteTimeoutSeconds is how long a pod may have
 	// been terminating before a forced drain stops waiting for it, as pods on

@@ -8,7 +8,9 @@ import (
 	"github.com/dokku/dokku/plugins/storage"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 func TestBuildStoragePodSpec(t *testing.T) {
@@ -143,5 +145,32 @@ func TestDeleteFinishedStorageExecPods(t *testing.T) {
 	sort.Strings(remaining)
 	if !equalStrings(remaining, []string{"other-entry", "running"}) {
 		t.Errorf("remaining pods = %v, want the running pod and the other entry's pod", remaining)
+	}
+}
+
+func TestRunStorageExecPodDeletesPodWhenCreateIsInterrupted(t *testing.T) {
+	client := fake.NewSimpleClientset()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	client.PrependReactor("create", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		created := action.(k8stesting.CreateAction).GetObject()
+		if err := client.Tracker().Create(corev1.SchemeGroupVersion.WithResource("pods"), created, action.GetNamespace()); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		cancel()
+		return true, nil, context.Canceled
+	})
+
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "dokku-storage-exec-data-1", Namespace: "default"}}
+	if err := runStorageExecPod(ctx, KubernetesClient{Client: client}, pod, []string{"true"}); err == nil {
+		t.Fatal("expected the interrupted create to return an error")
+	}
+
+	pods, err := client.CoreV1().Pods("default").List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(pods.Items) != 0 {
+		t.Errorf("pods = %v, want the pod persisted by the interrupted create deleted", pods.Items)
 	}
 }

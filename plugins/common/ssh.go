@@ -72,10 +72,15 @@ func CallSshCommandWithContext(ctx context.Context, input SshCommandInput) (SshR
 		syscall.SIGINT,
 		syscall.SIGQUIT,
 		syscall.SIGTERM)
+	defer signal.Stop(signals)
 	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	go func() {
-		<-signals
-		cancel()
+		select {
+		case <-signals:
+			cancel()
+		case <-ctx.Done():
+		}
 	}()
 
 	// hack: colors do not work natively with io.MultiWriter
@@ -388,7 +393,12 @@ func (task SshTask) Execute(ctx context.Context) (SshResult, error) {
 		return SshResult{}, startErr
 	}
 
-	exitCode, err := sshExitCode(cmd.Wait(), ctx.Err())
+	waitErr := waitSshCommand(ctx, cmd.Wait, func() {
+		_ = cmd.Signal(ssh.SIGINT)
+		_ = cmd.Session.Close()
+		_ = client.Close()
+	})
+	exitCode, err := sshExitCode(waitErr, ctx.Err())
 
 	return SshResult{
 		Stdout:    stdoutBuff.String(),
@@ -396,6 +406,25 @@ func (task SshTask) Execute(ctx context.Context) (SshResult, error) {
 		ExitCode:  exitCode,
 		Cancelled: ctx.Err() == context.Canceled,
 	}, err
+}
+
+// waitSshCommand waits for a remote command. goph does not stop a started
+// command when its context is done, so when the context is done first,
+// interrupt is called to signal the command and close its connection, which
+// makes wait return
+func waitSshCommand(ctx context.Context, wait func() error, interrupt func()) error {
+	done := make(chan error, 1)
+	go func() {
+		done <- wait()
+	}()
+
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		interrupt()
+		return <-done
+	}
 }
 
 // sshExitStatus is satisfied by *ssh.ExitError
