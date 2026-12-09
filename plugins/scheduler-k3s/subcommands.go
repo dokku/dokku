@@ -1278,9 +1278,11 @@ const (
 )
 
 // clusterRemoveDrainInput returns the drain cluster:remove runs. A forced drain does not
-// uncordon the node on failure, and stops waiting for pods that have been terminating for
-// longer than forceDrainSkipWaitForDeleteTimeoutSeconds, as pods on a NotReady node never
-// finish terminating.
+// uncordon the node on failure, deletes pods instead of evicting them so that a
+// PodDisruptionBudget refusing evictions does not hold the drain until it times out, and
+// stops waiting for pods that have been terminating for longer than
+// forceDrainSkipWaitForDeleteTimeoutSeconds, as pods on a NotReady node never finish
+// terminating.
 func clusterRemoveDrainInput(nodeName string, force bool) DrainNodeInput {
 	input := DrainNodeInput{
 		Name:              nodeName,
@@ -1288,6 +1290,7 @@ func clusterRemoveDrainInput(nodeName string, force bool) DrainNodeInput {
 		UncordonOnFailure: !force,
 	}
 	if force {
+		input.DisableEviction = true
 		input.SkipWaitForDeleteTimeoutSeconds = forceDrainSkipWaitForDeleteTimeoutSeconds
 	}
 	return input

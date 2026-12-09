@@ -304,19 +304,27 @@ func TestDrainNodeKeepsPreviouslyCordonedNode(t *testing.T) {
 
 func TestClusterRemoveDrainInput(t *testing.T) {
 	input := clusterRemoveDrainInput("node-a", false)
-	if !input.UncordonOnFailure || input.SkipWaitForDeleteTimeoutSeconds != 0 {
+	if !input.UncordonOnFailure || input.DisableEviction || input.SkipWaitForDeleteTimeoutSeconds != 0 {
 		t.Errorf("unexpected drain input without --force: %+v", input)
 	}
-	if helper := newDrainHelper(context.Background(), nil, input); helper.SkipWaitForDeleteTimeoutSeconds != 0 {
+	helper := newDrainHelper(context.Background(), nil, input)
+	if helper.SkipWaitForDeleteTimeoutSeconds != 0 {
 		t.Errorf("SkipWaitForDeleteTimeoutSeconds = %d, want 0", helper.SkipWaitForDeleteTimeoutSeconds)
+	}
+	if helper.DisableEviction {
+		t.Errorf("DisableEviction = true without --force, want false so PodDisruptionBudgets are honored")
 	}
 
 	input = clusterRemoveDrainInput("node-a", true)
-	if input.UncordonOnFailure || !input.Force || input.SkipWaitForDeleteTimeoutSeconds != forceDrainSkipWaitForDeleteTimeoutSeconds {
+	if input.UncordonOnFailure || !input.Force || !input.DisableEviction || input.SkipWaitForDeleteTimeoutSeconds != forceDrainSkipWaitForDeleteTimeoutSeconds {
 		t.Errorf("unexpected drain input with --force: %+v", input)
 	}
-	if helper := newDrainHelper(context.Background(), nil, input); helper.SkipWaitForDeleteTimeoutSeconds != forceDrainSkipWaitForDeleteTimeoutSeconds {
+	helper = newDrainHelper(context.Background(), nil, input)
+	if helper.SkipWaitForDeleteTimeoutSeconds != forceDrainSkipWaitForDeleteTimeoutSeconds {
 		t.Errorf("SkipWaitForDeleteTimeoutSeconds = %d, want %d", helper.SkipWaitForDeleteTimeoutSeconds, forceDrainSkipWaitForDeleteTimeoutSeconds)
+	}
+	if !helper.DisableEviction {
+		t.Errorf("DisableEviction = false with --force, want true so pods are deleted rather than evicted")
 	}
 }
 

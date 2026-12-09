@@ -480,6 +480,9 @@ func (k KubernetesClient) DeleteNode(ctx context.Context, input DeleteNodeInput)
 
 // DrainNodeInput contains all the information needed to cordon and drain a Kubernetes node
 type DrainNodeInput struct {
+	// DisableEviction deletes pods instead of evicting them, which bypasses
+	// PodDisruptionBudgets
+	DisableEviction bool
 	// Name is the Kubernetes node name
 	Name string
 	// Force also deletes pods that have no controller
@@ -510,6 +513,7 @@ func newDrainHelper(ctx context.Context, client kubernetes.Interface, input Drai
 		GracePeriodSeconds:              -1,
 		IgnoreAllDaemonSets:             true,
 		DeleteEmptyDirData:              true,
+		DisableEviction:                 input.DisableEviction,
 		SkipWaitForDeleteTimeoutSeconds: input.SkipWaitForDeleteTimeoutSeconds,
 		Timeout:                         timeout,
 		Out:                             os.Stdout,

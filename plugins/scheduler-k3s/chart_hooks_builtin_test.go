@@ -457,11 +457,20 @@ func TestRecreateLonghornWebhooksForECCA(t *testing.T) {
 	})
 }
 
+// lastMinorOfMajor names, per chart, the last minor version released in each
+// major version that a chart's pin has moved past. A maintainer adds the
+// previous major's last minor here when bumping cert-manager to a new major
+// version, so that TestChartStepHooksCoverPinnedVersions can require the step
+// hook upgrades pass through before crossing into the new major.
+var lastMinorOfMajor = map[string]map[uint64]uint64{}
+
 // TestChartStepHooksCoverPinnedVersions fails a bump of cert-manager or
 // longhorn to a new minor until its step hook is added: cert-manager only
 // supports upgrading one minor at a time, so it needs a step at the minor just
-// below the pinned version, and longhorn needs a step in the pinned minor so
-// that upgrades wait for longhorn to finish
+// below the pinned version, or at the last minor of the previous major version
+// listed in lastMinorOfMajor when pinned at a new major's first minor, and
+// longhorn needs a step in the pinned minor so that upgrades wait for longhorn
+// to finish
 func TestChartStepHooksCoverPinnedVersions(t *testing.T) {
 	cases := map[string]int64{
 		"cert-manager": -1,
@@ -493,20 +502,13 @@ func TestChartStepHooksCoverPinnedVersions(t *testing.T) {
 			}
 
 			previousMajor := wantMajor - 1
-			found := false
-			for _, hook := range ChartHooks[releaseName] {
-				version, err := semver.NewVersion(hook.TargetVersion)
-				if err != nil {
-					t.Fatalf("invalid %s hook version %q: %v", releaseName, hook.TargetVersion, err)
-				}
-				if version.Major() == previousMajor {
-					found = true
-				}
+			lastMinor, ok := lastMinorOfMajor[releaseName][previousMajor]
+			if !ok {
+				t.Errorf("%s is pinned at %s, the first minor of major version %d. Add the last minor of major version %d to lastMinorOfMajor for %s, along with its step hook in chart_hooks_builtin.go", releaseName, pinned.Original(), wantMajor, previousMajor, releaseName)
+				continue
 			}
-			if !found {
-				t.Errorf("%s is pinned at %s, the first minor of major version %d, but has no step hook for the last minor of major version %d in chart_hooks_builtin.go", releaseName, pinned.Original(), wantMajor, previousMajor)
-			}
-			continue
+			wantMajor = previousMajor
+			wantMinor = int64(lastMinor)
 		}
 
 		found := false
