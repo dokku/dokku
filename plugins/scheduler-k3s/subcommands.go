@@ -426,6 +426,8 @@ type InitializeInput struct {
 
 // CommandInitialize initializes a k3s cluster on the dokku server
 func CommandInitialize(input InitializeInput) error {
+	ignoreBrokenPipe()
+
 	ingressClass := input.IngressClass
 	serverIP := input.ServerIP
 	taintScheduling := input.TaintScheduling
@@ -939,6 +941,8 @@ func CommandChartsReport(chartName string, format string, infoFlag string) error
 
 // CommandClusterAdd adds a server to the k3s cluster
 func CommandClusterAdd(profileName string, role string, remoteHost string, serverIP string, allowUknownHosts bool, taintScheduling bool, kubeletArgs []string) error {
+	ignoreBrokenPipe()
+
 	if err := isK3sInstalled(); err != nil {
 		return fmt.Errorf("k3s not installed, cannot add node to cluster: %w", err)
 	}
@@ -1442,6 +1446,8 @@ func CommandClusterList(format string) error {
 
 // CommandClusterRemove removes a node from the k3s cluster
 func CommandClusterRemove(nodeName string, force bool, allowUnknownHosts bool) error {
+	ignoreBrokenPipe()
+
 	if err := isK3sInstalled(); err != nil {
 		return fmt.Errorf("k3s not installed, cannot remove node from cluster: %w", err)
 	}
@@ -2031,6 +2037,8 @@ func deleteNodeIgnoringNotFound(ctx context.Context, clientset KubernetesClient,
 
 // CommandEnsureCharts ensures that the required helm charts are installed
 func CommandEnsureCharts(forceInstall bool, forceChartNames []string, allowDowngrade bool) error {
+	ignoreBrokenPipe()
+
 	if err := validateEnsureChartsFlags(forceInstall, forceChartNames, allowDowngrade); err != nil {
 		return err
 	}
@@ -2142,6 +2150,8 @@ func validateEnsureChartsFlags(forceInstall bool, forceChartNames []string, allo
 
 // CommandUpgrade upgrades k3s on every node of a dokku-managed k3s cluster
 func CommandUpgrade(input UpgradeInput) error {
+	ignoreBrokenPipe()
+
 	releaseLock, err := acquireClusterLock("scheduler-k3s:upgrade")
 	if err != nil {
 		return err
