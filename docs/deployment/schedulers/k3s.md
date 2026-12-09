@@ -1390,7 +1390,7 @@ dokku scheduler-k3s:set --global kubeconfig-path
 
 The default value for the `kubeconfig-path` is the k3s kubeconfig located at `/etc/rancher/k3s/k3s.yaml`.
 
-The system-upgrade-controller manifests are only applied by `scheduler-k3s:initialize` and `scheduler-k3s:ensure-charts` when every node in the cluster runs k3s, so it is not installed on external clusters such as EKS or GKE. A system-upgrade-controller installed on an external cluster by an earlier Dokku release is left in place. It can be removed by deleting its manifests:
+The system-upgrade-controller manifests are only applied by `scheduler-k3s:initialize`, `scheduler-k3s:ensure-charts` and `scheduler-k3s:upgrade` when every node in the cluster runs k3s, so it is not installed on external clusters such as EKS or GKE. A system-upgrade-controller installed on an external cluster by an earlier Dokku release is left in place. It can be removed by deleting its manifests:
 
 ```shell
 kubectl delete -f https://github.com/rancher/system-upgrade-controller/releases/download/v0.21.1/system-upgrade-controller.yaml
@@ -1747,7 +1747,7 @@ If unspecified for any task, the default reservation will be `.1` CPU and `128Mi
 | `upgrade-window-days` | global only | none | `--scheduler-k3s-global-upgrade-window-days`, `--scheduler-k3s-computed-upgrade-window-days` | Comma-separated days on which `scheduler-k3s:upgrade` may upgrade nodes, as `0`-`6` or day names such as `mon` or `monday` |
 | `upgrade-window-end-time` | global only | none | `--scheduler-k3s-global-upgrade-window-end-time`, `--scheduler-k3s-computed-upgrade-window-end-time` | End of the upgrade window, in `HH:MM` format |
 | `upgrade-window-start-time` | global only | none | `--scheduler-k3s-global-upgrade-window-start-time`, `--scheduler-k3s-computed-upgrade-window-start-time` | Start of the upgrade window, in `HH:MM` format |
-| `upgrade-window-time-zone` | global only | `UTC` | `--scheduler-k3s-global-upgrade-window-time-zone`, `--scheduler-k3s-computed-upgrade-window-time-zone` | Time zone of the upgrade window, such as `Europe/Paris` |
+| `upgrade-window-time-zone` | global only | none (UTC) | `--scheduler-k3s-global-upgrade-window-time-zone`, `--scheduler-k3s-computed-upgrade-window-time-zone` | Time zone of the upgrade window, such as `Europe/Paris` |
 | `token` | global only | none | `--scheduler-k3s-global-token` (masked as `*******` in default stdout output; the raw value is returned when queried via `--format json` or when this flag is requested explicitly) | Cluster join token used by `scheduler-k3s:cluster-add` |
 | `chart-enabled.<chart-name>` | global only | none | `--scheduler-k3s-global-chart-enabled.<chart-name>` (dynamic per chart) | Whether the chart named `<chart-name>` is installed and upgraded. Manage this via the `scheduler-k3s:charts:enable` and `scheduler-k3s:charts:disable` commands. |
 | `chart.<chart-name>.<property>` | global only | none | `--scheduler-k3s-global-chart.<chart-name>.<property>` (dynamic per chart/property) | Override a value injected into the helm chart named `<chart-name>` (one row per chart/property pair). Manage these via the dedicated `scheduler-k3s:charts:set` / `scheduler-k3s:charts:report` commands; the `scheduler-k3s:set`/`scheduler-k3s:report` form is deprecated. |
