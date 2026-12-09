@@ -1142,3 +1142,110 @@ func TestPlanChartInstallsDeferUnavailable(t *testing.T) {
 		}
 	})
 }
+
+func TestCheckPendingReleasesIngressClass(t *testing.T) {
+	traefik := HelmChart{ReleaseName: "traefik", ChartPath: "traefik", Namespace: "traefik", Version: "1.0.0", DefaultEnabled: true}
+	nginx := HelmChart{ReleaseName: "ingress-nginx", ChartPath: "ingress-nginx", Namespace: "ingress-nginx", Version: "1.0.0", DefaultEnabled: true}
+	pending := func(chart HelmChart) (ReleaseState, error) {
+		return ReleaseState{
+			Deployed: Release{Name: chart.ReleaseName, Namespace: chart.Namespace, Version: "1.0.0", Status: release.StatusDeployed},
+			Latest:   Release{Name: chart.ReleaseName, Namespace: chart.Namespace, Version: "1.0.0", Status: release.StatusPendingUpgrade},
+		}, nil
+	}
+
+	t.Run("a pending release of the ingress chart ingress-class does not select is not reported", func(t *testing.T) {
+		input := planFixture([]HelmChart{traefik}, "", nil, nil)
+		input.IngressClass = "nginx"
+		input.ReleaseState = pending
+
+		if err := checkPendingReleases(input); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("a pending release of the selected ingress chart is reported", func(t *testing.T) {
+		input := planFixture([]HelmChart{traefik, nginx}, "", nil, nil)
+		input.IngressClass = "nginx"
+		input.ReleaseState = pending
+
+		err := checkPendingReleases(input)
+		if err == nil || !strings.Contains(err.Error(), "helm -n ingress-nginx rollback ingress-nginx") {
+			t.Fatalf("expected the ingress-nginx rollback hint, got %v", err)
+		}
+		if strings.Contains(err.Error(), "traefik") {
+			t.Errorf("expected traefik not to be reported, got %v", err)
+		}
+	})
+}
+
+func TestPlanChartInstallsWarnsPendingSkipped(t *testing.T) {
+	old := HelmChart{ReleaseName: "old", ChartPath: "old", Namespace: "old", Version: "2.0.0", KubeVersion: ">=1.36.0-0", DefaultEnabled: true}
+	current := HelmChart{ReleaseName: "current", ChartPath: "current", Namespace: "current", Version: "1.0.0", DefaultEnabled: true}
+	traefik := HelmChart{ReleaseName: "traefik", ChartPath: "traefik", Namespace: "traefik", Version: "1.0.0", DefaultEnabled: true}
+	disabled := HelmChart{ReleaseName: "disabled", ChartPath: "disabled", Namespace: "disabled", Version: "1.0.0"}
+	pending := func(chart HelmChart) (ReleaseState, error) {
+		if chart.ReleaseName == "disabled" {
+			return ReleaseState{Latest: Release{Name: "disabled", Namespace: "disabled", Version: "1.0.0", Status: release.StatusPendingInstall}}, nil
+		}
+		return ReleaseState{
+			Deployed: Release{Name: chart.ReleaseName, Namespace: chart.Namespace, Version: "1.0.0", Status: release.StatusDeployed},
+			Latest:   Release{Name: chart.ReleaseName, Namespace: chart.Namespace, Version: "1.0.0", Status: release.StatusPendingUpgrade},
+		}, nil
+	}
+	warnings := func(log *[]string) func(chart HelmChart, decision ChartInstallDecision) {
+		return func(chart HelmChart, decision ChartInstallDecision) {
+			if decision.Warning && strings.Contains(decision.Reason, "left by an interrupted helm operation") {
+				*log = append(*log, decision.Reason)
+			}
+		}
+	}
+
+	t.Run("an enabled skipped chart left pending is a warning, not an error", func(t *testing.T) {
+		input := planFixture([]HelmChart{old, current, traefik, disabled}, "v1.35.1+k3s1", nil, nil)
+		input.IngressClass = "nginx"
+		input.ReleaseState = pending
+		logged := []string{}
+		input.Log = warnings(&logged)
+
+		plans, err := planChartInstalls(context.Background(), input)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(plans) != 0 {
+			t.Fatalf("expected no plans, got %+v", plans)
+		}
+		if len(logged) != 2 || !strings.Contains(logged[0], "helm -n old rollback old") || !strings.Contains(logged[1], "helm -n current rollback current") {
+			t.Errorf("expected warnings for old and current only, got %v", logged)
+		}
+	})
+
+	t.Run("a planned chart left pending is reported only as an error", func(t *testing.T) {
+		input := planFixture([]HelmChart{old}, "v1.36.7+k3s1", nil, nil)
+		input.ReleaseState = pending
+		logged := []string{}
+		input.Log = warnings(&logged)
+
+		_, err := planChartInstalls(context.Background(), input)
+		if err == nil || !strings.Contains(err.Error(), "helm -n old rollback old") {
+			t.Fatalf("expected the rollback hint, got %v", err)
+		}
+		if len(logged) != 0 {
+			t.Errorf("expected no warnings, got %v", logged)
+		}
+	})
+
+	t.Run("callers that check pending releases themselves get no warning", func(t *testing.T) {
+		input := planFixture([]HelmChart{old, current}, "v1.35.1+k3s1", nil, nil)
+		input.ReleaseState = pending
+		input.SkipPendingCheck = true
+		logged := []string{}
+		input.Log = warnings(&logged)
+
+		if _, err := planChartInstalls(context.Background(), input); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(logged) != 0 {
+			t.Errorf("expected no warnings, got %v", logged)
+		}
+	})
+}

@@ -207,3 +207,70 @@ func TestChartDependents(t *testing.T) {
 		t.Errorf("chartDependents(keda) on the bundled charts = %v, want [keda-add-ons-http]", got)
 	}
 }
+
+func TestChartSelectedByIngressClass(t *testing.T) {
+	traefik := HelmChart{ReleaseName: "traefik", ChartPath: "traefik"}
+	nginx := HelmChart{ReleaseName: "ingress-nginx", ChartPath: "ingress-nginx"}
+	other := HelmChart{ReleaseName: "cert-manager", ChartPath: "cert-manager"}
+
+	cases := []struct {
+		name         string
+		chart        HelmChart
+		ingressClass string
+		want         bool
+	}{
+		{name: "traefik under nginx", chart: traefik, ingressClass: "nginx", want: false},
+		{name: "ingress-nginx under nginx", chart: nginx, ingressClass: "nginx", want: true},
+		{name: "ingress-nginx under traefik", chart: nginx, ingressClass: "traefik", want: false},
+		{name: "traefik under traefik", chart: traefik, ingressClass: "traefik", want: true},
+		{name: "an ingress chart under an unknown class", chart: traefik, ingressClass: "", want: true},
+		{name: "a non-ingress chart", chart: other, ingressClass: "nginx", want: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := chartSelectedByIngressClass(tc.chart, tc.ingressClass); got != tc.want {
+				t.Errorf("chartSelectedByIngressClass = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestChartReleaseStatusForReport(t *testing.T) {
+	cases := []struct {
+		name  string
+		state ReleaseState
+		want  string
+	}{
+		{name: "no release", state: ReleaseState{}, want: ""},
+		{
+			name: "deployed",
+			state: ReleaseState{
+				Deployed: Release{Name: "traefik", Status: release.StatusDeployed},
+				Latest:   Release{Name: "traefik", Status: release.StatusDeployed},
+			},
+			want: "deployed",
+		},
+		{
+			name: "the newest revision is pending over a deployed one",
+			state: ReleaseState{
+				Deployed: Release{Name: "traefik", Status: release.StatusDeployed},
+				Latest:   Release{Name: "traefik", Status: release.StatusPendingUpgrade},
+			},
+			want: "pending-upgrade",
+		},
+		{
+			name:  "failed without a deployed revision",
+			state: ReleaseState{Latest: Release{Name: "traefik", Status: release.StatusFailed}},
+			want:  "failed",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := chartReleaseStatusForReport(tc.state); got != tc.want {
+				t.Errorf("chartReleaseStatusForReport = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

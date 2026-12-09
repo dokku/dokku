@@ -2445,11 +2445,7 @@ func chartInstallDecision(input ChartInstallDecisionInput) ChartInstallDecision 
 		return ChartInstallDecision{Install: false, Reason: "Skipping chart: disabled"}
 	}
 
-	if input.Chart.ChartPath == "traefik" && input.IngressClass == "nginx" {
-		return ChartInstallDecision{Install: false, Reason: "Skipping chart due to ingress-class mismatch"}
-	}
-
-	if input.Chart.ChartPath == "ingress-nginx" && input.IngressClass == "traefik" {
+	if !chartSelectedByIngressClass(input.Chart, input.IngressClass) {
 		return ChartInstallDecision{Install: false, Reason: "Skipping chart due to ingress-class mismatch"}
 	}
 

@@ -34,6 +34,17 @@ const (
 // ingress-class property rather than the enable/disable toggle
 var ingressClassCharts = []string{"ingress-nginx", "traefik"}
 
+// chartSelectedByIngressClass reports whether the ingress-class property
+// leaves a chart to be installed, which is every chart except the ingress
+// chart that ingressClass does not select
+func chartSelectedByIngressClass(chart HelmChart, ingressClass string) bool {
+	selected, ok := ingressChartPaths[ingressClass]
+	if !ok || !slices.Contains(ingressClassCharts, chart.ChartPath) {
+		return true
+	}
+	return chart.ChartPath == selected
+}
+
 // ChartEnabledState is the resolved enabled state of a chart
 type ChartEnabledState struct {
 	// Enabled is whether dokku installs and upgrades the chart
@@ -79,8 +90,7 @@ func chartReportEnabledState(chart HelmChart, propertyValue string, installed bo
 		return state, err
 	}
 
-	selected, ok := ingressChartPaths[ingressClass]
-	if ok && slices.Contains(ingressClassCharts, chart.ChartPath) && chart.ChartPath != selected {
+	if !chartSelectedByIngressClass(chart, ingressClass) {
 		return ChartEnabledState{Enabled: false, Source: ChartEnabledSourceIngressClass}, nil
 	}
 
@@ -161,24 +171,33 @@ func CommandChartsDisable(chartName string) error {
 	return nil
 }
 
-// chartInstalledForReport reports whether a chart's release has a deployed
-// revision, returning
-// false when the cluster cannot be reached so that reports still render
-// without a running cluster
-func chartInstalledForReport(chart HelmChart) bool {
+// chartReleaseStateForReport returns the deployed and newest revisions of a
+// chart's release, returning an empty state when the cluster cannot be
+// reached so that reports still render without a running cluster
+func chartReleaseStateForReport(chart HelmChart) ReleaseState {
 	if !common.FileExists(getComputedKubeconfigPath()) {
-		return false
+		return ReleaseState{}
 	}
 
 	helmAgent, err := NewHelmAgent(chart.Namespace, DevNullPrinter)
 	if err != nil {
-		return false
+		return ReleaseState{}
 	}
 
-	revision, err := helmAgent.DeployedRevision(chart.ReleaseName)
+	state, err := helmAgent.ReleaseState(chart.ReleaseName)
 	if err != nil {
-		return false
+		return ReleaseState{}
 	}
 
-	return revision.Name != ""
+	return state
+}
+
+// chartReleaseStatusForReport returns the status of the newest revision of a
+// chart's release, such as deployed, failed or pending-upgrade, or an empty
+// string when the release does not exist
+func chartReleaseStatusForReport(state ReleaseState) string {
+	if state.Latest.Name == "" {
+		return ""
+	}
+	return string(state.Latest.Status)
 }

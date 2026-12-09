@@ -214,7 +214,8 @@ type PlanChartInstallsInput struct {
 	SkipLiveChecks bool
 
 	// SkipPendingCheck skips the pending revision check of a chart to be
-	// installed, for callers that already checked every enabled chart with
+	// installed, and the warning for a skipped chart left pending, for
+	// callers that already checked every enabled chart with
 	// checkPendingReleases
 	SkipPendingCheck bool
 
@@ -510,6 +511,7 @@ func planChartInstall(ctx context.Context, input PlanChartInstallsInput, chart H
 				Reason: fmt.Sprintf("Deferring chart: no version is compatible with Kubernetes %s, it is installed once the cluster is upgraded", input.ClusterVersion),
 			})
 		}
+		logPendingReleaseSkipped(input, chart, state, enabledState.Enabled)
 		return nil, errChartDeferred
 	}
 
@@ -522,6 +524,7 @@ func planChartInstall(ctx context.Context, input PlanChartInstallsInput, chart H
 	}
 
 	if !decision.Install {
+		logPendingReleaseSkipped(input, chart, state, enabledState.Enabled)
 		return nil, nil
 	}
 
@@ -651,7 +654,7 @@ func checkPendingReleases(input PlanChartInstallsInput) error {
 			errs = append(errs, fmt.Errorf("Unable to get release state for %s: %w", chart.ReleaseName, err))
 			continue
 		}
-		if !state.LatestPending() {
+		if !state.LatestPending() || !chartSelectedByIngressClass(chart, input.IngressClass) {
 			continue
 		}
 
@@ -665,6 +668,31 @@ func checkPendingReleases(input PlanChartInstallsInput) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// pendingReleaseSkipped reports whether a chart that this run does not
+// install has a release whose newest revision is left pending while the
+// chart is enabled and selected by ingress-class, so that a stuck release is
+// surfaced even when it does not stop the run. It is false for callers that
+// skip live or pending checks, as they report pending releases themselves.
+func pendingReleaseSkipped(input PlanChartInstallsInput, chart HelmChart, state ReleaseState, enabled bool) bool {
+	if input.SkipLiveChecks || input.SkipPendingCheck {
+		return false
+	}
+	return enabled && state.LatestPending() && chartSelectedByIngressClass(chart, input.IngressClass)
+}
+
+// logPendingReleaseSkipped warns, through the input's Log, that a chart this
+// run does not install has a release left pending, naming the command that
+// clears it
+func logPendingReleaseSkipped(input PlanChartInstallsInput, chart HelmChart, state ReleaseState, enabled bool) {
+	if input.Log == nil || !pendingReleaseSkipped(input, chart, state, enabled) {
+		return
+	}
+	input.Log(chart, ChartInstallDecision{
+		Reason:  pendingReleaseHint(state.Latest),
+		Warning: true,
+	})
 }
 
 // planChartPath runs chart planning once per Kubernetes version a k3s

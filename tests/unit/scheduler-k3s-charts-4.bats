@@ -19,6 +19,7 @@ teardown() {
   echo "status: $status"
   assert_success
   assert_output_contains "Chart enabled:"
+  assert_output_contains "Chart release status:"
   assert_output_contains "false (default)"
 
   run /bin/bash -c "dokku scheduler-k3s:charts:enable longhorn"

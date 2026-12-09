@@ -779,11 +779,13 @@ func CommandChartsReport(chartName string, format string, infoFlag string) error
 	for _, chart := range charts {
 		common.LogInfo2Quiet(fmt.Sprintf("%s chart information", chart.ReleaseName))
 
-		enabledState, err := chartReportEnabledState(chart, common.PropertyGet("scheduler-k3s", "--global", chartEnabledProperty(chart.ReleaseName)), chartInstalledForReport(chart), getComputedIngressClass())
+		releaseState := chartReleaseStateForReport(chart)
+		enabledState, err := chartReportEnabledState(chart, common.PropertyGet("scheduler-k3s", "--global", chartEnabledProperty(chart.ReleaseName)), releaseState.Deployed.Name != "", getComputedIngressClass())
 		if err != nil {
 			return err
 		}
 		common.LogVerbose(fmt.Sprintf("%s%t (%s)", common.RightPad("Chart enabled:", length, " "), enabledState.Enabled, enabledState.Source))
+		common.LogVerbose(fmt.Sprintf("%s%s", common.RightPad("Chart release status:", length, " "), chartReleaseStatusForReport(releaseState)))
 
 		overrideKeys := []string{}
 		for key := range overridesByChart[chart.ReleaseName] {
