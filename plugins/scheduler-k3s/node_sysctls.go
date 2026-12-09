@@ -202,6 +202,77 @@ func filterNodeSysctlScopes(scopes []nodeSysctlScope, global bool, profileName s
 	return filtered
 }
 
+// clusterChangeGuard holds the checks a command runs before it changes the
+// cluster: whether the cluster can be reached, the cluster lock, and the
+// client used to look for unfinished upgrade Jobs
+type clusterChangeGuard struct {
+	// Available returns an error when the cluster cannot be reached
+	Available func() error
+
+	// Lock takes the cluster lock for the named command
+	Lock func(commandName string) (func(), error)
+
+	// NewClient creates the client used to list the upgrade Jobs
+	NewClient func() (KubernetesClient, error)
+}
+
+// nodeSysctlsChangeGuard is the guard the node-sysctls commands run before
+// they change the stored sysctls
+var nodeSysctlsChangeGuard = clusterChangeGuard{
+	Available: isKubernetesAvailable,
+	Lock:      acquireClusterLock,
+	NewClient: NewKubernetesClient,
+}
+
+// acquire takes the cluster lock and refuses the change while an upgrade Job
+// of scheduler-k3s:upgrade is unfinished, returning a function that releases
+// the lock. When the cluster cannot be reached nothing is checked, as the
+// change then only updates the stored properties, and the returned function
+// does nothing.
+func (g clusterChangeGuard) acquire(ctx context.Context, commandName string) (func(), error) {
+	if err := g.Available(); err != nil {
+		common.LogDebug(fmt.Sprintf("kubernetes not available, skipping the cluster lock: %s", err))
+		return func() {}, nil
+	}
+
+	release, err := g.Lock(commandName)
+	if err != nil {
+		return nil, err
+	}
+
+	clientset, err := g.NewClient()
+	if err != nil {
+		release()
+		return nil, fmt.Errorf("Unable to create kubernetes client: %w", err)
+	}
+
+	if err := checkClusterChangeBlockedByUpgrade(ctx, clientset, commandName, false); err != nil {
+		release()
+		return nil, err
+	}
+
+	return release, nil
+}
+
+// applyNodeSysctlsChange runs write, which changes the stored sysctls, and
+// then reconciles the node sysctls DaemonSets, while holding the cluster lock.
+// The change is refused before anything is written when another command holds
+// the lock or an upgrade Job is unfinished.
+func applyNodeSysctlsChange(commandName string, write func() error) error {
+	ctx := context.Background()
+	release, err := nodeSysctlsChangeGuard.acquire(ctx, commandName)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	if err := write(); err != nil {
+		return err
+	}
+
+	return CreateOrUpdateNodeSysctls(ctx)
+}
+
 // CreateOrUpdateNodeSysctls reconciles every node sysctls DaemonSet against the
 // stored properties. All scopes are reconciled on every call rather than only the
 // mutated one, since profile scopes inherit the global sysctls at render time and
@@ -274,6 +345,17 @@ func syncJoinedNodeSysctls(ctx context.Context, profileName string) error {
 
 // installNodeSysctlsChart installs or upgrades the DaemonSet backing a single scope
 func installNodeSysctlsChart(ctx context.Context, scope nodeSysctlScope) error {
+	helmAgent, err := NewHelmAgent(NodeSysctlsNamespace, DeployLogPrinter)
+	if err != nil {
+		return fmt.Errorf("error creating helm agent: %w", err)
+	}
+
+	return installNodeSysctlsChartWith(ctx, helmAgent, scope)
+}
+
+// installNodeSysctlsChartWith renders the DaemonSet chart of a single scope and
+// installs or upgrades its release with helmAgent
+func installNodeSysctlsChartWith(ctx context.Context, helmAgent *HelmAgent, scope nodeSysctlScope) error {
 	chartDir, err := os.MkdirTemp("", "dokku-node-sysctls-chart-")
 	if err != nil {
 		return fmt.Errorf("error creating chart directory: %w", err)
@@ -332,18 +414,13 @@ func installNodeSysctlsChart(ctx context.Context, scope nodeSysctlScope) error {
 		return fmt.Errorf("error writing values: %w", err)
 	}
 
-	helmAgent, err := NewHelmAgent(NodeSysctlsNamespace, DeployLogPrinter)
-	if err != nil {
-		return fmt.Errorf("error creating helm agent: %w", err)
-	}
-
 	chartPath, err := filepath.Abs(chartDir)
 	if err != nil {
 		return fmt.Errorf("error getting chart path: %w", err)
 	}
 
 	common.LogVerboseQuiet(fmt.Sprintf("Applying node sysctls for %s", nodeSysctlsScopeLabel(scope.ProfileName)))
-	err = helmAgent.InstallOrUpgradeChart(ctx, ChartInput{
+	err = installOrUpgradeChartUnlessPending(ctx, helmAgent, ChartInput{
 		ChartPath:   chartPath,
 		Namespace:   NodeSysctlsNamespace,
 		ReleaseName: scope.ReleaseName,

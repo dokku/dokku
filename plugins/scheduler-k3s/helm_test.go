@@ -566,3 +566,84 @@ func TestInstallChartUsesLoadedChart(t *testing.T) {
 		t.Errorf("deployed = %+v, want 1.2.3 at revision 2", state.Deployed)
 	}
 }
+
+// memoryHelmAgent returns a helm agent backed by in-memory release storage
+// holding the given releases
+func memoryHelmAgent(t *testing.T, releases ...*release.Release) *HelmAgent {
+	t.Helper()
+	configuration := &action.Configuration{
+		Releases:     storage.Init(driver.NewMemory()),
+		KubeClient:   &kubefake.PrintingKubeClient{Out: io.Discard},
+		Capabilities: chartutil.DefaultCapabilities,
+		Log:          func(string, ...interface{}) {},
+	}
+	for _, r := range releases {
+		if err := configuration.Releases.Create(r); err != nil {
+			t.Fatalf("unable to store release %s: %v", r.Name, err)
+		}
+	}
+	return &HelmAgent{Configuration: configuration, Namespace: "default"}
+}
+
+// storedRelease returns a release revision for memoryHelmAgent
+func storedRelease(name string, namespace string, revision int, status release.Status) *release.Release {
+	return &release.Release{
+		Name:      name,
+		Namespace: namespace,
+		Version:   revision,
+		Info:      &release.Info{Status: status},
+		Chart: &chart.Chart{Metadata: &chart.Metadata{
+			APIVersion: chart.APIVersionV2,
+			Name:       name,
+			Version:    "0.0.1",
+		}},
+	}
+}
+
+func TestInstallOrUpgradeChartUnlessPending(t *testing.T) {
+	loaded := &chart.Chart{
+		Metadata: &chart.Metadata{
+			APIVersion: chart.APIVersionV2,
+			Name:       "storage",
+			Version:    "0.0.1",
+		},
+	}
+	input := ChartInput{Chart: loaded, ChartPath: "storage", Namespace: "default", ReleaseName: "storage-data"}
+
+	cases := []struct {
+		name         string
+		status       release.Status
+		wantErr      string
+		wantRevision int
+	}{
+		{name: "a pending upgrade is refused with the rollback command", status: release.StatusPendingUpgrade, wantErr: "helm -n default rollback storage-data", wantRevision: 1},
+		{name: "a pending install is refused with the uninstall command", status: release.StatusPendingInstall, wantErr: "helm -n default uninstall storage-data", wantRevision: 1},
+		{name: "a deployed release is upgraded", status: release.StatusDeployed, wantRevision: 2},
+		{name: "a missing release is installed", wantRevision: 1},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			agent := memoryHelmAgent(t)
+			if tc.status != "" {
+				agent = memoryHelmAgent(t, storedRelease("storage-data", "default", 1, tc.status))
+			}
+
+			err := installOrUpgradeChartUnlessPending(context.Background(), agent, input)
+			if tc.wantErr == "" && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("error = %v, want it to contain %q", err, tc.wantErr)
+			}
+
+			state, err := agent.ReleaseState("storage-data")
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if state.Latest.Revision != tc.wantRevision {
+				t.Errorf("latest revision = %d, want %d", state.Latest.Revision, tc.wantRevision)
+			}
+		})
+	}
+}

@@ -500,6 +500,21 @@ func pendingReleaseHint(revision Release) string {
 	return fmt.Sprintf("Release %s in namespace %s is %s, left by an interrupted helm operation. If no other helm operation is running, clear it with '%s' and try again", revision.Name, revision.Namespace, revision.Status, command)
 }
 
+// installOrUpgradeChartUnlessPending installs or upgrades a release, and
+// fails with the command that clears the release when its newest revision is
+// left pending by an interrupted helm operation, as helm refuses to upgrade it
+func installOrUpgradeChartUnlessPending(ctx context.Context, helmAgent *HelmAgent, input ChartInput) error {
+	state, err := helmAgent.ReleaseState(input.ReleaseName)
+	if err != nil {
+		return fmt.Errorf("Error reading the state of release %s: %w", input.ReleaseName, err)
+	}
+	if state.LatestPending() {
+		return errors.New(pendingReleaseHint(state.Latest))
+	}
+
+	return helmAgent.InstallOrUpgradeChart(ctx, input)
+}
+
 type ListRevisionsInput struct {
 	ReleaseName string
 	Max         int

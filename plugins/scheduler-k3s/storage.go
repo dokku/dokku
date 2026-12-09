@@ -157,7 +157,7 @@ func TriggerStorageCreate(ctx context.Context, entryName string) error {
 	}
 
 	common.LogVerboseQuiet(fmt.Sprintf("Installing storage chart for %s", entry.Name))
-	if err := helmAgent.InstallOrUpgradeChart(ctx, ChartInput{
+	if err := installOrUpgradeChartUnlessPending(ctx, helmAgent, ChartInput{
 		ChartPath:   chartPath,
 		Namespace:   namespace,
 		ReleaseName: releaseName,

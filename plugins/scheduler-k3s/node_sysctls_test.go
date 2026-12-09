@@ -1,14 +1,21 @@
 package scheduler_k3s
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/dokku/dokku/plugins/common"
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
+	"helm.sh/helm/v3/pkg/release"
+	batchv1 "k8s.io/api/batch/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
 )
 
 func TestGetNodeSysctlsProperty(t *testing.T) {
@@ -473,5 +480,159 @@ func TestJoinedNodeNeedsSysctls(t *testing.T) {
 				t.Errorf("joinedNodeNeedsSysctls(%q) = %v, want %v", c.profileName, got, c.want)
 			}
 		})
+	}
+}
+
+func TestInstallNodeSysctlsChartRefusesPendingRelease(t *testing.T) {
+	scope := nodeSysctlScope{
+		ReleaseName: "dokku-node-sysctls-global",
+		Sysctls:     []Sysctl{{Name: "vm.max_map_count", Value: "262144"}},
+	}
+
+	agent := memoryHelmAgent(t, storedRelease(scope.ReleaseName, NodeSysctlsNamespace, 1, release.StatusPendingUpgrade))
+	err := installNodeSysctlsChartWith(context.Background(), agent, scope)
+	want := "helm -n " + NodeSysctlsNamespace + " rollback " + scope.ReleaseName
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("error = %v, want it to contain %q", err, want)
+	}
+
+	agent = memoryHelmAgent(t, storedRelease(scope.ReleaseName, NodeSysctlsNamespace, 1, release.StatusDeployed))
+	if err := installNodeSysctlsChartWith(context.Background(), agent, scope); err != nil {
+		t.Fatalf("upgrade of a deployed release failed: %v", err)
+	}
+	state, err := agent.ReleaseState(scope.ReleaseName)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if state.Deployed.Revision != 2 {
+		t.Errorf("deployed revision = %d, want 2", state.Deployed.Revision)
+	}
+}
+
+// nodeSysctlsGuardTest points the node-sysctls commands at a temporary data
+// directory and an unreachable kubeconfig, and installs guard as their guard
+func nodeSysctlsGuardTest(t *testing.T, guard clusterChangeGuard) {
+	t.Helper()
+	t.Setenv("DOKKU_LIB_ROOT", t.TempDir())
+	if err := common.PropertyWrite("scheduler-k3s", "--global", "kubeconfig-path", filepath.Join(t.TempDir(), "missing.yaml")); err != nil {
+		t.Fatalf("PropertyWrite: %v", err)
+	}
+	lockPath := clusterLockPath()
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0755); err != nil {
+		t.Fatalf("unable to create lock directory: %v", err)
+	}
+	if err := os.WriteFile(lockPath, nil, 0644); err != nil {
+		t.Fatalf("unable to create lock file: %v", err)
+	}
+
+	previous := nodeSysctlsChangeGuard
+	nodeSysctlsChangeGuard = guard
+	t.Cleanup(func() { nodeSysctlsChangeGuard = previous })
+}
+
+func TestNodeSysctlsCommandsHoldClusterLock(t *testing.T) {
+	activeJob := testJob("agent", upgradeAgentPlanName, "b", testTarget, 1, "paused")
+	cases := []struct {
+		name      string
+		available error
+		jobs      []batchv1.Job
+		holdLock  bool
+		wantErr   string
+		wantWrite bool
+	}{
+		{name: "the change is refused while another command holds the lock", holdLock: true, wantErr: "Another scheduler-k3s command"},
+		{name: "the change is refused while an upgrade job is unfinished", jobs: []batchv1.Job{activeJob}, wantErr: "active upgrade jobs: agent"},
+		{name: "the change is written when nothing blocks it", wantWrite: true},
+		{name: "without a cluster only the properties change, with no lock", available: errors.New("unreachable"), holdLock: true, jobs: []batchv1.Job{activeJob}, wantWrite: true},
+	}
+
+	commands := []struct {
+		name    string
+		command string
+		seed    bool
+		run     func() error
+		written func(values map[string]string) bool
+	}{
+		{
+			name:    "set",
+			command: "scheduler-k3s:node-sysctls:set",
+			run: func() error {
+				return CommandNodeSysctlsSet(NodeSysctlsSetInput{Key: "vm.max_map_count", Value: "262144"})
+			},
+			written: func(values map[string]string) bool { return values["vm.max_map_count"] == "262144" },
+		},
+		{
+			name:    "set --replace",
+			command: "scheduler-k3s:node-sysctls:set",
+			seed:    true,
+			run: func() error {
+				return CommandNodeSysctlsSet(NodeSysctlsSetInput{Replace: true, Pairs: []string{"vm.max_map_count=262144"}})
+			},
+			written: func(values map[string]string) bool {
+				return values["vm.max_map_count"] == "262144" && values["vm.swappiness"] == ""
+			},
+		},
+		{
+			name:    "clear",
+			command: "scheduler-k3s:node-sysctls:clear",
+			seed:    true,
+			run:     func() error { return CommandNodeSysctlsClear("") },
+			written: func(values map[string]string) bool { return len(values) == 0 },
+		},
+	}
+
+	for _, command := range commands {
+		for _, tc := range cases {
+			t.Run(command.name+": "+tc.name, func(t *testing.T) {
+				objects := []runtime.Object{}
+				for i := range tc.jobs {
+					objects = append(objects, &tc.jobs[i])
+				}
+				client := fake.NewSimpleClientset(objects...)
+				nodeSysctlsGuardTest(t, clusterChangeGuard{
+					Available: func() error { return tc.available },
+					Lock:      acquireClusterLock,
+					NewClient: func() (KubernetesClient, error) { return KubernetesClient{Client: client}, nil },
+				})
+
+				if command.seed {
+					if err := common.PropertyMapSet("scheduler-k3s", "--global", getNodeSysctlsProperty(""), "vm.swappiness", "10"); err != nil {
+						t.Fatalf("PropertyMapSet: %v", err)
+					}
+				}
+
+				if tc.holdLock {
+					release, err := acquireFileLock(clusterLockPath())
+					if err != nil {
+						t.Fatalf("acquire failed: %v", err)
+					}
+					defer release()
+				}
+
+				err := command.run()
+				if tc.wantErr == "" && err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), command.command)) {
+					t.Fatalf("error = %v, want it to contain %q and %q", err, tc.wantErr, command.command)
+				}
+
+				values, err := common.PropertyMapGet("scheduler-k3s", "--global", getNodeSysctlsProperty(""))
+				if err != nil {
+					t.Fatalf("PropertyMapGet: %v", err)
+				}
+				if got := command.written(values); got != tc.wantWrite {
+					t.Errorf("property written = %v, want %v (values %v)", got, tc.wantWrite, values)
+				}
+
+				if !tc.holdLock {
+					release, err := acquireFileLock(clusterLockPath())
+					if err != nil {
+						t.Fatalf("the lock was not released: %v", err)
+					}
+					release()
+				}
+			})
+		}
 	}
 }

@@ -45,12 +45,16 @@ type NodeSysctlsSetInput struct {
 	Replace     bool
 }
 
-// CommandNodeSysctlsSet sets, clears or replaces node-level kernel sysctls for a scope
+// CommandNodeSysctlsSet sets, clears or replaces node-level kernel sysctls for a scope.
+// When the cluster can be reached, the change is refused before anything is
+// written while another command that changes the cluster runs or an upgrade
+// Job of scheduler-k3s:upgrade is unfinished.
 func CommandNodeSysctlsSet(input NodeSysctlsSetInput) error {
 	if err := verifyNodeSysctlsScope(input.ProfileName); err != nil {
 		return err
 	}
 
+	commandName := "scheduler-k3s:node-sysctls:set"
 	property := getNodeSysctlsProperty(input.ProfileName)
 	if input.Replace {
 		if len(input.Pairs) == 0 {
@@ -62,56 +66,63 @@ func CommandNodeSysctlsSet(input NodeSysctlsSetInput) error {
 			return err
 		}
 
-		removed, err := removedSysctlNames(property, parsed)
-		if err != nil {
-			return err
-		}
+		return applyNodeSysctlsChange(commandName, func() error {
+			removed, err := removedSysctlNames(property, parsed)
+			if err != nil {
+				return err
+			}
 
-		if err := common.PropertyMapWrite("scheduler-k3s", "--global", property, parsed); err != nil {
-			return fmt.Errorf("Unable to write property map: %w", err)
-		}
+			if err := common.PropertyMapWrite("scheduler-k3s", "--global", property, parsed); err != nil {
+				return fmt.Errorf("Unable to write property map: %w", err)
+			}
 
-		warnUnmanagedSysctls(removed)
-		return CreateOrUpdateNodeSysctls(context.Background())
+			warnUnmanagedSysctls(removed)
+			return nil
+		})
 	}
 
 	if input.Key == "" {
 		return fmt.Errorf("Missing sysctl name")
 	}
 
-	if input.Value == "" {
-		if err := common.PropertyMapDelete("scheduler-k3s", "--global", property, input.Key); err != nil {
-			return fmt.Errorf("Unable to delete property map entry: %w", err)
+	return applyNodeSysctlsChange(commandName, func() error {
+		if input.Value == "" {
+			if err := common.PropertyMapDelete("scheduler-k3s", "--global", property, input.Key); err != nil {
+				return fmt.Errorf("Unable to delete property map entry: %w", err)
+			}
+
+			warnUnmanagedSysctls([]string{input.Key})
+			return nil
 		}
 
-		warnUnmanagedSysctls([]string{input.Key})
-	} else {
 		if err := common.PropertyMapSet("scheduler-k3s", "--global", property, input.Key, input.Value); err != nil {
 			return fmt.Errorf("Unable to set property map entry: %w", err)
 		}
-	}
-
-	return CreateOrUpdateNodeSysctls(context.Background())
+		return nil
+	})
 }
 
-// CommandNodeSysctlsClear clears every node-level kernel sysctl for a scope
+// CommandNodeSysctlsClear clears every node-level kernel sysctl for a scope,
+// with the same checks as CommandNodeSysctlsSet
 func CommandNodeSysctlsClear(profileName string) error {
 	if err := verifyNodeSysctlsScope(profileName); err != nil {
 		return err
 	}
 
 	property := getNodeSysctlsProperty(profileName)
-	removed, err := removedSysctlNames(property, map[string]string{})
-	if err != nil {
-		return err
-	}
+	return applyNodeSysctlsChange("scheduler-k3s:node-sysctls:clear", func() error {
+		removed, err := removedSysctlNames(property, map[string]string{})
+		if err != nil {
+			return err
+		}
 
-	if err := common.PropertyDelete("scheduler-k3s", "--global", property); err != nil {
-		return fmt.Errorf("Unable to delete property: %w", err)
-	}
+		if err := common.PropertyDelete("scheduler-k3s", "--global", property); err != nil {
+			return fmt.Errorf("Unable to delete property: %w", err)
+		}
 
-	warnUnmanagedSysctls(removed)
-	return CreateOrUpdateNodeSysctls(context.Background())
+		warnUnmanagedSysctls(removed)
+		return nil
+	})
 }
 
 // verifyNodeSysctlsScope returns an error when a profile-scoped command names a profile
