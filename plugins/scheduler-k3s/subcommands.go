@@ -1210,7 +1210,7 @@ func CommandClusterRemove(nodeName string, force bool, allowUnknownHosts bool) e
 		return fmt.Errorf("Node %s is not a remote node managed by Dokku", nodeName)
 	}
 
-	allowUnknownHosts = resolveAllowUnknownHosts(allowUnknownHosts, node, getNodeProfile)
+	allowUnknownHosts = resolveAllowUnknownHosts(allowUnknownHosts, node)
 	if !force {
 		common.LogVerboseQuiet("Checking ssh access to remote host")
 		if err := clusterRemoveSshPreflight(ctx, node.RemoteHost, allowUnknownHosts, common.CallSshCommandWithContext); err != nil {
@@ -1521,14 +1521,21 @@ func CommandProfilesRemove(profileName string) error {
 }
 
 // verifyNodeProfileUnused returns an error naming the nodes that still carry the node profile
-// label. The check is skipped when the kubernetes api is not available.
+// label. The check is skipped when no kubeconfig exists, as there is then no cluster whose nodes
+// could carry the label, and fails when the kubernetes api cannot be reached.
 func verifyNodeProfileUnused(ctx context.Context, profileName string) error {
-	if err := isKubernetesAvailable(); err != nil {
-		common.LogDebug("kubernetes not available, skipping node profile usage check")
+	return checkNodeProfileUnused(ctx, profileName, getComputedKubeconfigPath(), NewKubernetesClient)
+}
+
+// checkNodeProfileUnused implements verifyNodeProfileUnused against the kubeconfig at
+// kubeconfigPath, creating the client with newClient
+func checkNodeProfileUnused(ctx context.Context, profileName string, kubeconfigPath string, newClient func() (KubernetesClient, error)) error {
+	if !common.FileExists(kubeconfigPath) {
+		common.LogDebug("kubeconfig not found, skipping node profile usage check")
 		return nil
 	}
 
-	clientset, err := NewKubernetesClient()
+	clientset, err := newClient()
 	if err != nil {
 		return fmt.Errorf("Unable to create kubernetes client: %w", err)
 	}

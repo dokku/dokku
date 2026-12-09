@@ -2,6 +2,7 @@ package scheduler_k3s
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -307,13 +308,13 @@ func TestKubernetesNodeToNodeRoles(t *testing.T) {
 }
 
 func TestResolveAllowUnknownHosts(t *testing.T) {
-	profiles := map[string]NodeProfile{
-		"strict":  {Name: "strict", AllowUknownHosts: false},
-		"relaxed": {Name: "relaxed", AllowUknownHosts: true},
+	setupReportTest(t)
+	strict, err := json.Marshal(NodeProfile{Name: "strict", AllowUknownHosts: false})
+	if err != nil {
+		t.Fatalf("json.Marshal: %v", err)
 	}
-	getProfile := func(name string) (NodeProfile, bool) {
-		profile, ok := profiles[name]
-		return profile, ok
+	if err := common.PropertyWrite("scheduler-k3s", "--global", "node-profile-strict.json", string(strict)); err != nil {
+		t.Fatalf("PropertyWrite: %v", err)
 	}
 
 	cases := []struct {
@@ -339,13 +340,8 @@ func TestResolveAllowUnknownHosts(t *testing.T) {
 			want: true,
 		},
 		{
-			name: "profile setting without annotation",
+			name: "node added before the annotation existed ignores its profile setting",
 			node: Node{Labels: map[string]string{NodeProfileLabel: "strict"}},
-			want: false,
-		},
-		{
-			name: "profile allowing unknown hosts without annotation",
-			node: Node{Labels: map[string]string{NodeProfileLabel: "relaxed"}},
 			want: true,
 		},
 		{
@@ -353,16 +349,11 @@ func TestResolveAllowUnknownHosts(t *testing.T) {
 			node: Node{},
 			want: true,
 		},
-		{
-			name: "missing profile falls back to allowing unknown hosts",
-			node: Node{Labels: map[string]string{NodeProfileLabel: "deleted"}},
-			want: true,
-		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := resolveAllowUnknownHosts(tc.flag, tc.node, getProfile); got != tc.want {
+			if got := resolveAllowUnknownHosts(tc.flag, tc.node); got != tc.want {
 				t.Errorf("resolveAllowUnknownHosts() = %v, want %v", got, tc.want)
 			}
 		})

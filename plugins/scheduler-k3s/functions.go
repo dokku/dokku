@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -3815,10 +3814,10 @@ func kubernetesNodeToNode(node v1.Node) Node {
 }
 
 // resolveAllowUnknownHosts decides whether ssh connections to a node may skip host key
-// checking. The flag wins, then the annotation cluster:add records on the node, then
-// the setting of the node profile the node was added with. Nodes added before the
-// annotation existed and without a known profile keep skipping host key checking.
-func resolveAllowUnknownHosts(flag bool, node Node, getProfile func(name string) (NodeProfile, bool)) bool {
+// checking. The flag wins, then the annotation cluster:add records on the node. Nodes
+// added before the annotation existed keep skipping host key checking, as their removal
+// always did and cluster:add may have overridden their node profile's setting.
+func resolveAllowUnknownHosts(flag bool, node Node) bool {
 	if flag {
 		return true
 	}
@@ -3829,28 +3828,7 @@ func resolveAllowUnknownHosts(flag bool, node Node, getProfile func(name string)
 		}
 	}
 
-	if profileName := node.Labels[NodeProfileLabel]; profileName != "" && getProfile != nil {
-		if profile, ok := getProfile(profileName); ok {
-			return profile.AllowUknownHosts
-		}
-	}
-
 	return true
-}
-
-// getNodeProfile reads a stored node profile, returning false when it does not exist
-func getNodeProfile(profileName string) (NodeProfile, bool) {
-	properties := common.PropertyGetDefault("scheduler-k3s", "--global", fmt.Sprintf("node-profile-%s.json", profileName), "")
-	if properties == "" {
-		return NodeProfile{}, false
-	}
-
-	profile := NodeProfile{}
-	if err := json.Unmarshal([]byte(properties), &profile); err != nil {
-		return NodeProfile{}, false
-	}
-
-	return profile, true
 }
 
 // cronIDLabelValue returns the sha1 hex digest of the supplied cron ID,

@@ -235,8 +235,7 @@ The ssh connection checks the host key of the node in the following order:
 
 1. When the `--insecure-allow-unknown-hosts` flag is passed, host key checking is skipped.
 2. Otherwise, the `dokku.com/insecure-allow-unknown-hosts` annotation that `scheduler-k3s:cluster:add` records on the node decides, based on whether the node was added with `--insecure-allow-unknown-hosts` (directly or via its profile).
-3. Otherwise, the `--insecure-allow-unknown-hosts` setting of the node profile in the node's `dokku.com/node-profile` label is used.
-4. Otherwise, host key checking is skipped, so nodes added before the annotation existed can still be removed.
+3. Otherwise, host key checking is skipped, as it was for every node before the annotation existed. The node profile of such a node is not consulted, as `scheduler-k3s:cluster:add` may have overridden its setting.
 
 ```shell
 dokku scheduler-k3s:cluster:remove --insecure-allow-unknown-hosts ip-10-0-0-2-abcdef1234
@@ -316,7 +315,7 @@ Delete a profile once it’s no longer required.
 dokku scheduler-k3s:profiles:remove edge-workers
 ```
 
-Removal only deletes the stored definition. The command refuses to remove a profile while any node carries its `dokku.com/node-profile` label, listing those nodes, as they would otherwise be excluded from the global [non-namespaced sysctls](#non-namespaced-sysctls) without being covered by any profile. Remove those nodes with `scheduler-k3s:cluster:remove` first. The check is skipped when the Kubernetes API is not available.
+Removal only deletes the stored definition. The command refuses to remove a profile while any node carries its `dokku.com/node-profile` label, listing those nodes, as they would otherwise be excluded from the global [non-namespaced sysctls](#non-namespaced-sysctls) without being covered by any profile. Remove those nodes with `scheduler-k3s:cluster:remove` first. The check is skipped when no kubeconfig exists, such as before `scheduler-k3s:initialize` runs, and the command fails when the Kubernetes API cannot be reached.
 
 #### The node profile label
 

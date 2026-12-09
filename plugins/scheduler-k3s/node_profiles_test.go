@@ -1,10 +1,19 @@
 package scheduler_k3s
 
 import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"helm.sh/helm/v3/pkg/chartutil"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 func TestValidateNodeProfileName(t *testing.T) {
@@ -96,4 +105,57 @@ func TestVerifyNodeProfileSysctlsSupported(t *testing.T) {
 	if err := verifyNodeProfileSysctlsSupported("EdgePool"); err == nil {
 		t.Error("verifyNodeProfileSysctlsSupported(\"EdgePool\") = nil, want an error")
 	}
+}
+
+func TestCheckNodeProfileUnused(t *testing.T) {
+	kubeconfigPath := filepath.Join(t.TempDir(), "k3s.yaml")
+	if err := os.WriteFile(kubeconfigPath, []byte("apiVersion: v1\n"), 0o600); err != nil {
+		t.Fatalf("unable to write kubeconfig: %v", err)
+	}
+
+	clientFor := func(client *fake.Clientset) func() (KubernetesClient, error) {
+		return func() (KubernetesClient, error) {
+			return KubernetesClient{Client: client}, nil
+		}
+	}
+
+	t.Run("the check is skipped without a kubeconfig", func(t *testing.T) {
+		called := false
+		newClient := func() (KubernetesClient, error) {
+			called = true
+			return KubernetesClient{}, errors.New("unexpected client")
+		}
+		if err := checkNodeProfileUnused(context.Background(), "edge", filepath.Join(t.TempDir(), "missing.yaml"), newClient); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if called {
+			t.Errorf("expected no client to be created")
+		}
+	})
+
+	t.Run("an unreachable api fails the check", func(t *testing.T) {
+		client := fake.NewSimpleClientset()
+		client.PrependReactor("list", "nodes", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, errors.New("connection refused")
+		})
+		err := checkNodeProfileUnused(context.Background(), "edge", kubeconfigPath, clientFor(client))
+		if err == nil || !strings.Contains(err.Error(), "connection refused") {
+			t.Fatalf("expected the api error, got %v", err)
+		}
+	})
+
+	t.Run("nodes carrying the profile are named", func(t *testing.T) {
+		client := fake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "edge-1", Labels: map[string]string{NodeProfileLabel: "edge"}}})
+		err := checkNodeProfileUnused(context.Background(), "edge", kubeconfigPath, clientFor(client))
+		if err == nil || !strings.Contains(err.Error(), "edge-1") {
+			t.Fatalf("expected an error naming edge-1, got %v", err)
+		}
+	})
+
+	t.Run("an unused profile passes", func(t *testing.T) {
+		client := fake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "other"}})
+		if err := checkNodeProfileUnused(context.Background(), "edge", kubeconfigPath, clientFor(client)); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
 }
