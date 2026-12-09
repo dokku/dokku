@@ -102,6 +102,6 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_failure
-  assert_output_contains "storage class \"longhorn\" does not exist"
-  assert_output_contains "dokku scheduler-k3s:charts:enable longhorn"
+  assert_output_contains "storage class \"longhorn\" does not exist" -1
+  assert_output_contains "dokku scheduler-k3s:charts:enable longhorn" -1
 }
