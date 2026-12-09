@@ -7,6 +7,7 @@ import (
 
 	"github.com/dokku/dokku/plugins/storage"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
@@ -19,7 +20,7 @@ func TestBuildStoragePodSpec(t *testing.T) {
 		Scheduler: storage.SchedulerK3s,
 		Namespace: "dokku",
 	}
-	pod, err := buildStoragePodSpec("dokku-storage-exec-demo-data-1", "dokku", entry, StorageExecInput{
+	pod, err := buildStoragePodSpec("session-1", "dokku", entry, StorageExecInput{
 		Image:       "alpine:3",
 		Interactive: true,
 		Tty:         true,
@@ -29,6 +30,12 @@ func TestBuildStoragePodSpec(t *testing.T) {
 		t.Fatalf("buildStoragePodSpec err: %v", err)
 	}
 
+	if pod.Name != "" || pod.GenerateName != "dokku-storage-exec-demo-data-" {
+		t.Fatalf("expected a generated name with prefix dokku-storage-exec-demo-data-, got name %q and generateName %q", pod.Name, pod.GenerateName)
+	}
+	if pod.Labels[storageExecSessionLabel] != "session-1" {
+		t.Fatalf("expected the session label session-1, got %q", pod.Labels[storageExecSessionLabel])
+	}
 	if pod.Spec.RestartPolicy != "Never" {
 		t.Fatalf("expected RestartPolicy=Never, got %s", pod.Spec.RestartPolicy)
 	}
@@ -148,12 +155,42 @@ func TestDeleteFinishedStorageExecPods(t *testing.T) {
 	}
 }
 
+// storageExecTestPod returns a storage:exec pod of a session for the runStorageExecPod tests
+func storageExecTestPod(name string, sessionID string) *corev1.Pod {
+	return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+		Name:         name,
+		GenerateName: "dokku-storage-exec-data-",
+		Namespace:    "default",
+		Labels: map[string]string{
+			"dokku.com/purpose":       "storage-exec",
+			"dokku.com/storage-entry": "data",
+			storageExecSessionLabel:   sessionID,
+		},
+	}}
+}
+
+// remainingPodNames lists the names of the pods left in the default namespace
+func remainingPodNames(t *testing.T, client *fake.Clientset) []string {
+	t.Helper()
+	pods, err := client.CoreV1().Pods("default").List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	names := []string{}
+	for _, pod := range pods.Items {
+		names = append(names, pod.Name)
+	}
+	sort.Strings(names)
+	return names
+}
+
 func TestRunStorageExecPodDeletesPodWhenCreateIsInterrupted(t *testing.T) {
-	client := fake.NewSimpleClientset()
+	client := fake.NewSimpleClientset(storageExecTestPod("dokku-storage-exec-data-other", "other-session"))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	client.PrependReactor("create", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
-		created := action.(k8stesting.CreateAction).GetObject()
+		created := action.(k8stesting.CreateAction).GetObject().(*corev1.Pod).DeepCopy()
+		created.Name = created.GenerateName + "abcde"
 		if err := client.Tracker().Create(corev1.SchemeGroupVersion.WithResource("pods"), created, action.GetNamespace()); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -161,16 +198,41 @@ func TestRunStorageExecPodDeletesPodWhenCreateIsInterrupted(t *testing.T) {
 		return true, nil, context.Canceled
 	})
 
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "dokku-storage-exec-data-1", Namespace: "default"}}
+	pod := storageExecTestPod("", "this-session")
 	if err := runStorageExecPod(ctx, KubernetesClient{Client: client}, pod, []string{"true"}); err == nil {
 		t.Fatal("expected the interrupted create to return an error")
 	}
 
-	pods, err := client.CoreV1().Pods("default").List(context.Background(), metav1.ListOptions{})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	if remaining := remainingPodNames(t, client); !equalStrings(remaining, []string{"dokku-storage-exec-data-other"}) {
+		t.Errorf("pods = %v, want the pod persisted by the interrupted create deleted and the other session's pod kept", remaining)
 	}
-	if len(pods.Items) != 0 {
-		t.Errorf("pods = %v, want the pod persisted by the interrupted create deleted", pods.Items)
+}
+
+func TestRunStorageExecPodKeepsAnotherSessionsPodOnNameCollision(t *testing.T) {
+	other := storageExecTestPod("dokku-storage-exec-data-abcde", "other-session")
+	client := fake.NewSimpleClientset(other)
+	client.PrependReactor("create", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewAlreadyExists(corev1.Resource("pods"), other.Name)
+	})
+
+	pod := storageExecTestPod(other.Name, "this-session")
+	err := runStorageExecPod(context.Background(), KubernetesClient{Client: client}, pod, []string{"true"})
+	if err == nil || !apierrors.IsAlreadyExists(err) {
+		t.Fatalf("expected an AlreadyExists error, got %v", err)
+	}
+
+	if remaining := remainingPodNames(t, client); !equalStrings(remaining, []string{other.Name}) {
+		t.Errorf("pods = %v, want the other session's pod kept", remaining)
+	}
+}
+
+func TestRunStorageExecPodRequiresASessionLabel(t *testing.T) {
+	client := fake.NewSimpleClientset()
+	pod := storageExecTestPod("", "")
+	if err := runStorageExecPod(context.Background(), KubernetesClient{Client: client}, pod, []string{"true"}); err == nil {
+		t.Fatal("expected a pod without a session label to be refused")
+	}
+	if remaining := remainingPodNames(t, client); len(remaining) != 0 {
+		t.Errorf("pods = %v, want no pod created", remaining)
 	}
 }

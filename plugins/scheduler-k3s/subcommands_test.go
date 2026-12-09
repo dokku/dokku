@@ -83,19 +83,40 @@ func TestEnsureK3sNotInstalled(t *testing.T) {
 		var got common.SshCommandInput
 		run := func(ctx context.Context, input common.SshCommandInput) (common.SshResult, error) {
 			got = input
-			return common.SshResult{ExitCode: 1}, errors.New("")
+			return common.SshResult{Stdout: "absent\n"}, nil
 		}
 		if err := ensureK3sNotInstalled(context.Background(), "ssh://root@node-a", true, run); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if got.Command != "test" || strings.Join(got.Args, " ") != "-e "+k3sBinaryPath || !got.Sudo || !got.AllowUknownHosts || got.RemoteHost != "ssh://root@node-a" {
+		if got.Command != "sh" || len(got.Args) != 2 || got.Args[0] != "-c" || !strings.Contains(got.Args[1], k3sBinaryPath) || !got.Sudo || !got.AllowUknownHosts || got.RemoteHost != "ssh://root@node-a" {
 			t.Errorf("unexpected ssh input: %+v", got)
+		}
+		if !strings.HasPrefix(got.Args[1], "'") || !strings.HasSuffix(got.Args[1], "'") {
+			t.Errorf("script %q is not quoted for the remote shell", got.Args[1])
+		}
+	})
+
+	t.Run("a missing install with sudo warnings on stderr is accepted", func(t *testing.T) {
+		run := func(ctx context.Context, input common.SshCommandInput) (common.SshResult, error) {
+			return common.SshResult{Stdout: "absent\n", Stderr: "sudo: unable to resolve host node-a: Name or service not known\n"}, nil
+		}
+		if err := ensureK3sNotInstalled(context.Background(), "ssh://root@node-a", false, run); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("profile noise on stdout is ignored", func(t *testing.T) {
+		run := func(ctx context.Context, input common.SshCommandInput) (common.SshResult, error) {
+			return common.SshResult{Stdout: "Welcome to node-a\nabsent\n"}, nil
+		}
+		if err := ensureK3sNotInstalled(context.Background(), "ssh://root@node-a", false, run); err != nil {
+			t.Errorf("unexpected error: %v", err)
 		}
 	})
 
 	t.Run("an existing install is refused", func(t *testing.T) {
 		run := func(ctx context.Context, input common.SshCommandInput) (common.SshResult, error) {
-			return common.SshResult{}, nil
+			return common.SshResult{Stdout: "present\n", Stderr: "sudo: unable to resolve host node-a\n"}, nil
 		}
 		err := ensureK3sNotInstalled(context.Background(), "ssh://root@node-a", false, run)
 		if err == nil || !strings.Contains(err.Error(), "already installed") || !strings.Contains(err.Error(), "cluster:remove") {
@@ -109,6 +130,26 @@ func TestEnsureK3sNotInstalled(t *testing.T) {
 		}
 		err := ensureK3sNotInstalled(context.Background(), "ssh://root@node-a", false, run)
 		if err == nil || !strings.Contains(err.Error(), "password is required") {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("a failure exit code without output is returned", func(t *testing.T) {
+		run := func(ctx context.Context, input common.SshCommandInput) (common.SshResult, error) {
+			return common.SshResult{ExitCode: 1}, errors.New("")
+		}
+		err := ensureK3sNotInstalled(context.Background(), "ssh://root@node-a", false, run)
+		if err == nil || !strings.Contains(err.Error(), "exit code 1") {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("unexpected output is returned", func(t *testing.T) {
+		run := func(ctx context.Context, input common.SshCommandInput) (common.SshResult, error) {
+			return common.SshResult{Stdout: "something else\n"}, nil
+		}
+		err := ensureK3sNotInstalled(context.Background(), "ssh://root@node-a", false, run)
+		if err == nil || !strings.Contains(err.Error(), "something else") {
 			t.Errorf("unexpected error: %v", err)
 		}
 	})

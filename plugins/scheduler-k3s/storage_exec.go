@@ -2,11 +2,14 @@ package scheduler_k3s
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"os/signal"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -25,6 +28,11 @@ import (
 // delete it. The failed pod is kept until pod garbage collection or the next storage:exec
 // of the same entry deletes it.
 const StorageExecActiveDeadlineSeconds = int64(86400)
+
+// storageExecSessionLabel is the label holding the random id of the
+// storage:exec session that created a pod, so a session only ever deletes its
+// own pod, even when it never learned the pod's name
+const storageExecSessionLabel = "dokku.com/storage-exec-session"
 
 // StorageExecInput captures the inputs forwarded by the storage plugin
 // over the scheduler-storage-exec trigger.
@@ -83,8 +91,12 @@ func TriggerSchedulerStorageExec(ctx context.Context, scheduler string, input St
 		common.LogWarn(fmt.Sprintf("Unable to delete finished exec pods of storage entry %s: %v", entry.Name, err))
 	}
 
-	podName := fmt.Sprintf("dokku-storage-exec-%s-%d", entry.Name, time.Now().UnixNano()/int64(time.Millisecond)%1000000)
-	pod, err := buildStoragePodSpec(podName, namespace, entry, input)
+	sessionID, err := newStorageExecSessionID()
+	if err != nil {
+		return err
+	}
+
+	pod, err := buildStoragePodSpec(sessionID, namespace, entry, input)
 	if err != nil {
 		return err
 	}
@@ -97,20 +109,38 @@ func TriggerSchedulerStorageExec(ctx context.Context, scheduler string, input St
 	return runStorageExecPod(ctx, clientset, pod, command)
 }
 
+// newStorageExecSessionID returns a random id for a storage:exec session
+func newStorageExecSessionID() (string, error) {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("Unable to generate a storage:exec session id: %w", err)
+	}
+	return hex.EncodeToString(b), nil
+}
+
 // runStorageExecPod creates the storage:exec pod, waits for it to run, runs
-// the command in it and deletes the pod. The delete is deferred before the pod
-// is created, so a pod persisted by a create that a signal interrupted is
-// deleted too.
+// the command in it and deletes the pod. The pod is deleted by the name the
+// API server returns for it. When the create returns no pod, such as when a
+// signal interrupts it after the pod was persisted, the pods carrying the
+// session label of this pod are deleted instead, so a pod of another session
+// is never deleted.
 func runStorageExecPod(ctx context.Context, clientset KubernetesClient, pod *corev1.Pod, command []string) error {
 	namespace := pod.Namespace
-	podName := pod.Name
+	sessionID := pod.Labels[storageExecSessionLabel]
+	if sessionID == "" {
+		return fmt.Errorf("exec pod is missing the %s label", storageExecSessionLabel)
+	}
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	var mu sync.Mutex
+	podName := ""
 	deletePod := func() {
-		gracePeriod := int64(0)
-		_ = clientset.Client.CoreV1().Pods(namespace).Delete(context.Background(), podName, metav1.DeleteOptions{GracePeriodSeconds: &gracePeriod})
+		mu.Lock()
+		name := podName
+		mu.Unlock()
+		deleteStorageExecSessionPod(clientset, namespace, name, sessionID)
 	}
 
 	signals := make(chan os.Signal, 1)
@@ -127,17 +157,26 @@ func runStorageExecPod(ctx context.Context, clientset KubernetesClient, pod *cor
 
 	defer deletePod()
 
-	common.LogVerboseQuiet(fmt.Sprintf("Creating exec pod %s/%s", namespace, podName))
-	if _, err := clientset.Client.CoreV1().Pods(namespace).Create(ctx, pod, metav1.CreateOptions{}); err != nil {
-		return fmt.Errorf("error creating exec pod %s/%s: %w", namespace, podName, err)
+	common.LogVerboseQuiet(fmt.Sprintf("Creating exec pod in namespace %s", namespace))
+	created, err := clientset.Client.CoreV1().Pods(namespace).Create(ctx, pod, metav1.CreateOptions{})
+	if err != nil {
+		return fmt.Errorf("error creating exec pod in namespace %s: %w", namespace, err)
+	}
+	if created == nil || created.Name == "" {
+		return fmt.Errorf("error creating exec pod in namespace %s: no pod name returned", namespace)
 	}
 
-	if err := waitForPodRunning(ctx, clientset, namespace, podName, 60*time.Second); err != nil {
+	mu.Lock()
+	podName = created.Name
+	mu.Unlock()
+	common.LogVerboseQuiet(fmt.Sprintf("Created exec pod %s/%s", namespace, created.Name))
+
+	if err := waitForPodRunning(ctx, clientset, namespace, created.Name, 60*time.Second); err != nil {
 		return err
 	}
 
 	execErr := clientset.ExecCommand(ctx, ExecCommandInput{
-		Name:          podName,
+		Name:          created.Name,
 		Namespace:     namespace,
 		ContainerName: "exec",
 		Command:       command,
@@ -151,6 +190,27 @@ func runStorageExecPod(ctx context.Context, clientset KubernetesClient, pod *cor
 		return &common.ExitCodeError{Code: coded.Code}
 	}
 	return execErr
+}
+
+// deleteStorageExecSessionPod deletes a storage:exec pod by name when its name
+// is known, and otherwise deletes the pods carrying the session's label
+func deleteStorageExecSessionPod(clientset KubernetesClient, namespace string, podName string, sessionID string) {
+	gracePeriod := int64(0)
+	options := metav1.DeleteOptions{GracePeriodSeconds: &gracePeriod}
+	pods := clientset.Client.CoreV1().Pods(namespace)
+	if podName != "" {
+		_ = pods.Delete(context.Background(), podName, options)
+		return
+	}
+
+	selector := labels.SelectorFromSet(labels.Set{storageExecSessionLabel: sessionID})
+	list, err := pods.List(context.Background(), metav1.ListOptions{LabelSelector: selector.String()})
+	if err != nil || list == nil {
+		return
+	}
+	for _, item := range list.Items {
+		_ = pods.Delete(context.Background(), item.Name, options)
+	}
 }
 
 // deleteFinishedStorageExecPods deletes the storage:exec pods of a storage
@@ -181,9 +241,10 @@ func deleteFinishedStorageExecPods(ctx context.Context, clientset KubernetesClie
 }
 
 // buildStoragePodSpec assembles the throwaway Pod that mounts the PVC
-// for storage:exec. Split out so the unit test can verify the spec
-// without hitting a cluster.
-func buildStoragePodSpec(name string, namespace string, entry *storage.Entry, input StorageExecInput) (*corev1.Pod, error) {
+// for storage:exec. The API server generates the pod name, and the pod
+// carries the session id in a label. Split out so the unit test can verify
+// the spec without hitting a cluster.
+func buildStoragePodSpec(sessionID string, namespace string, entry *storage.Entry, input StorageExecInput) (*corev1.Pod, error) {
 	uid, err := resolveStorageExecUID(entry.Chown, input.AsUser)
 	if err != nil {
 		return nil, err
@@ -191,12 +252,13 @@ func buildStoragePodSpec(name string, namespace string, entry *storage.Entry, in
 
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: namespace,
+			GenerateName: fmt.Sprintf("dokku-storage-exec-%s-", entry.Name),
+			Namespace:    namespace,
 			Labels: map[string]string{
 				"app.kubernetes.io/managed-by": "dokku",
 				"dokku.com/storage-entry":      entry.Name,
 				"dokku.com/purpose":            "storage-exec",
+				storageExecSessionLabel:        sessionID,
 			},
 		},
 		Spec: corev1.PodSpec{

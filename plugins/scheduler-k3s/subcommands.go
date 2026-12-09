@@ -1153,28 +1153,47 @@ func ensureNoUpgradeInProgress(ctx context.Context, clientset KubernetesClient) 
 	return nil
 }
 
+// k3sInstallCheckScript prints present when the k3s binary exists and absent
+// otherwise, so a check can tell an existing install from an ssh or sudo error
+var k3sInstallCheckScript = fmt.Sprintf("if [ -e %s ]; then echo present; else echo absent; fi", k3sBinaryPath)
+
 // ensureK3sNotInstalled checks over ssh, with the same settings the k3s
-// installer uses, that k3s is not already installed on a remote host
+// installer uses, that k3s is not already installed on a remote host. The
+// check decides on the last line of stdout of a successful command, so
+// warnings that sudo or a login profile print do not fail it, and anything
+// else is an ssh or sudo error
 func ensureK3sNotInstalled(ctx context.Context, remoteHost string, allowUnknownHosts bool, run sshRunner) error {
 	result, err := run(ctx, common.SshCommandInput{
-		Command:          "test",
-		Args:             []string{"-e", k3sBinaryPath},
+		Command:          "sh",
+		Args:             []string{"-c", "'" + k3sInstallCheckScript + "'"},
 		AllowUknownHosts: allowUnknownHosts,
 		RemoteHost:       remoteHost,
 		Sudo:             true,
 	})
 	if err == nil && result.ExitCode == 0 {
-		return fmt.Errorf("k3s is already installed on %s. Remove the node it runs with 'dokku scheduler-k3s:cluster:remove', or uninstall k3s there with %s or %s, before adding it again", remoteHost, k3sUninstallScriptPath, k3sAgentUninstallScriptPath)
-	}
-	if result.ExitCode == 1 && strings.TrimSpace(result.Stderr) == "" {
-		return nil
+		switch lastOutputLine(result.Stdout) {
+		case "present":
+			return fmt.Errorf("k3s is already installed on %s. Remove the node it runs with 'dokku scheduler-k3s:cluster:remove', or uninstall k3s there with %s or %s, before adding it again", remoteHost, k3sUninstallScriptPath, k3sAgentUninstallScriptPath)
+		case "absent":
+			return nil
+		}
 	}
 
 	detail := fmt.Sprintf("exit code %d", result.ExitCode)
 	if err != nil && strings.TrimSpace(err.Error()) != "" {
 		detail = strings.TrimSpace(err.Error())
+	} else if stderr := strings.TrimSpace(result.Stderr); stderr != "" {
+		detail = stderr
+	} else if err == nil && result.ExitCode == 0 {
+		detail = fmt.Sprintf("unexpected output %q", strings.TrimSpace(result.Stdout))
 	}
 	return fmt.Errorf("Unable to check for an existing k3s install on %s over ssh: %s", remoteHost, detail)
+}
+
+// lastOutputLine returns the last non-empty line of command output, trimmed
+func lastOutputLine(output string) string {
+	lines := strings.Split(strings.TrimSpace(output), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
 }
 
 // markJoinedNodeInput is the input for markJoinedNode
