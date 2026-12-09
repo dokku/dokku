@@ -238,6 +238,40 @@ func CreateOrUpdateNodeSysctls(ctx context.Context) error {
 	return nil
 }
 
+// joinedNodeNeedsSysctls reports whether a node joining the cluster with a node
+// profile needs the node sysctls DaemonSets reconciled. A profiled node is
+// excluded from the global DaemonSet, so it only receives sysctls once its
+// profile's DaemonSet exists, which is not the case for a profile created after
+// the last reconcile. A node without a profile is covered by the global
+// DaemonSet already.
+func joinedNodeNeedsSysctls(profileName string, scopes []nodeSysctlScope) bool {
+	if profileName == "" {
+		return false
+	}
+
+	for _, scope := range scopes {
+		if scope.ProfileName == profileName {
+			return len(scope.Sysctls) > 0
+		}
+	}
+	return false
+}
+
+// syncJoinedNodeSysctls reconciles the node sysctls DaemonSets when a node
+// that joined the cluster with a node profile needs them
+func syncJoinedNodeSysctls(ctx context.Context, profileName string) error {
+	scopes, err := resolveNodeSysctlScopes()
+	if err != nil {
+		return err
+	}
+	if !joinedNodeNeedsSysctls(profileName, scopes) {
+		return nil
+	}
+
+	common.LogInfo2Quiet("Applying node sysctls")
+	return CreateOrUpdateNodeSysctls(ctx)
+}
+
 // installNodeSysctlsChart installs or upgrades the DaemonSet backing a single scope
 func installNodeSysctlsChart(ctx context.Context, scope nodeSysctlScope) error {
 	chartDir, err := os.MkdirTemp("", "dokku-node-sysctls-chart-")

@@ -1216,6 +1216,10 @@ export INSTALL_K3S_VERSION=%s
 		return err
 	}
 
+	if err := syncJoinedNodeSysctls(ctx, profileName); err != nil {
+		common.LogWarn(fmt.Sprintf("Unable to apply node sysctls to node %s, run 'dokku scheduler-k3s:ensure-charts' to apply them: %v", nodes[0].Name, err))
+	}
+
 	common.LogVerboseQuiet("Done")
 	return nil
 }
@@ -1929,6 +1933,12 @@ func CommandProfilesRemove(profileName string) error {
 	if err := validateStoredNodeProfileName(profileName); err != nil {
 		return err
 	}
+
+	releaseLock, err := acquireClusterLock("scheduler-k3s:profiles:remove")
+	if err != nil {
+		return err
+	}
+	defer releaseLock()
 
 	if err := verifyNodeProfileUnused(context.Background(), profileName); err != nil {
 		return err

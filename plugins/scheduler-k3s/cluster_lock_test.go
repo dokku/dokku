@@ -52,3 +52,25 @@ func TestAcquireFileLockMissingFile(t *testing.T) {
 		t.Fatalf("acquire of a missing lock file returned errFileLockHeld, want an open error")
 	}
 }
+
+func TestCommandProfilesRemoveRefusesWhileLocked(t *testing.T) {
+	t.Setenv("DOKKU_LIB_ROOT", t.TempDir())
+	lockPath := clusterLockPath()
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0755); err != nil {
+		t.Fatalf("unable to create lock directory: %v", err)
+	}
+	if err := os.WriteFile(lockPath, nil, 0644); err != nil {
+		t.Fatalf("unable to create lock file: %v", err)
+	}
+
+	release, err := acquireFileLock(lockPath)
+	if err != nil {
+		t.Fatalf("acquire failed: %v", err)
+	}
+	defer release()
+
+	err = CommandProfilesRemove("edge-workers")
+	if err == nil || !strings.Contains(err.Error(), "scheduler-k3s:profiles:remove") || !strings.Contains(err.Error(), "Another scheduler-k3s command") {
+		t.Errorf("unexpected error: %v", err)
+	}
+}

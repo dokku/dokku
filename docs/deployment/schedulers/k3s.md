@@ -321,7 +321,7 @@ Delete a profile once it’s no longer required.
 dokku scheduler-k3s:profiles:remove edge-workers
 ```
 
-Removal only deletes the stored definition. The command refuses to remove a profile while any node carries its `dokku.com/node-profile` label, listing those nodes, as they would otherwise be excluded from the global [non-namespaced sysctls](#non-namespaced-sysctls) without being covered by any profile. Remove those nodes with `scheduler-k3s:cluster:remove` first. The check is skipped when no kubeconfig exists, such as before `scheduler-k3s:initialize` runs, and the command fails when the Kubernetes API cannot be reached.
+Removal only deletes the stored definition. The command refuses to remove a profile while any node carries its `dokku.com/node-profile` label, listing those nodes, as they would otherwise be excluded from the global [non-namespaced sysctls](#non-namespaced-sysctls) without being covered by any profile. Remove those nodes with `scheduler-k3s:cluster:remove` first. The command holds the same lock as `scheduler-k3s:cluster:add` while it checks and removes the profile, so a node cannot join with the profile in between. The check is skipped when no kubeconfig exists, such as before `scheduler-k3s:initialize` runs, and the command fails when the Kubernetes API cannot be reached.
 
 #### The node profile label
 
@@ -426,7 +426,7 @@ If a re-run is interrupted while the system-upgrade-controller is scaled to 0, t
 kubectl -n system-upgrade scale deploy/system-upgrade-controller --replicas=1
 ```
 
-Only one of `scheduler-k3s:initialize`, `scheduler-k3s:upgrade`, `scheduler-k3s:ensure-charts`, `scheduler-k3s:cluster:add` and `scheduler-k3s:cluster:remove` runs at a time on a Dokku server. Each holds a lock on the `/var/lib/dokku/data/scheduler-k3s/.cluster.lock` file while it runs, and fails right away, without changing anything, when another of them holds it, such as when two upgrades would otherwise delete each other's upgrade Plans and leave nodes cordoned, or when `scheduler-k3s:ensure-charts` would restart the system-upgrade-controller while an upgrade is cleaning up. Wait for the other command to finish, then re-run the command. The lock is released when the command exits, including when it is interrupted, so a stale lock file does not need to be removed by hand. Commands run on another Dokku server pointed at the same cluster are not serialized.
+Only one of `scheduler-k3s:initialize`, `scheduler-k3s:upgrade`, `scheduler-k3s:ensure-charts`, `scheduler-k3s:cluster:add`, `scheduler-k3s:cluster:remove` and `scheduler-k3s:profiles:remove` runs at a time on a Dokku server. Each holds a lock on the `/var/lib/dokku/data/scheduler-k3s/.cluster.lock` file while it runs, and fails right away, without changing anything, when another of them holds it, such as when two upgrades would otherwise delete each other's upgrade Plans and leave nodes cordoned, or when `scheduler-k3s:ensure-charts` would restart the system-upgrade-controller while an upgrade is cleaning up. Wait for the other command to finish, then re-run the command. The lock is released when the command exits, including when it is interrupted, so a stale lock file does not need to be removed by hand. Commands run on another Dokku server pointed at the same cluster are not serialized.
 
 The upgrade uses the following node metadata:
 
@@ -1233,7 +1233,7 @@ Sysctls can also be scoped to a [node profile](#node-profiles) with `--profile`,
 dokku scheduler-k3s:node-sysctls:set --profile edge-workers vm.max_map_count 524288
 ```
 
-A profile scope inherits everything set globally and overrides it on conflict, so each node is covered by exactly one DaemonSet and no two ever write the same value. Note that the server node created by `scheduler-k3s:initialize` never carries a profile label, so only globally-scoped sysctls reach it.
+A profile scope inherits everything set globally and overrides it on conflict, so each node is covered by exactly one DaemonSet and no two ever write the same value. Note that the server node created by `scheduler-k3s:initialize` never carries a profile label, so only globally-scoped sysctls reach it. When `scheduler-k3s:cluster:add` joins a node with a profile, it applies that profile's sysctls, including the ones it inherits, so a node joined with a profile created after the last sysctl change still receives them. If applying them fails, the node is still added and a warning suggests running `scheduler-k3s:ensure-charts`, which applies every scope's sysctls.
 
 A profile created by an older Dokku may carry a name outside the [current rules](#adding-profiles), such as one containing uppercase or longer than 26 characters. Dokku cannot name a helm release after such a profile, so it is skipped with a warning and `node-sysctls:set --profile` refuses it. Recreate the profile under a valid name to give it sysctls; `scheduler-k3s:profiles:remove` still removes the old one.
 

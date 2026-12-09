@@ -449,3 +449,29 @@ func TestFilterNodeSysctlScopes(t *testing.T) {
 		})
 	}
 }
+
+func TestJoinedNodeNeedsSysctls(t *testing.T) {
+	scopes := []nodeSysctlScope{
+		{ReleaseName: getNodeSysctlsReleaseName(""), Sysctls: []Sysctl{{Name: "vm.max_map_count", Value: "262144"}}},
+		{ProfileName: "edge", ReleaseName: getNodeSysctlsReleaseName("edge"), Sysctls: []Sysctl{{Name: "vm.max_map_count", Value: "262144"}}},
+		{ProfileName: "empty", ReleaseName: getNodeSysctlsReleaseName("empty")},
+	}
+
+	cases := []struct {
+		name        string
+		profileName string
+		want        bool
+	}{
+		{name: "a node without a profile is covered by the global DaemonSet", profileName: "", want: false},
+		{name: "a profile inheriting global sysctls needs its DaemonSet", profileName: "edge", want: true},
+		{name: "a profile resolving to no sysctls needs nothing", profileName: "empty", want: false},
+		{name: "an unknown profile needs nothing", profileName: "missing", want: false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := joinedNodeNeedsSysctls(c.profileName, scopes); got != c.want {
+				t.Errorf("joinedNodeNeedsSysctls(%q) = %v, want %v", c.profileName, got, c.want)
+			}
+		})
+	}
+}
