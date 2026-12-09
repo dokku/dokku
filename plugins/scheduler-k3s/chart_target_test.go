@@ -400,6 +400,23 @@ func TestPlanChartInstallsReleaseState(t *testing.T) {
 		}
 	})
 
+	t.Run("an uninstalling newest revision is a preflight error naming the uninstall command", func(t *testing.T) {
+		input := planFixture([]HelmChart{stepped}, "v1.30.0", nil, kubeVersions)
+		input.ReleaseState = func(chart HelmChart) (ReleaseState, error) {
+			return ReleaseState{
+				Latest: Release{Name: "stepped", Namespace: "stepped", Version: "1.2.0", Status: release.StatusUninstalling},
+			}, nil
+		}
+
+		plans, err := planChartInstalls(context.Background(), input)
+		if err == nil || !strings.Contains(err.Error(), "helm -n stepped uninstall stepped") {
+			t.Fatalf("expected the uninstall hint, got %v", err)
+		}
+		if len(plans) != 0 {
+			t.Fatalf("expected no plans, got %+v", plans)
+		}
+	})
+
 	t.Run("a pending newest revision is a preflight error naming the rollback command", func(t *testing.T) {
 		input := planFixture([]HelmChart{stepped}, "v1.30.0", nil, kubeVersions)
 		input.ReleaseState = func(chart HelmChart) (ReleaseState, error) {
@@ -1135,6 +1152,44 @@ func TestChartCache(t *testing.T) {
 	if _, err := load(chart, "2.0.0"); err != nil || len(warnings) != 1 {
 		t.Errorf("a hit after Freeze warned: %v %v", err, warnings)
 	}
+}
+
+func TestRunChartCache(t *testing.T) {
+	t.Run("without a cache, the chart planning loaded is installed without loading it again", func(t *testing.T) {
+		chart := HelmChart{ReleaseName: "cached", ChartPath: "cached", RepoURL: "https://example.com/charts"}
+		calls := 0
+		loader := func(chart HelmChart, version string) (*helmchart.Chart, error) {
+			calls++
+			return fixtureChart(chart.ReleaseName, version, ""), nil
+		}
+
+		cache := runChartCache(nil)
+		if cache != nil {
+			cache.warn = func(message string) {
+				t.Errorf("unexpected warning: %s", message)
+			}
+		}
+		load := cachedChartLoader(cache, loader)
+
+		planned, err := load(chart, "1.0.0")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		installed, err := load(chart, "1.0.0")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if calls != 1 || installed != planned {
+			t.Errorf("install loaded the chart again: calls = %d", calls)
+		}
+	})
+
+	t.Run("a cache that is set is used", func(t *testing.T) {
+		cache := newChartCache()
+		if runChartCache(cache) != cache {
+			t.Errorf("runChartCache did not return the cache it was given")
+		}
+	})
 }
 
 func TestApplyChartCRDsUsesLoadedChart(t *testing.T) {

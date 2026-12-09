@@ -2676,6 +2676,17 @@ func cachedChartLoader(cache *chartCache, load func(chart HelmChart, version str
 	}
 }
 
+// runChartCache returns the chart cache a chart install run loads charts
+// through: cache when it is set, and otherwise a fresh cache that is not
+// frozen, so that the charts planning loads are installed without
+// downloading them again after the run has started changing the cluster
+func runChartCache(cache *chartCache) *chartCache {
+	if cache != nil {
+		return cache
+	}
+	return newChartCache()
+}
+
 // newChartPlanSources builds the lookups chart planning uses, sharing one helm
 // agent per namespace, and loading charts through cache when it is set
 func newChartPlanSources(ctx context.Context, cache *chartCache) chartPlanSources {
@@ -2721,7 +2732,7 @@ func installHelmCharts(ctx context.Context, clientset KubernetesClient, input In
 		return fmt.Errorf("Unable to get the cluster's Kubernetes version: %w", err)
 	}
 
-	sources := newChartPlanSources(ctx, input.ChartCache)
+	sources := newChartPlanSources(ctx, runChartCache(input.ChartCache))
 	planInput := PlanChartInstallsInput{
 		AllowDowngrade:   input.AllowDowngrade,
 		Charts:           HelmCharts,
@@ -2792,11 +2803,7 @@ func installHelmCharts(ctx context.Context, clientset KubernetesClient, input In
 			}
 		}
 
-		var loadChart func(chart HelmChart, version string) (*helmchart.Chart, error)
-		if input.ChartCache != nil {
-			loadChart = sources.LoadChart
-		}
-		if err := installHelmChart(ctx, clientset, plan, loadChart); err != nil {
+		if err := installHelmChart(ctx, clientset, plan, sources.LoadChart); err != nil {
 			return err
 		}
 	}
@@ -2900,7 +2907,8 @@ type replayPendingChartHooksInput struct {
 // but did not finish, once the deployed revision has reached each hook's
 // version. A replay failure stops the run and keeps the entry for the next
 // run, while an entry without a registered hook or deployed revision is
-// dropped with a warning. The hooks of a chart that is disabled or not
+// dropped with a warning, even for a chart whose hooks would otherwise be
+// held. The hooks of a chart that is disabled or not
 // selected by ingress-class are kept without running, and the hooks of a
 // chart named with --charts are dropped, as decided by
 // pendingHookReleaseAction.
@@ -2917,6 +2925,14 @@ func replayPendingChartHooks(ctx context.Context, clientset KubernetesClient, in
 		state, err := input.ReleaseState(chart)
 		if err != nil {
 			return fmt.Errorf("Unable to get release state for %s: %w", chart.ReleaseName, err)
+		}
+
+		if state.Deployed.Name == "" {
+			common.LogWarn(fmt.Sprintf("Dropping pending post-upgrade hooks %s@%s: the release has no deployed revision", chart.ReleaseName, strings.Join(entries, ", ")))
+			if err := input.WritePendingHooks(chart.ReleaseName, nil); err != nil {
+				return err
+			}
+			continue
 		}
 
 		enabledState, err := input.Enabled(chart, state.Deployed)

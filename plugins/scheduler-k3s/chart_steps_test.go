@@ -589,6 +589,30 @@ func TestReplayPendingChartHooksHoldsUnmanagedCharts(t *testing.T) {
 		}
 	})
 
+	t.Run("a disabled chart without a deployed revision drops its hooks", func(t *testing.T) {
+		pending := map[string][]string{"longhorn": {"1.9.2"}, "traefik": {"28.0.0"}}
+		ran := map[string]int{}
+		input := newInput(pending, ran)
+		deployedState := input.ReleaseState
+		input.ReleaseState = func(chart HelmChart) (ReleaseState, error) {
+			if chart.ReleaseName == "longhorn" {
+				return ReleaseState{}, nil
+			}
+			return deployedState(chart)
+		}
+		if err := replayPendingChartHooks(context.Background(), KubernetesClient{}, input); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		want := map[string][]string{"traefik": {"28.0.0"}}
+		if !reflect.DeepEqual(pending, want) {
+			t.Errorf("pending = %v, want %v", pending, want)
+		}
+		if len(ran) != 0 {
+			t.Errorf("ran = %v, want no hooks run", ran)
+		}
+	})
+
 	t.Run("a chart named with --charts drops its hooks", func(t *testing.T) {
 		pending := map[string][]string{"longhorn": {"1.9.2"}, "traefik": {"28.0.0"}}
 		ran := map[string]int{}

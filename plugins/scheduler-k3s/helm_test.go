@@ -467,6 +467,12 @@ func TestReleaseStateFromRevisions(t *testing.T) {
 			wantPending: true,
 		},
 		{
+			name:        "interrupted uninstall is pending without a deployed revision",
+			revisions:   []Release{revision(1, "1.0.0", release.StatusSuperseded), revision(2, "1.1.0", release.StatusUninstalling)},
+			wantLatest:  "1.1.0",
+			wantPending: true,
+		},
+		{
 			name:         "interrupted upgrade is pending",
 			revisions:    []Release{revision(1, "1.0.0", release.StatusDeployed), revision(2, "1.1.0", release.StatusPendingUpgrade)},
 			wantDeployed: "1.0.0",
@@ -505,6 +511,7 @@ func TestPendingReleaseHint(t *testing.T) {
 		{status: release.StatusPendingUpgrade, want: "helm -n traefik rollback traefik"},
 		{status: release.StatusPendingRollback, want: "helm -n traefik rollback traefik"},
 		{status: release.StatusPendingInstall, want: "helm -n traefik uninstall traefik"},
+		{status: release.StatusUninstalling, want: "helm -n traefik uninstall traefik"},
 	}
 
 	for _, tc := range cases {

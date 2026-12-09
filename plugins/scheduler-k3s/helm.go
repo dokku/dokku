@@ -423,9 +423,10 @@ func (s ReleaseState) LatestFailed() bool {
 }
 
 // LatestPending reports whether the newest revision of the release is left
-// pending, as an interrupted helm operation leaves it
+// pending or uninstalling, as an interrupted helm operation leaves it. Helm
+// refuses to upgrade a release in either state.
 func (s ReleaseState) LatestPending() bool {
-	return s.Latest.Name != "" && s.Latest.Status.IsPending()
+	return s.Latest.Name != "" && (s.Latest.Status.IsPending() || s.Latest.Status == release.StatusUninstalling)
 }
 
 // releaseStateFromRevisions builds the state of a release from its revisions,
@@ -487,12 +488,12 @@ func (h *HelmAgent) DeployedRevision(releaseName string) (Release, error) {
 }
 
 // pendingReleaseHint explains how to clear a release left pending by an
-// interrupted helm operation. A pending install is uninstalled, as it has no
-// deployed revision to return to, while a pending upgrade or rollback is
-// rolled back.
+// interrupted helm operation. A pending install or an interrupted uninstall
+// is uninstalled, as it has no deployed revision to return to, while a
+// pending upgrade or rollback is rolled back.
 func pendingReleaseHint(revision Release) string {
 	command := fmt.Sprintf("helm -n %s rollback %s", revision.Namespace, revision.Name)
-	if revision.Status == release.StatusPendingInstall {
+	if revision.Status == release.StatusPendingInstall || revision.Status == release.StatusUninstalling {
 		command = fmt.Sprintf("helm -n %s uninstall %s", revision.Namespace, revision.Name)
 	}
 
