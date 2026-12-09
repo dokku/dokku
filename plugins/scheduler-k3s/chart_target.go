@@ -127,6 +127,12 @@ type ChartInstallPlan struct {
 	// the release has no deployed revision
 	InstalledRevision Release
 
+	// PreflightAfterReplay is whether the hook preflights run after the
+	// chart's pending post-upgrade hooks are replayed rather than while the
+	// chart is planned, as a replay that has yet to run, such as a wait for
+	// the chart to finish its own upgrade, would make them fail
+	PreflightAfterReplay bool
+
 	// ReplacesChart is the ingress chart not selected by ingress-class whose
 	// release is uninstalled right before this chart is installed, when set
 	ReplacesChart *HelmChart
@@ -204,6 +210,9 @@ type PlanChartInstallsInput struct {
 
 	// Log receives the decision made for each chart
 	Log func(chart HelmChart, decision ChartInstallDecision)
+
+	// PendingHooks returns the pending post-upgrade hooks of a release, when set
+	PendingHooks func(releaseName string) ([]string, error)
 
 	// ReleaseState returns the deployed and newest revisions of a chart's release
 	ReleaseState func(chart HelmChart) (ReleaseState, error)
@@ -559,9 +568,17 @@ func planChartInstall(ctx context.Context, input PlanChartInstallsInput, chart H
 		}
 	}
 
+	if !input.SkipLiveChecks && input.PendingHooks != nil && !slices.Contains(input.ForceChartNames, chart.ReleaseName) {
+		entries, err := input.PendingHooks(chart.ReleaseName)
+		if err != nil {
+			return nil, err
+		}
+		plan.PreflightAfterReplay = pendingHookReplayDue(chart.ReleaseName, entries, ChartHooks, deployed)
+	}
+
 	errs := []error{}
 	for _, hook := range hooks {
-		if hook.Preflight == nil || input.SkipLiveChecks {
+		if hook.Preflight == nil || input.SkipLiveChecks || plan.PreflightAfterReplay {
 			continue
 		}
 		if err := hook.Preflight(ctx, input.Clientset, chart, deployed); err != nil {

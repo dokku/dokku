@@ -146,6 +146,31 @@ func TestFailedReleaseIsNotInstalled(t *testing.T) {
 	}
 }
 
+func TestFailedRollbackReleaseStaysInstalled(t *testing.T) {
+	chart := HelmChart{ReleaseName: "longhorn", DefaultEnabled: false}
+	state := releaseStateFromRevisions([]Release{
+		{Name: "longhorn", Revision: 1, Status: release.StatusSuperseded, Version: "1.11.2"},
+		{Name: "longhorn", Revision: 2, Status: release.StatusFailed, Version: "1.12.2"},
+		{Name: "longhorn", Revision: 3, Status: release.StatusFailed, Version: "1.11.2"},
+	})
+
+	enabled, err := resolveChartEnabled(chart, "", state.Deployed.Name != "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !enabled.Enabled || enabled.Source != ChartEnabledSourceInstalled {
+		t.Errorf("a release whose rollback failed must stay installed, got %+v", enabled)
+	}
+
+	hooks, err := selectChartHooks("longhorn", state.Deployed.Version, "1.12.2")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(hooks) != 1 || hooks[0].TargetVersion != "1.12.2" {
+		t.Errorf("expected the 1.12.2 step hook from the superseded revision, got %v", versionsOf(hooks))
+	}
+}
+
 func TestChartReportEnabledState(t *testing.T) {
 	traefik := HelmChart{ReleaseName: "traefik", ChartPath: "traefik", DefaultEnabled: true}
 	nginx := HelmChart{ReleaseName: "ingress-nginx", ChartPath: "ingress-nginx", DefaultEnabled: true}

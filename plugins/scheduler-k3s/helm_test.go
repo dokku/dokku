@@ -454,6 +454,19 @@ func TestReleaseStateFromRevisions(t *testing.T) {
 			wantPending: false,
 		},
 		{
+			name:         "failed rollback falls back to the newest superseded revision",
+			revisions:    []Release{revision(1, "1.0.0", release.StatusSuperseded), revision(2, "1.1.0", release.StatusFailed), revision(3, "1.0.0", release.StatusFailed)},
+			wantDeployed: "1.0.0",
+			wantLatest:   "1.0.0",
+			wantFailed:   true,
+		},
+		{
+			name:        "superseded revisions under a pending revision are not deployed",
+			revisions:   []Release{revision(1, "1.0.0", release.StatusSuperseded), revision(2, "1.1.0", release.StatusPendingRollback)},
+			wantLatest:  "1.1.0",
+			wantPending: true,
+		},
+		{
 			name:         "interrupted upgrade is pending",
 			revisions:    []Release{revision(1, "1.0.0", release.StatusDeployed), revision(2, "1.1.0", release.StatusPendingUpgrade)},
 			wantDeployed: "1.0.0",

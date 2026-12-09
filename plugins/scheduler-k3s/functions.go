@@ -2648,6 +2648,9 @@ type chartPlanSources struct {
 	// LoadChart downloads a chart at a version without installing it
 	LoadChart func(chart HelmChart, version string) (*helmchart.Chart, error)
 
+	// PendingHooks returns the pending post-upgrade hooks of a release
+	PendingHooks func(releaseName string) ([]string, error)
+
 	// ReleaseState returns the deployed and newest revisions of a chart's release
 	ReleaseState func(chart HelmChart) (ReleaseState, error)
 }
@@ -2692,8 +2695,9 @@ func newChartPlanSources(ctx context.Context, cache *chartCache) chartPlanSource
 	}
 
 	return chartPlanSources{
-		Enabled:   chartEnabled,
-		LoadChart: cachedChartLoader(cache, remoteChartLoader(ctx)),
+		Enabled:      chartEnabled,
+		LoadChart:    cachedChartLoader(cache, remoteChartLoader(ctx)),
+		PendingHooks: readChartPendingHooks,
 		ReleaseState: func(chart HelmChart) (ReleaseState, error) {
 			helmAgent, err := helmAgentFor(chart.Namespace)
 			if err != nil {
@@ -2708,7 +2712,8 @@ func newChartPlanSources(ctx context.Context, cache *chartCache) chartPlanSource
 // Preflight runs against the whole chart list before the cluster is changed,
 // so a chart that cannot be installed stops the run before any chart moves.
 // Post-upgrade hooks left pending by an earlier run are replayed after
-// preflight passes and before any chart is installed. The ingress chart that
+// preflight passes and before any chart is installed, and the hook preflights
+// of a chart with such a hook run right after the replay. The ingress chart that
 // ingress-class does not select is uninstalled once the selected one is
 // deployed, even when the selected chart is already at its target.
 func installHelmCharts(ctx context.Context, clientset KubernetesClient, input InstallHelmChartsInput) error {
@@ -2730,6 +2735,7 @@ func installHelmCharts(ctx context.Context, clientset KubernetesClient, input In
 		ForceInstall:     input.ForceInstall,
 		IngressClass:     input.IngressClass,
 		LoadChart:        sources.LoadChart,
+		PendingHooks:     sources.PendingHooks,
 		ReleaseState:     sources.ReleaseState,
 		Values:           chartValues,
 		Log: func(chart HelmChart, decision ChartInstallDecision) {
@@ -2755,8 +2761,23 @@ func installHelmCharts(ctx context.Context, clientset KubernetesClient, input In
 		return fmt.Errorf("Chart preflight failed:\n%w", err)
 	}
 
-	if err := replayPendingChartHooks(ctx, clientset, sources.ReleaseState); err != nil {
+	err = replayPendingChartHooks(ctx, clientset, replayPendingChartHooksInput{
+		Charts:            HelmCharts,
+		Enabled:           sources.Enabled,
+		ForceChartNames:   input.ForceChartNames,
+		ForceInstall:      input.ForceInstall,
+		Hooks:             ChartHooks,
+		IngressClass:      input.IngressClass,
+		ReadPendingHooks:  sources.PendingHooks,
+		ReleaseState:      sources.ReleaseState,
+		WritePendingHooks: writeChartPendingHooks,
+	})
+	if err != nil {
 		return err
+	}
+
+	if err := runDeferredChartPreflights(ctx, clientset, plans); err != nil {
+		return fmt.Errorf("Chart preflight failed:\n%w", err)
 	}
 
 	if replacement != nil {
@@ -2844,29 +2865,83 @@ func waitForLoadBalancersGone(ctx context.Context, clientset KubernetesClient, n
 	return nil
 }
 
+// replayPendingChartHooksInput is the input for replayPendingChartHooks
+type replayPendingChartHooksInput struct {
+	// Charts are the charts whose pending hooks are considered, in order
+	Charts []HelmChart
+
+	// Enabled returns whether a chart is enabled, given its deployed revision
+	Enabled func(chart HelmChart, deployedRevision Release) (ChartEnabledState, error)
+
+	// ForceChartNames are the release names named with --charts, whose
+	// pending hooks are dropped
+	ForceChartNames []string
+
+	// ForceInstall is whether every chart is forced, which drops the pending
+	// hooks of charts that are disabled or not selected by ingress-class
+	ForceInstall bool
+
+	// Hooks are the registered chart hooks, keyed by release name
+	Hooks map[string][]ChartHook
+
+	// IngressClass is the ingress class configured for the cluster
+	IngressClass string
+
+	// ReadPendingHooks returns the pending post-upgrade hooks of a release
+	ReadPendingHooks func(releaseName string) ([]string, error)
+
+	// ReleaseState returns the deployed and newest revisions of a chart's release
+	ReleaseState func(chart HelmChart) (ReleaseState, error)
+
+	// WritePendingHooks stores the pending post-upgrade hooks of a release
+	WritePendingHooks func(releaseName string, entries []string) error
+}
+
 // replayPendingChartHooks runs the post-upgrade hooks an earlier run recorded
 // but did not finish, once the deployed revision has reached each hook's
 // version. A replay failure stops the run and keeps the entry for the next
 // run, while an entry without a registered hook or deployed revision is
-// dropped with a warning.
-func replayPendingChartHooks(ctx context.Context, clientset KubernetesClient, releaseState func(chart HelmChart) (ReleaseState, error)) error {
-	for _, chart := range HelmCharts {
-		entries, err := common.PropertyListGet("scheduler-k3s", "--global", chartPendingHooksProperty(chart.ReleaseName))
+// dropped with a warning. The hooks of a chart that is disabled or not
+// selected by ingress-class are kept without running, and the hooks of a
+// chart named with --charts are dropped, as decided by
+// pendingHookReleaseAction.
+func replayPendingChartHooks(ctx context.Context, clientset KubernetesClient, input replayPendingChartHooksInput) error {
+	for _, chart := range input.Charts {
+		entries, err := input.ReadPendingHooks(chart.ReleaseName)
 		if err != nil {
-			return fmt.Errorf("Unable to read pending hooks for %s: %w", chart.ReleaseName, err)
+			return err
 		}
 		if len(entries) == 0 {
 			continue
 		}
 
-		state, err := releaseState(chart)
+		state, err := input.ReleaseState(chart)
 		if err != nil {
 			return fmt.Errorf("Unable to get release state for %s: %w", chart.ReleaseName, err)
 		}
 
+		enabledState, err := input.Enabled(chart, state.Deployed)
+		if err != nil {
+			return err
+		}
+
+		named := slices.Contains(input.ForceChartNames, chart.ReleaseName)
+		action, reason := pendingHookReleaseAction(named, input.ForceInstall, enabledState.Enabled, chartSelectedByIngressClass(chart, input.IngressClass))
+		switch action {
+		case PendingHookDrop:
+			common.LogWarn(fmt.Sprintf("Dropping pending post-upgrade hooks %s@%s: %s", chart.ReleaseName, strings.Join(entries, ", "), reason))
+			if err := input.WritePendingHooks(chart.ReleaseName, nil); err != nil {
+				return err
+			}
+			continue
+		case PendingHookHold:
+			common.LogWarn(fmt.Sprintf("Keeping pending post-upgrade hooks %s@%s without running them, as %s. Pass '--charts %s' to scheduler-k3s:ensure-charts to drop them", chart.ReleaseName, strings.Join(entries, ", "), reason, chart.ReleaseName))
+			continue
+		}
+
 		decisions := pendingHookActions(
 			map[string][]string{chart.ReleaseName: entries},
-			ChartHooks,
+			input.Hooks,
 			map[string]Release{chart.ReleaseName: state.Deployed},
 		)
 
@@ -2891,7 +2966,7 @@ func replayPendingChartHooks(ctx context.Context, clientset KubernetesClient, re
 			}
 		}
 
-		if err := writeChartPendingHooks(chart.ReleaseName, updatePendingHooks(entries, results)); err != nil {
+		if err := input.WritePendingHooks(chart.ReleaseName, updatePendingHooks(entries, results)); err != nil {
 			return err
 		}
 		if replayErr != nil {
@@ -2899,6 +2974,36 @@ func replayPendingChartHooks(ctx context.Context, clientset KubernetesClient, re
 		}
 	}
 	return nil
+}
+
+// readChartPendingHooks returns the pending post-upgrade hooks of a release
+func readChartPendingHooks(releaseName string) ([]string, error) {
+	entries, err := common.PropertyListGet("scheduler-k3s", "--global", chartPendingHooksProperty(releaseName))
+	if err != nil {
+		return nil, fmt.Errorf("Unable to read pending hooks for %s: %w", releaseName, err)
+	}
+	return entries, nil
+}
+
+// runDeferredChartPreflights runs the hook preflights that planning left for
+// after the pending post-upgrade hooks are replayed, returning every failure
+// together
+func runDeferredChartPreflights(ctx context.Context, clientset KubernetesClient, plans []ChartInstallPlan) error {
+	errs := []error{}
+	for _, plan := range plans {
+		if !plan.PreflightAfterReplay {
+			continue
+		}
+		for _, hook := range plan.Hooks {
+			if hook.Preflight == nil {
+				continue
+			}
+			if err := hook.Preflight(ctx, clientset, plan.Chart, plan.InstalledRevision); err != nil {
+				errs = append(errs, fmt.Errorf("Preflight check for %s@%s failed: %w", plan.Chart.ReleaseName, hook.TargetVersion, err))
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // writeChartPendingHooks stores the pending post-upgrade hooks of a release,

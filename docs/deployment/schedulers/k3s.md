@@ -1430,7 +1430,7 @@ The `scheduler-k3s:ensure-charts` command upgrades an installed release that is 
 dokku scheduler-k3s:ensure-charts --charts traefik --allow-downgrade
 ```
 
-A release counts as installed only when it has a deployed revision. When the newest revision of a release failed, such as after a timed out upgrade, the chart is upgraded from its last deployed version and reinstalled even when that version is the selected version, so re-running `scheduler-k3s:ensure-charts` resumes a run that stopped partway through.
+A release counts as installed only when it has a deployed revision. When the newest revision of a release failed, such as after a timed out upgrade, the chart is upgraded from its last deployed version and reinstalled even when that version is the selected version, so re-running `scheduler-k3s:ensure-charts` resumes a run that stopped partway through. A failed `helm rollback` leaves no deployed revision, as it marks the last working revision `superseded` and the rollback itself `failed`. When the newest revision failed and none is deployed, the newest `superseded` revision counts as the deployed one, so the chart stays installed and is upgraded from that version.
 
 Before any chart is changed, the command also loads every chart version it will install and checks the merged chart values, including chart overrides, against the schema the chart ships, so a value the chart rejects fails the command before anything is installed.
 
@@ -1602,7 +1602,7 @@ Helm creates the CRDs shipped with a chart when the chart is first installed, bu
 
 The manifests applied by `scheduler-k3s:initialize` and `scheduler-k3s:ensure-charts` may also have callbacks that run before they are applied, for changes `kubectl apply` cannot make, such as replacing a resource whose fields are immutable.
 
-These callbacks are not user-configurable. Failures during a callback or its surrounding upgrade abort the run, and a subsequent `scheduler-k3s:ensure-charts` resumes from the current state. Post-upgrade callbacks are recorded before the upgrade they follow, and a callback that did not succeed, such as one that failed after its upgrade completed, is retried by the next `scheduler-k3s:ensure-charts` run before any chart is installed.
+These callbacks are not user-configurable. Failures during a callback or its surrounding upgrade abort the run, and a subsequent `scheduler-k3s:ensure-charts` resumes from the current state. Post-upgrade callbacks are recorded before the upgrade they follow, and a callback that did not succeed, such as one that failed after its upgrade completed, is retried by the next `scheduler-k3s:ensure-charts` run before any chart is installed. Checks that would otherwise run before any chart is changed, such as the Longhorn CRD check, run right after that retry for a chart that has one, as the retried callback may be what they depend on. The callbacks of a chart that is disabled, or that the `ingress-class` property does not select, are kept without being retried, and a warning names them on every run. They are retried once the chart is enabled again. Pass `--charts <chart>` to `scheduler-k3s:ensure-charts` to drop the recorded callbacks of that chart, such as one that keeps failing, without running them. `--force` drops the recorded callbacks of disabled and unselected charts, and still retries those of every other chart.
 
 ## Scheduler Interface
 

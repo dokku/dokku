@@ -2130,6 +2130,7 @@ func (r *k3sUpgradeRun) checkSteps(ctx context.Context, nodeVersions []NodeVersi
 		Enabled:      sources.Enabled,
 		IngressClass: r.ingressClass,
 		LoadChart:    sources.LoadChart,
+		PendingHooks: sources.PendingHooks,
 		ReleaseState: sources.ReleaseState,
 		Values:       chartValues,
 	}, append([]string{lowest}, steps...))

@@ -256,6 +256,50 @@ func pendingHookActions(entries map[string][]string, registered map[string][]Cha
 	return decisions
 }
 
+// pendingHookReleaseAction decides what happens to every pending post-upgrade
+// hook of a release before each hook is considered on its own. The hooks of a
+// chart named with --charts are dropped, so that a hook that keeps failing can
+// be cleared. The hooks of a chart that is disabled, or that ingress-class
+// does not select, are held, as dokku does not manage that release, unless
+// every chart is forced, which drops them. An empty action leaves each hook to
+// pendingHookActions, and the reason explains a hold or a drop.
+func pendingHookReleaseAction(named bool, forceAll bool, enabled bool, selected bool) (PendingHookAction, string) {
+	if named {
+		return PendingHookDrop, "the chart is named with --charts"
+	}
+
+	reason := ""
+	switch {
+	case !enabled:
+		reason = "the chart is disabled"
+	case !selected:
+		reason = "ingress-class does not select the chart"
+	default:
+		return "", ""
+	}
+
+	if forceAll {
+		return PendingHookDrop, reason + " and every chart is forced"
+	}
+	return PendingHookHold, reason
+}
+
+// pendingHookReplayDue reports whether any pending post-upgrade hook of a
+// release is replayed now, given its deployed revision
+func pendingHookReplayDue(releaseName string, entries []string, registered map[string][]ChartHook, deployed Release) bool {
+	decisions := pendingHookActions(
+		map[string][]string{releaseName: entries},
+		registered,
+		map[string]Release{releaseName: deployed},
+	)
+	for _, decision := range decisions {
+		if decision.Action == PendingHookReplay {
+			return true
+		}
+	}
+	return false
+}
+
 // findPostUpgradeHook returns the registered hook with a PostUpgrade func at version
 func findPostUpgradeHook(hooks []ChartHook, version string) (ChartHook, bool) {
 	for _, hook := range hooks {

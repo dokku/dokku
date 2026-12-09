@@ -541,6 +541,74 @@ func TestPlanChartInstallsRunsHookPreflight(t *testing.T) {
 	}
 }
 
+func TestPlanChartInstallsDefersPreflightUntilReplay(t *testing.T) {
+	previous := ChartHooks
+	t.Cleanup(func() { ChartHooks = previous })
+
+	calls := 0
+	noop := func(context.Context, KubernetesClient, HelmChart, Release) error { return nil }
+	ChartHooks = map[string][]ChartHook{
+		"checked": {
+			{TargetVersion: "1.1.0", PostUpgrade: noop},
+			{
+				TargetVersion: "1.2.0",
+				Preflight: func(ctx context.Context, clientset KubernetesClient, chart HelmChart, installedRevision Release) error {
+					calls++
+					return errors.New("not migrated")
+				},
+			},
+		},
+	}
+	chart := HelmChart{ReleaseName: "checked", ChartPath: "checked", Version: "1.2.0", DefaultEnabled: true}
+	newInput := func(pending []string) PlanChartInstallsInput {
+		input := planFixture([]HelmChart{chart}, "v1.30.0", map[string]Release{"checked": {Name: "checked", Version: "1.1.0"}}, nil)
+		input.PendingHooks = func(releaseName string) ([]string, error) {
+			return pending, nil
+		}
+		return input
+	}
+
+	t.Run("a pending replay at the deployed version defers the preflight", func(t *testing.T) {
+		calls = 0
+		plans, err := planChartInstalls(context.Background(), newInput([]string{"1.1.0"}))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if calls != 0 {
+			t.Errorf("expected no preflight while planning, ran %d times", calls)
+		}
+		if len(plans) != 1 || !plans[0].PreflightAfterReplay {
+			t.Fatalf("expected a plan with its preflight after the replay, got %+v", plans)
+		}
+
+		err = runDeferredChartPreflights(context.Background(), KubernetesClient{}, plans)
+		if err == nil || !strings.Contains(err.Error(), "not migrated") {
+			t.Fatalf("expected the deferred preflight error, got %v", err)
+		}
+		if calls != 1 {
+			t.Errorf("expected the deferred preflight to run once, ran %d times", calls)
+		}
+	})
+
+	t.Run("a held pending hook above the deployed version keeps the preflight", func(t *testing.T) {
+		calls = 0
+		_, err := planChartInstalls(context.Background(), newInput([]string{"1.2.0"}))
+		if err == nil || !strings.Contains(err.Error(), "not migrated") {
+			t.Fatalf("expected the preflight error, got %v", err)
+		}
+	})
+
+	t.Run("a chart named with --charts drops its hooks and keeps the preflight", func(t *testing.T) {
+		calls = 0
+		input := newInput([]string{"1.1.0"})
+		input.ForceChartNames = []string{"checked"}
+		_, err := planChartInstalls(context.Background(), input)
+		if err == nil || !strings.Contains(err.Error(), "not migrated") {
+			t.Fatalf("expected the preflight error, got %v", err)
+		}
+	})
+}
+
 func TestPlanChartInstallsRequirements(t *testing.T) {
 	base := HelmChart{ReleaseName: "base", ChartPath: "base", Version: "1.0.0", DefaultEnabled: true}
 	dependent := HelmChart{ReleaseName: "dependent", ChartPath: "dependent", Version: "1.0.0", DefaultEnabled: true, Requires: []string{"base"}}

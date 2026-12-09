@@ -407,8 +407,9 @@ func (h *HelmAgent) InstallChart(ctx context.Context, input ChartInput) error {
 
 // ReleaseState is the state of a helm release as seen by chart planning
 type ReleaseState struct {
-	// Deployed is the newest revision with status deployed, empty when the
-	// release has no deployed revision
+	// Deployed is the newest revision with status deployed, or the newest
+	// superseded revision when none is deployed and the newest revision
+	// failed, empty when the release has no such revision
 	Deployed Release
 
 	// Latest is the newest revision of any status, empty when the release
@@ -428,7 +429,11 @@ func (s ReleaseState) LatestPending() bool {
 }
 
 // releaseStateFromRevisions builds the state of a release from its revisions,
-// sorted ascending by revision
+// sorted ascending by revision. When no revision is deployed and the newest
+// one failed, such as after a failed helm rollback, which marks the last good
+// revision superseded, the newest superseded revision counts as deployed, as
+// it is what the cluster last ran successfully and helm upgrades the release
+// from there.
 func releaseStateFromRevisions(revisions []Release) ReleaseState {
 	state := ReleaseState{}
 	if len(revisions) == 0 {
@@ -438,6 +443,17 @@ func releaseStateFromRevisions(revisions []Release) ReleaseState {
 	state.Latest = revisions[len(revisions)-1]
 	for i := len(revisions) - 1; i >= 0; i-- {
 		if revisions[i].Status == release.StatusDeployed {
+			state.Deployed = revisions[i]
+			return state
+		}
+	}
+
+	if !state.LatestFailed() {
+		return state
+	}
+
+	for i := len(revisions) - 1; i >= 0; i-- {
+		if revisions[i].Status == release.StatusSuperseded {
 			state.Deployed = revisions[i]
 			break
 		}
@@ -457,9 +473,10 @@ func (h *HelmAgent) ReleaseState(releaseName string) (ReleaseState, error) {
 	return releaseStateFromRevisions(revisions), nil
 }
 
-// DeployedRevision returns the newest revision of a release with status
-// deployed, or an empty Release when there is none. A failed or pending
-// revision is not serving, so it does not count as installed.
+// DeployedRevision returns the deployed revision of a release as
+// releaseStateFromRevisions decides it, or an empty Release when there is
+// none. A failed or pending revision is not serving, so it does not count as
+// installed.
 func (h *HelmAgent) DeployedRevision(releaseName string) (Release, error) {
 	state, err := h.ReleaseState(releaseName)
 	if err != nil {

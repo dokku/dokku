@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
+
+	"helm.sh/helm/v3/pkg/release"
 
 	rbacv1 "k8s.io/api/rbac/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
@@ -495,4 +498,140 @@ func TestChartStepValuesMapsCertManagerInstallCRDs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPendingHookReleaseAction(t *testing.T) {
+	cases := []struct {
+		name       string
+		named      bool
+		forceAll   bool
+		enabled    bool
+		selected   bool
+		wantAction PendingHookAction
+	}{
+		{name: "a managed chart decides per hook", enabled: true, selected: true, wantAction: ""},
+		{name: "a managed chart forced with every chart decides per hook", forceAll: true, enabled: true, selected: true, wantAction: ""},
+		{name: "a disabled chart is held", enabled: false, selected: true, wantAction: PendingHookHold},
+		{name: "an unselected ingress chart is held", enabled: true, selected: false, wantAction: PendingHookHold},
+		{name: "a disabled chart is dropped when every chart is forced", forceAll: true, enabled: false, selected: true, wantAction: PendingHookDrop},
+		{name: "a named chart is dropped", named: true, enabled: true, selected: true, wantAction: PendingHookDrop},
+		{name: "a named disabled chart is dropped", named: true, enabled: false, selected: true, wantAction: PendingHookDrop},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			action, reason := pendingHookReleaseAction(tc.named, tc.forceAll, tc.enabled, tc.selected)
+			if action != tc.wantAction {
+				t.Errorf("action = %q, want %q", action, tc.wantAction)
+			}
+			if (reason != "") != (tc.wantAction != "") {
+				t.Errorf("reason = %q for action %q", reason, action)
+			}
+		})
+	}
+}
+
+func TestReplayPendingChartHooksHoldsUnmanagedCharts(t *testing.T) {
+	longhorn := HelmChart{ReleaseName: "longhorn", ChartPath: "longhorn"}
+	traefik := HelmChart{ReleaseName: "traefik", ChartPath: "traefik"}
+	certManager := HelmChart{ReleaseName: "cert-manager", ChartPath: "cert-manager"}
+
+	newInput := func(pending map[string][]string, ran map[string]int) replayPendingChartHooksInput {
+		hook := func(releaseName string, err error) ChartHookFunc {
+			return func(context.Context, KubernetesClient, HelmChart, Release) error {
+				ran[releaseName]++
+				return err
+			}
+		}
+		return replayPendingChartHooksInput{
+			Charts: []HelmChart{longhorn, traefik, certManager},
+			Enabled: func(chart HelmChart, deployedRevision Release) (ChartEnabledState, error) {
+				return ChartEnabledState{Enabled: chart.ReleaseName != "longhorn", Source: ChartEnabledSourceProperty}, nil
+			},
+			Hooks: map[string][]ChartHook{
+				"longhorn":     {{TargetVersion: "1.9.2", PostUpgrade: hook("longhorn", errors.New("timed out"))}},
+				"traefik":      {{TargetVersion: "28.0.0", PostUpgrade: hook("traefik", errors.New("timed out"))}},
+				"cert-manager": {{TargetVersion: "1.15.0", PostUpgrade: hook("cert-manager", nil)}},
+			},
+			IngressClass: "nginx",
+			ReadPendingHooks: func(releaseName string) ([]string, error) {
+				return pending[releaseName], nil
+			},
+			ReleaseState: func(chart HelmChart) (ReleaseState, error) {
+				versions := map[string]string{"longhorn": "1.9.2", "traefik": "28.0.0", "cert-manager": "1.15.0"}
+				revision := Release{Name: chart.ReleaseName, Version: versions[chart.ReleaseName], Status: release.StatusDeployed}
+				return ReleaseState{Deployed: revision, Latest: revision}, nil
+			},
+			WritePendingHooks: func(releaseName string, entries []string) error {
+				if len(entries) == 0 {
+					delete(pending, releaseName)
+					return nil
+				}
+				pending[releaseName] = entries
+				return nil
+			},
+		}
+	}
+
+	t.Run("disabled and unselected charts are held", func(t *testing.T) {
+		pending := map[string][]string{"longhorn": {"1.9.2"}, "traefik": {"28.0.0"}, "cert-manager": {"1.15.0"}}
+		ran := map[string]int{}
+		if err := replayPendingChartHooks(context.Background(), KubernetesClient{}, newInput(pending, ran)); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		want := map[string][]string{"longhorn": {"1.9.2"}, "traefik": {"28.0.0"}}
+		if !reflect.DeepEqual(pending, want) {
+			t.Errorf("pending = %v, want %v", pending, want)
+		}
+		if !reflect.DeepEqual(ran, map[string]int{"cert-manager": 1}) {
+			t.Errorf("ran = %v, want only cert-manager", ran)
+		}
+	})
+
+	t.Run("a chart named with --charts drops its hooks", func(t *testing.T) {
+		pending := map[string][]string{"longhorn": {"1.9.2"}, "traefik": {"28.0.0"}}
+		ran := map[string]int{}
+		input := newInput(pending, ran)
+		input.ForceChartNames = []string{"longhorn"}
+		if err := replayPendingChartHooks(context.Background(), KubernetesClient{}, input); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		want := map[string][]string{"traefik": {"28.0.0"}}
+		if !reflect.DeepEqual(pending, want) {
+			t.Errorf("pending = %v, want %v", pending, want)
+		}
+		if len(ran) != 0 {
+			t.Errorf("ran = %v, want nothing", ran)
+		}
+	})
+
+	t.Run("forcing every chart drops the hooks of unmanaged charts", func(t *testing.T) {
+		pending := map[string][]string{"longhorn": {"1.9.2"}, "traefik": {"28.0.0"}}
+		ran := map[string]int{}
+		input := newInput(pending, ran)
+		input.ForceInstall = true
+		if err := replayPendingChartHooks(context.Background(), KubernetesClient{}, input); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		if len(pending) != 0 || len(ran) != 0 {
+			t.Errorf("pending = %v, ran = %v, want both empty", pending, ran)
+		}
+	})
+
+	t.Run("a failed replay of a managed chart stops the run and keeps the entry", func(t *testing.T) {
+		pending := map[string][]string{"traefik": {"28.0.0"}}
+		ran := map[string]int{}
+		input := newInput(pending, ran)
+		input.IngressClass = "traefik"
+		err := replayPendingChartHooks(context.Background(), KubernetesClient{}, input)
+		if err == nil || !strings.Contains(err.Error(), "timed out") {
+			t.Fatalf("expected the replay error, got %v", err)
+		}
+		if !reflect.DeepEqual(pending, map[string][]string{"traefik": {"28.0.0"}}) {
+			t.Errorf("pending = %v", pending)
+		}
+	})
 }
