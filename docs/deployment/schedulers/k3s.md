@@ -422,7 +422,7 @@ If a re-run is interrupted while the system-upgrade-controller is scaled to 0, t
 kubectl -n system-upgrade scale deploy/system-upgrade-controller --replicas=1
 ```
 
-Do not run `scheduler-k3s:ensure-charts` while `scheduler-k3s:upgrade` is cleaning up after an earlier upgrade, as it restarts the system-upgrade-controller, which stops the upgrade with an error.
+Only one of `scheduler-k3s:initialize`, `scheduler-k3s:upgrade`, `scheduler-k3s:ensure-charts`, `scheduler-k3s:cluster:add` and `scheduler-k3s:cluster:remove` runs at a time on a Dokku server. Each holds a lock on the `/var/lib/dokku/data/scheduler-k3s/.cluster.lock` file while it runs, and fails right away, without changing anything, when another of them holds it, such as when two upgrades would otherwise delete each other's upgrade Plans and leave nodes cordoned, or when `scheduler-k3s:ensure-charts` would restart the system-upgrade-controller while an upgrade is cleaning up. Wait for the other command to finish, then re-run the command. The lock is released when the command exits, including when it is interrupted, so a stale lock file does not need to be removed by hand. Commands run on another Dokku server pointed at the same cluster are not serialized.
 
 The upgrade uses the following node metadata:
 

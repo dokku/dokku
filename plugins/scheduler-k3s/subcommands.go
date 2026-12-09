@@ -426,6 +426,12 @@ func CommandInitialize(input InitializeInput) error {
 		return fmt.Errorf("k3s already installed, cannot re-initialize k3s")
 	}
 
+	releaseLock, err := acquireClusterLock("scheduler-k3s:initialize")
+	if err != nil {
+		return err
+	}
+	defer releaseLock()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGHUP,
@@ -459,7 +465,7 @@ func CommandInitialize(input InitializeInput) error {
 	common.LogInfo1Quiet("Initializing k3s")
 
 	common.LogInfo2Quiet("Updating apt")
-	err := retryExecCommand(ctx, "update apt", common.ExecCommandInput{
+	err = retryExecCommand(ctx, "update apt", common.ExecCommandInput{
 		Command: "apt-get",
 		Args: []string{
 			"update",
@@ -810,6 +816,12 @@ func CommandClusterAdd(profileName string, role string, remoteHost string, serve
 	if err := isK3sInstalled(); err != nil {
 		return fmt.Errorf("k3s not installed, cannot add node to cluster: %w", err)
 	}
+
+	releaseLock, err := acquireClusterLock("scheduler-k3s:cluster:add")
+	if err != nil {
+		return err
+	}
+	defer releaseLock()
 
 	clientset, err := NewKubernetesClient()
 	if err != nil {
@@ -1285,6 +1297,12 @@ func CommandClusterRemove(nodeName string, force bool, allowUnknownHosts bool) e
 		return fmt.Errorf("k3s not installed, cannot remove node from cluster: %w", err)
 	}
 
+	releaseLock, err := acquireClusterLock("scheduler-k3s:cluster:remove")
+	if err != nil {
+		return err
+	}
+	defer releaseLock()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGHUP,
@@ -1591,6 +1609,12 @@ func CommandEnsureCharts(forceInstall bool, forceChartNames []string, allowDowng
 		return err
 	}
 
+	releaseLock, err := acquireClusterLock("scheduler-k3s:ensure-charts")
+	if err != nil {
+		return err
+	}
+	defer releaseLock()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGHUP,
@@ -1652,6 +1676,12 @@ func validateEnsureChartsFlags(forceInstall bool, forceChartNames []string, allo
 
 // CommandUpgrade upgrades k3s on every node of a dokku-managed k3s cluster
 func CommandUpgrade(input UpgradeInput) error {
+	releaseLock, err := acquireClusterLock("scheduler-k3s:upgrade")
+	if err != nil {
+		return err
+	}
+	defer releaseLock()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	signals := make(chan os.Signal, 1)
