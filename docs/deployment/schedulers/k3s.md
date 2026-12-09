@@ -218,7 +218,7 @@ Nodes added via `scheduler-k3s:cluster:add` can be removed with the `scheduler-k
 dokku scheduler-k3s:cluster:remove ip-10-0-0-2-abcdef1234
 ```
 
-The node is removed in the following order:
+The command is refused while an upgrade Job of [`scheduler-k3s:upgrade`](#upgrading-k3s) is running. Otherwise, the node is removed in the following order:
 
 1. The command checks over ssh, with the same host key and sudo settings as the uninstall, that `/usr/local/bin/k3s-uninstall.sh` can be run on the node. When the check fails, such as when the host is unreachable, its host key is unknown or sudo asks for a password, the command fails before the node is changed.
 2. The command checks that no pod on the node mounts a hostPath PersistentVolume that is not pinned to a node, as the drain would start such a pod on another node with an empty directory. When one does, the command fails before the node is changed, naming each pod and PersistentVolume. Redeploy the app first, so that its volume is pinned to the node, or pass `--force` to remove the node anyway. The command also fails before the node is changed while a hostPath PersistentVolume bound to a claim is pinned to the node, whether or not a pod mounts it, as pods using it could not start on another node and its data would stay on the removed host. Move the data to another node and recreate the storage entry first, or pass `--force` to remove the node anyway. See [persistent storage](/docs/advanced-usage/persistent-storage.md) for how hostPath volumes are pinned.
@@ -232,7 +232,7 @@ If the drain fails, such as when a PodDisruptionBudget does not allow a pod to b
 
 The command refuses to remove a node whose `dokku.com/remote-host` annotation is shared with another node, as uninstalling k3s from the host would also remove the other node. It also refuses a node without the annotation, such as one left behind by a `scheduler-k3s:cluster:add` that failed or was interrupted after the node registered itself. With `--force`, both are removed from the cluster without the ssh uninstall, and k3s must be removed from the host by hand. The node of the Dokku host itself is never removed.
 
-A host that is no longer reachable, or whose pods cannot be drained, can be removed with the `--force` flag. This skips the ssh check, only warns about pods mounting hostPath PersistentVolumes that are not pinned to a node and about hostPath PersistentVolumes pinned to the node, deletes pods rather than evicting them, including pods without a controller, so that a PodDisruptionBudget does not hold the drain, does not wait for pods that are already terminating, such as those on a `NotReady` node, continues when the drain fails, and skips the ssh uninstall. Stop k3s on the host if it is still running, as the node may otherwise re-register itself.
+A host that is no longer reachable, or whose pods cannot be drained, can be removed with the `--force` flag. This skips the ssh check, only warns about running `scheduler-k3s:upgrade` Jobs and about pods mounting hostPath PersistentVolumes that are not pinned to a node and about hostPath PersistentVolumes pinned to the node, deletes pods rather than evicting them, including pods without a controller, so that a PodDisruptionBudget does not hold the drain, does not wait for pods that are already terminating, such as those on a `NotReady` node, continues when the drain fails, and skips the ssh uninstall. Stop k3s on the host if it is still running, as the node may otherwise re-register itself.
 
 ```shell
 dokku scheduler-k3s:cluster:remove --force ip-10-0-0-2-abcdef1234
@@ -386,7 +386,7 @@ With the `--no-wait` flag, the command returns once the upgrade Plans are applie
 dokku scheduler-k3s:upgrade --no-wait
 ```
 
-Deploys are refused while an upgrade Job is running, as the Kubernetes API server restarts while k3s is upgraded.
+Deploys, `scheduler-k3s:ensure-charts` and `scheduler-k3s:cluster:remove` are refused while an upgrade Job is running, as the Kubernetes API server restarts while k3s is upgraded and would interrupt them, such as leaving a helm release in a pending state. Wait for the upgrade Jobs to finish, or re-run `scheduler-k3s:upgrade` to complete the upgrade. `scheduler-k3s:cluster:remove --force` only warns, so that a node whose upgrade Job cannot finish can still be removed. When the upgrade Jobs cannot be listed, a warning is logged and the command continues.
 
 #### Upgrade settings
 
@@ -427,7 +427,7 @@ If a re-run is interrupted while the system-upgrade-controller is scaled to 0, t
 kubectl -n system-upgrade scale deploy/system-upgrade-controller --replicas=1
 ```
 
-Only one of `scheduler-k3s:initialize`, `scheduler-k3s:upgrade`, `scheduler-k3s:ensure-charts`, `scheduler-k3s:cluster:add`, `scheduler-k3s:cluster:remove` and `scheduler-k3s:profiles:remove` runs at a time on a Dokku server. Each holds a lock on the `/var/lib/dokku/data/scheduler-k3s/.cluster.lock` file while it runs, and fails right away, without changing anything, when another of them holds it, such as when two upgrades would otherwise delete each other's upgrade Plans and leave nodes cordoned, or when `scheduler-k3s:ensure-charts` would restart the system-upgrade-controller while an upgrade is cleaning up. Wait for the other command to finish, then re-run the command. The lock is released when the command exits, including when it is interrupted, so a stale lock file does not need to be removed by hand. Commands run on another Dokku server pointed at the same cluster are not serialized.
+Only one of `scheduler-k3s:initialize`, `scheduler-k3s:upgrade`, `scheduler-k3s:ensure-charts`, `scheduler-k3s:cluster:add`, `scheduler-k3s:cluster:remove` and `scheduler-k3s:profiles:remove` runs at a time on a Dokku server. Each holds a lock on the `/var/lib/dokku/data/scheduler-k3s/.cluster.lock` file while it runs, and fails right away, without changing anything, when another of them holds it, such as when two upgrades would otherwise delete each other's upgrade Plans and leave nodes cordoned, or when `scheduler-k3s:ensure-charts` would restart the system-upgrade-controller while an upgrade is cleaning up. Wait for the other command to finish, then re-run the command. The lock is only held while `scheduler-k3s:upgrade` runs, so after `scheduler-k3s:upgrade --no-wait` returns, `scheduler-k3s:ensure-charts` and `scheduler-k3s:cluster:remove` check for running upgrade Jobs instead, as [described above](#upgrading-k3s). The lock is released when the command exits, including when it is interrupted, so a stale lock file does not need to be removed by hand. Commands run on another Dokku server pointed at the same cluster are not serialized.
 
 The upgrade uses the following node metadata:
 

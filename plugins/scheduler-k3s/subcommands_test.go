@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/dokku/dokku/plugins/common"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -552,6 +553,96 @@ func TestNodeHostPathBlockers(t *testing.T) {
 	want := []string{"pod default/web-1 mounts hostPath PersistentVolume demo-data"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("nodeHostPathBlockers = %q, want %q", got, want)
+	}
+}
+
+func TestClusterRemoveDuringUpgrade(t *testing.T) {
+	nodes := func() []*corev1.Node {
+		return []*corev1.Node{removeNode("old", "ssh://root@node-a", "10.0.0.2"), removeNode("other", "ssh://root@node-b", "10.0.0.3")}
+	}
+
+	t.Run("is refused without --force before the node is changed", func(t *testing.T) {
+		active := testJob("server", upgradeServerPlanName, "other", testTarget, 1, "active")
+		client, commands, left, err := clusterRemoveFixtureWithClient(t, nodes(), clusterRemoveInput{NodeName: "old"}, &active)
+		if err == nil || !strings.Contains(err.Error(), "active upgrade jobs: server") || !strings.Contains(err.Error(), "scheduler-k3s:upgrade") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(commands) != 0 || len(left) != 2 || clusterRemoveNodeUnschedulable(t, client, "old") {
+			t.Errorf("commands = %v, left = %v", commands, left)
+		}
+	})
+
+	t.Run("continues with a warning under --force", func(t *testing.T) {
+		active := testJob("server", upgradeServerPlanName, "old", testTarget, 1, "active")
+		_, left, err := clusterRemoveFixture(t, nodes(), clusterRemoveInput{NodeName: "old", Force: true}, &active)
+		if err != nil || !equalStrings(left, []string{"other"}) {
+			t.Errorf("err = %v, left = %v", err, left)
+		}
+	})
+
+	t.Run("finished and foreign jobs do not block", func(t *testing.T) {
+		finished := testJob("server", upgradeServerPlanName, "other", testTarget, 1, "complete")
+		foreign := testJob("foreign", "k3s-server", "other", testTarget, 1, "active")
+		_, left, err := clusterRemoveFixture(t, nodes(), clusterRemoveInput{NodeName: "old"}, &finished, &foreign)
+		if err != nil || !equalStrings(left, []string{"other"}) {
+			t.Errorf("err = %v, left = %v", err, left)
+		}
+	})
+}
+
+func TestEnsureChartsDuringUpgrade(t *testing.T) {
+	cases := []struct {
+		name      string
+		jobs      []batchv1.Job
+		listErr   error
+		wantErr   string
+		installed bool
+	}{
+		{
+			name:    "an active upgrade job refuses the change",
+			jobs:    []batchv1.Job{testJob("agent", upgradeAgentPlanName, "b", testTarget, 1, "paused")},
+			wantErr: "active upgrade jobs: agent",
+		},
+		{
+			name:      "finished upgrade jobs do not block",
+			jobs:      []batchv1.Job{testJob("agent", upgradeAgentPlanName, "b", testTarget, 1, "complete")},
+			installed: true,
+		},
+		{
+			name:      "a listing failure warns and continues, as for deploys",
+			listErr:   errors.New("forbidden"),
+			installed: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			objects := []runtime.Object{}
+			for i := range tc.jobs {
+				objects = append(objects, &tc.jobs[i])
+			}
+			client := fake.NewSimpleClientset(objects...)
+			if tc.listErr != nil {
+				client.PrependReactor("list", "jobs", func(action k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, tc.listErr
+				})
+			}
+
+			installed := false
+			err := ensureCharts(context.Background(), KubernetesClient{Client: client}, func() error {
+				installed = true
+				return nil
+			})
+			if tc.wantErr == "" && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), "scheduler-k3s:ensure-charts")) {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if installed != tc.installed {
+				t.Errorf("installed = %v, want %v", installed, tc.installed)
+			}
+		})
 	}
 }
 

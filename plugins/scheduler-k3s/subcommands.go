@@ -1491,10 +1491,16 @@ type clusterRemoveInput struct {
 // clusterRemove drains a node, deletes it from the cluster and uninstalls
 // k3s from its host over ssh. A node without the remote host annotation, such
 // as one left by an interrupted cluster:add, and a node whose host is shared
-// with another node are only removed with --force, which skips the uninstall
+// with another node are only removed with --force, which skips the uninstall.
+// The removal is refused while an upgrade Job of scheduler-k3s:upgrade is
+// still running, unless --force is set
 func clusterRemove(ctx context.Context, clientset KubernetesClient, input clusterRemoveInput) error {
 	nodeName := input.NodeName
 	force := input.Force
+
+	if err := checkClusterChangeBlockedByUpgrade(ctx, clientset, "scheduler-k3s:cluster:remove", force); err != nil {
+		return err
+	}
 
 	common.LogVerboseQuiet("Getting node remote connection information")
 	node, err := clientset.GetNode(ctx, GetNodeInput{
@@ -1900,31 +1906,66 @@ func CommandEnsureCharts(forceInstall bool, forceChartNames []string, allowDowng
 		return fmt.Errorf("Unable to create kubernetes client: %w", err)
 	}
 
-	ingressClass := getComputedIngressClass()
+	return ensureCharts(ctx, clientset, func() error {
+		ingressClass := getComputedIngressClass()
 
-	common.LogInfo2Quiet("Installing helm charts")
-	err = installHelmCharts(ctx, clientset, InstallHelmChartsInput{
-		AllowDowngrade:  allowDowngrade,
-		ForceChartNames: forceChartNames,
-		ForceInstall:    forceInstall,
-		IngressClass:    ingressClass,
-		LogDecisions:    true,
+		common.LogInfo2Quiet("Installing helm charts")
+		err := installHelmCharts(ctx, clientset, InstallHelmChartsInput{
+			AllowDowngrade:  allowDowngrade,
+			ForceChartNames: forceChartNames,
+			ForceInstall:    forceInstall,
+			IngressClass:    ingressClass,
+			LogDecisions:    true,
+		})
+		if err != nil {
+			return fmt.Errorf("Unable to install helm charts: %w", err)
+		}
+
+		if err := applyKubernetesManifests(ctx, clientset, nil); err != nil {
+			return err
+		}
+
+		common.LogInfo2Quiet("Applying node sysctls")
+		if err := CreateOrUpdateNodeSysctls(ctx); err != nil {
+			return fmt.Errorf("Unable to apply node sysctls: %w", err)
+		}
+
+		common.LogInfo2Quiet("Done")
+		return nil
 	})
-	if err != nil {
-		return fmt.Errorf("Unable to install helm charts: %w", err)
-	}
+}
 
-	if err := applyKubernetesManifests(ctx, clientset, nil); err != nil {
+// ensureCharts runs install, the chart, manifest and sysctl changes of
+// scheduler-k3s:ensure-charts, unless an upgrade Job of
+// scheduler-k3s:upgrade is still running
+func ensureCharts(ctx context.Context, clientset KubernetesClient, install func() error) error {
+	if err := checkClusterChangeBlockedByUpgrade(ctx, clientset, "scheduler-k3s:ensure-charts", false); err != nil {
 		return err
 	}
+	return install()
+}
 
-	common.LogInfo2Quiet("Applying node sysctls")
-	if err := CreateOrUpdateNodeSysctls(ctx); err != nil {
-		return fmt.Errorf("Unable to apply node sysctls: %w", err)
+// checkClusterChangeBlockedByUpgrade refuses a cluster change while
+// scheduler-k3s:upgrade has an unfinished upgrade Job, as the API server
+// restarts during it and would interrupt the change, unless force is set,
+// which warns instead. As for deploys, a failure to list the Jobs is logged
+// as a warning rather than refusing the change.
+func checkClusterChangeBlockedByUpgrade(ctx context.Context, clientset KubernetesClient, command string, force bool) error {
+	jobs, err := clientset.ListUpgradePlanJobs(ctx)
+	if err != nil {
+		common.LogWarn(fmt.Sprintf("Unable to check for an active k3s upgrade: %v", err))
+		return nil
 	}
 
-	common.LogInfo2Quiet("Done")
+	active := deployBlockedByUpgrade(jobs)
+	if len(active) == 0 {
+		return nil
+	}
 
+	if !force {
+		return fmt.Errorf("%s is refused while k3s is being upgraded (active upgrade jobs: %s). Wait for the upgrade to finish, or re-run 'dokku scheduler-k3s:upgrade' to complete it", command, strings.Join(active, ", "))
+	}
+	common.LogWarn(fmt.Sprintf("k3s is being upgraded (active upgrade jobs: %s), continuing due to --force", strings.Join(active, ", ")))
 	return nil
 }
 
