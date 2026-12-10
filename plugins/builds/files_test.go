@@ -183,7 +183,7 @@ func TestSnapshotExtractedFiles(t *testing.T) {
 	}
 }
 
-func TestReadSnapshotRecoversInterruptedRefresh(t *testing.T) {
+func TestReadSnapshotReadsInterruptedRefresh(t *testing.T) {
 	setupTestRoot(t)
 	app := "demo"
 	buildID := "abc123xyz00001"
@@ -204,8 +204,19 @@ func TestReadSnapshotRecoversInterruptedRefresh(t *testing.T) {
 	if len(files) != 1 || files[0].Name != "Procfile" {
 		t.Fatalf("unexpected entries: %+v", files)
 	}
+	if _, err := os.Stat(oldDir); err != nil {
+		t.Fatalf("expected the read to leave %s in place, got %v", oldDir, err)
+	}
+	if _, err := os.Stat(SnapshotDir(app, buildID)); !os.IsNotExist(err) {
+		t.Fatalf("expected the read to not create the snapshot dir, got %v", err)
+	}
+
+	stubExtractedPathsLister(t, map[string][]extractedPath{"pending": {}})
+	if err := SnapshotExtractedFiles(app, buildID); err != nil {
+		t.Fatalf("SnapshotExtractedFiles: %v", err)
+	}
 	if _, err := os.Stat(oldDir); !os.IsNotExist(err) {
-		t.Fatalf("expected %s to be moved back into place, got %v", oldDir, err)
+		t.Fatalf("expected the refresh to remove %s, got %v", oldDir, err)
 	}
 }
 

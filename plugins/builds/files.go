@@ -365,7 +365,9 @@ func copyExtractedFile(source string, destination string) (int64, error) {
 	return size, closeErr
 }
 
-// readSnapshot returns the entries of a build's snapshot
+// readSnapshot returns the entries of a build's snapshot. It never changes
+// the snapshot dirs, and reads the snapshot left aside by a refresh that is
+// in progress or was interrupted, leaving recovery to SnapshotExtractedFiles
 func readSnapshot(appName string, buildID string) ([]ExtractedFile, error) {
 	if _, err := ReadBuild(appName, buildID); err != nil {
 		if os.IsNotExist(err) {
@@ -374,12 +376,12 @@ func readSnapshot(appName string, buildID string) ([]ExtractedFile, error) {
 		return nil, err
 	}
 
-	if err := recoverSnapshot(appName, buildID); err != nil {
-		return nil, err
-	}
-
 	snapshotDir := SnapshotDir(appName, buildID)
 	body, err := os.ReadFile(filepath.Join(snapshotDir, snapshotIndexFile))
+	if os.IsNotExist(err) {
+		snapshotDir = snapshotOldDir(appName, buildID)
+		body, err = os.ReadFile(filepath.Join(snapshotDir, snapshotIndexFile))
+	}
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, fmt.Errorf("No extracted files recorded for build %s", buildID)
