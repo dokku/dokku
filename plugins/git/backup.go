@@ -66,6 +66,16 @@ func TriggerBackupAppImport(appName string, scopeDir string) error {
 	return common.BackupChownTree(appRoot)
 }
 
+// TriggerBackupGlobalExport exports the global git properties into the backup scope dir.
+func TriggerBackupGlobalExport(scopeDir string) error {
+	return common.BackupPropertyExport("git", "--global", scopeDir, "")
+}
+
+// TriggerBackupGlobalImport restores the global git properties from the backup scope dir.
+func TriggerBackupGlobalImport(scopeDir string) error {
+	return common.BackupPropertyImport("git", "--global", scopeDir)
+}
+
 // ensureReceiveRepository initializes the app's bare repository when missing
 // and writes the pre-receive hook that hands pushes to dokku, matching
 // fn-git-create-hook.
