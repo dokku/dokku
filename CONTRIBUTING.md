@@ -71,6 +71,12 @@ need to do
 
 ### Making Changes
 
+> [!IMPORTANT]
+> If you are a first time contributor to the project, please ask whether an issue
+> is okay for you to work on or not. Using AI to work on issues is fine, spending your
+> tokens on a project just for your resume isn't. There is often some back and forth
+> on the final solution that you are missing out on by doing a drive-by PR.
+
 - Create a topic branch from where you want to base your work.
     - This is usually the master branch.
     - Only target an existing branch if you are certain your fix must be on that
