@@ -8,6 +8,7 @@ setup() {
 }
 
 teardown() {
+  teardown_failing_procfile_lookup_plugin
   global_teardown
   docker image rm "dokku-test/$TEST_APP:shared" &>/dev/null || true
   start_retire_timer
@@ -250,6 +251,62 @@ teardown() {
   echo "status: $status"
   assert_success
   assert_output_contains "Skipping web as it is missing from the current Procfile"
+}
+
+@test "(scheduler-docker-local) procfile lookup failure fails the deploy" {
+  run create_app
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run deploy_app python dokku@$DOKKU_DOMAIN:$TEST_APP
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "docker container inspect --format '{{.Id}}' $TEST_APP.web.1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  local WEB_CID="$output"
+
+  setup_failing_procfile_lookup_plugin
+
+  run /bin/bash -c "dokku deploy $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "simulated config-export failure" -1
+  assert_output_contains "Unable to look up the web command in the Procfile"
+  assert_output_not_contains "Skipping web as it is missing from the current Procfile"
+
+  run /bin/bash -c "docker container inspect --format '{{.State.Running}}' $WEB_CID"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "true"
+}
+
+@test "(scheduler-docker-local) [run] procfile lookup failure fails run" {
+  run create_app
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run deploy_app python dokku@$DOKKU_DOMAIN:$TEST_APP
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  setup_failing_procfile_lookup_plugin
+
+  run /bin/bash -c "dokku run $TEST_APP web"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "simulated config-export failure" -1
+  assert_output_contains "Unable to look up the web command in the Procfile"
+  assert_output_not_contains "Found 'web' in Procfile"
 }
 
 @test "(scheduler-docker-local) init-process" {

@@ -11,6 +11,7 @@ setup() {
 }
 
 teardown() {
+  teardown_failing_procfile_lookup_plugin
   destroy_app
   global_teardown
 }
@@ -65,6 +66,24 @@ teardown() {
   echo "status: $status"
   assert_output_contains "Execution of release task failed"
   assert_failure
+}
+
+@test "(app-json) [release] procfile lookup failure fails the deploy" {
+  run /bin/bash -c "dokku builder-herokuish:set $TEST_APP allowed true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  setup_failing_procfile_lookup_plugin
+
+  run deploy_app python dokku@$DOKKU_DOMAIN:$TEST_APP
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "simulated config-export failure" -1
+  assert_output_contains "Unable to look up the release command in the Procfile"
+  assert_output_not_contains "No release task found, skipping"
+  assert_output_not_contains "Deploying $TEST_APP via"
 }
 
 add_failing_dokku_predeploy() {

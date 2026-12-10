@@ -1,6 +1,7 @@
 package appjson
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -104,5 +105,53 @@ func TestValidateFormation(t *testing.T) {
 				t.Errorf("validateFormation() error = %v, want error: %v", err, tt.wantError)
 			}
 		})
+	}
+}
+
+// stubProcfileCommandFetcher replaces the procfile-get-command call for the duration of a test
+func stubProcfileCommandFetcher(t *testing.T, command string, err error) {
+	t.Helper()
+
+	original := procfileCommandFetcher
+	procfileCommandFetcher = func(appName string, processType string, port string) (string, error) {
+		if processType != "release" {
+			t.Fatalf("expected the release process type, got %q", processType)
+		}
+		return command, err
+	}
+	t.Cleanup(func() {
+		procfileCommandFetcher = original
+	})
+}
+
+func TestGetReleaseCommandReturnsTheCommand(t *testing.T) {
+	stubProcfileCommandFetcher(t, "python3 release.py", nil)
+
+	command, err := getReleaseCommand("test-app")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if command != "python3 release.py" {
+		t.Fatalf("expected the release command, got %q", command)
+	}
+}
+
+func TestGetReleaseCommandReturnsEmptyWhenMissing(t *testing.T) {
+	stubProcfileCommandFetcher(t, "", nil)
+
+	command, err := getReleaseCommand("test-app")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if command != "" {
+		t.Fatalf("expected an empty command, got %q", command)
+	}
+}
+
+func TestGetReleaseCommandReturnsLookupErrors(t *testing.T) {
+	stubProcfileCommandFetcher(t, "", errors.New("config-export failed"))
+
+	if _, err := getReleaseCommand("test-app"); err == nil {
+		t.Fatal("expected the lookup error to be returned, got none")
 	}
 }

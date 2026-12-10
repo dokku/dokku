@@ -180,5 +180,7 @@ release: curl https://some.external.api.service.com/deployment?state=built
 
 Unlike the `scripts.dokku.predeploy` command, changes made during by the `release` command are _not_ persisted to disk.
 
+If the `release` command cannot be looked up in the `Procfile` - for example, because the app config cannot be exported - the deploy fails before any containers are scheduled instead of skipping the release task.
+
 > [!WARNING]
 > scaling the release command up will likely result in unspecified issues within your deployment, and is highly discouraged.

@@ -27,6 +27,7 @@ import (
 	"github.com/dokku/dokku/plugins/logs"
 	nginxvhosts "github.com/dokku/dokku/plugins/nginx-vhosts"
 	"github.com/gosimple/slug"
+	"github.com/kballard/go-shellquote"
 	kedav1alpha1 "github.com/kedacore/keda/v2/apis/keda/v1alpha1"
 	"golang.org/x/sync/errgroup"
 	"gopkg.in/yaml.v3"
@@ -478,10 +479,59 @@ func enterPod(ctx context.Context, input EnterPodInput) error {
 	}))
 }
 
-func extractStartCommand(input StartCommandInput) string {
+// procfileCommandFetcher returns the command for a process type in an app's
+// Procfile. It is a variable so that tests can run without plugn.
+var procfileCommandFetcher = fetchProcfileCommand
+
+// fetchProcfileCommand fetches the command for a process type via the
+// procfile-get-command trigger. A process type that is missing from the
+// Procfile returns an empty command and no error.
+func fetchProcfileCommand(appName string, processType string, port string) (string, error) {
+	results, err := common.CallPlugnTrigger(common.PlugnTriggerInput{
+		Trigger: "procfile-get-command",
+		Args:    []string{appName, processType, port},
+	})
+	if err != nil {
+		return "", fmt.Errorf("Unable to look up the %s command in the Procfile: %w", processType, err)
+	}
+
+	return results.StdoutContents(), nil
+}
+
+// resolveRunCommand returns the command for a run invocation. No arguments
+// runs the app shell, and a single argument that names a Procfile process
+// type runs that process type's command.
+func resolveRunCommand(appName string, args []string, shell string) ([]string, error) {
+	if len(args) == 0 {
+		return []string{shell}, nil
+	}
+
+	if len(args) != 1 {
+		return args, nil
+	}
+
+	procfileCommand, err := procfileCommandFetcher(appName, args[0], "5000")
+	if err != nil {
+		return nil, err
+	}
+
+	if procfileCommand == "" {
+		return args, nil
+	}
+
+	common.LogInfo1Quiet(fmt.Sprintf("Found '%s' in Procfile, running that command", args[0]))
+	words, err := shellquote.Split(procfileCommand)
+	if err != nil {
+		return nil, fmt.Errorf("Error parsing Procfile command: %w", err)
+	}
+
+	return words, nil
+}
+
+func extractStartCommand(input StartCommandInput) (string, error) {
 	command := ""
 	if input.ImageSourceType == "herokuish" {
-		return "/start " + input.ProcessType
+		return "/start " + input.ProcessType, nil
 	}
 
 	if startCmd := common.PropertyGet("ps", input.AppName, "start-cmd"); startCmd != "" {
@@ -495,14 +545,14 @@ func extractStartCommand(input StartCommandInput) string {
 	}
 
 	if command == "" {
-		results, _ := common.CallPlugnTrigger(common.PlugnTriggerInput{
-			Trigger: "procfile-get-command",
-			Args:    []string{input.AppName, input.ProcessType, fmt.Sprint(input.Port)},
-		})
-		command = results.StdoutContents()
+		procfileCommand, err := procfileCommandFetcher(input.AppName, input.ProcessType, fmt.Sprint(input.Port))
+		if err != nil {
+			return "", err
+		}
+		command = procfileCommand
 	}
 
-	return command
+	return command, nil
 }
 
 // getAnnotations retrieves annotations for a given app and process type
@@ -2252,7 +2302,11 @@ func getServerIP() (string, error) {
 }
 
 func getStartCommand(input StartCommandInput) (StartCommandOutput, error) {
-	command := extractStartCommand(input)
+	command, err := extractStartCommand(input)
+	if err != nil {
+		return StartCommandOutput{}, err
+	}
+
 	fields, err := shell.Fields(command, func(name string) string {
 		if name == "PORT" {
 			return fmt.Sprint(input.Port)

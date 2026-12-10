@@ -8,6 +8,7 @@ setup() {
 }
 
 teardown() {
+  teardown_failing_procfile_lookup_plugin
   destroy_app
   global_teardown
 }
@@ -228,6 +229,46 @@ EOF
   echo "output: $output"
   echo "status: $status"
   assert_output "interpolated value"
+}
+
+@test "(ps) [procfile-get-command] absent process type exits zero" {
+  run /bin/bash -c "mkdir -p $DOKKU_LIB_ROOT/data/ps/$TEST_APP && printf 'worker: python3 worker.py\n' >$DOKKU_LIB_ROOT/data/ps/$TEST_APP/Procfile"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku plugin:trigger procfile-get-command $TEST_APP web 5000"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output ""
+
+  run /bin/bash -c "dokku plugin:trigger procfile-get-command $TEST_APP worker 5000"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "python3 worker.py"
+}
+
+@test "(ps) [procfile-get-command] lookup failure exits non-zero" {
+  run /bin/bash -c "mkdir -p $DOKKU_LIB_ROOT/data/ps/$TEST_APP && printf 'web: python3 web.py\n' >$DOKKU_LIB_ROOT/data/ps/$TEST_APP/Procfile"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  setup_failing_procfile_lookup_plugin
+
+  run /bin/bash -c "dokku plugin:trigger procfile-get-command $TEST_APP web 5000"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "simulated config-export failure" -1
+
+  run /bin/bash -c "dokku plugin:trigger procfile-get-command $TEST_APP worker 5000"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output ""
 }
 
 @test "(ps:scale) update formations from Procfile" {

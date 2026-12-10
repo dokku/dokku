@@ -2514,7 +2514,7 @@ curl "https://dokku.me/starting/${APP}" || true
 
 ### `procfile-get-command`
 
-- Description: Fetches the command for a specific process type
+- Description: Fetches the command for a specific process type. The trigger exits `0` with no output when the app has no Procfile or the process type is not defined in it. It exits non-zero, with the reason on stderr, when the command cannot be looked up, for example when the Procfile cannot be parsed or the app config cannot be exported. Callers should treat a non-zero exit as a failure and not as a missing process type.
 - Invoked by: `internally`
 - Arguments: `$APP $PROCESS_TYPE $PORT`
 - Example:
@@ -2524,7 +2524,13 @@ curl "https://dokku.me/starting/${APP}" || true
 
 set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 
-# TODO
+APP="$1"; PROCESS_TYPE="$2"
+if ! PROC_CMD="$(plugn trigger procfile-get-command "$APP" "$PROCESS_TYPE" "5000")"; then
+  echo "Unable to look up the $PROCESS_TYPE command" >&2
+  exit 1
+fi
+
+[[ -z "$PROC_CMD" ]] && echo "$PROCESS_TYPE is not defined in the Procfile"
 ```
 
 ### `procfile-exists`

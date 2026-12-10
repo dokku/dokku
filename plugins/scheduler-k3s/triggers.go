@@ -20,7 +20,6 @@ import (
 	nginxvhosts "github.com/dokku/dokku/plugins/nginx-vhosts"
 	"github.com/dokku/dokku/plugins/registry"
 	"github.com/fatih/color"
-	"github.com/kballard/go-shellquote"
 	"github.com/ryanuber/columnize"
 	corev1 "k8s.io/api/core/v1"
 	v1 "k8s.io/api/core/v1"
@@ -1135,23 +1134,9 @@ func TriggerSchedulerRun(scheduler string, appName string, envCount int, args []
 	imageSourceType := imageMetadata.SourceType
 
 	// todo: do something with docker args
-	command := args
-	commandShell := common.GetDokkuAppShell(appName)
-	if len(args) == 0 {
-		command = []string{commandShell}
-	} else if len(args) == 1 {
-		resp, err := common.CallPlugnTrigger(common.PlugnTriggerInput{
-			Trigger: "procfile-get-command",
-			Args:    []string{appName, args[0], "5000"},
-		})
-		if err == nil && resp.StdoutContents() != "" {
-			common.LogInfo1Quiet(fmt.Sprintf("Found '%s' in Procfile, running that command", args[0]))
-			words, err := shellquote.Split(resp.StdoutContents())
-			if err != nil {
-				return fmt.Errorf("Error parsing Procfile command: %w", err)
-			}
-			command = words
-		}
+	command, err := resolveRunCommand(appName, args, common.GetDokkuAppShell(appName))
+	if err != nil {
+		return err
 	}
 
 	entrypoint := ""

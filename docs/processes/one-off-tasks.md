@@ -53,6 +53,8 @@ dokku run my-app console
 
 The Procfile command is split into arguments using the same shell quoting rules used when deploying the app. See the [Procfile documentation](/docs/processes/process-management.md#procfile) for more details.
 
+If the argument is not defined in the `Procfile`, it is run as a command. If the `Procfile` lookup itself fails - for example, because the app config cannot be exported - `run` fails with the reason for the failure instead of running the argument as a command.
+
 #### Specifying container labels
 
 Containers may have specific labels attached. In order to avoid issues with dokku internals, do not use any labels beginning with either `com.dokku` or `org.label-schema`.

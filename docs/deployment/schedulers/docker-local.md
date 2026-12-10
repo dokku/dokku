@@ -70,6 +70,8 @@ The image currently tagged as the app's `latest` image is never removed by `ps:r
 
 When the `registry` plugin's `push-on-release` property is enabled, the incremented image tag is kept after a failed deploy, and restarting the app will deploy that tag.
 
+Before any container is started, the command for each process type is looked up in the app's `Procfile`. A process type that is not defined in the `Procfile` is skipped with a `Skipping <process-type> as it is missing from the current Procfile` warning. If the lookup itself fails - for example, because the app config cannot be exported - the deploy fails with the reason for the failure, and the running containers are left untouched.
+
 ### Deploying Process Types in Parallel
 
 > [!IMPORTANT]

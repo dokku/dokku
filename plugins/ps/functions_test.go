@@ -1,7 +1,11 @@
 package ps
 
 import (
+	"errors"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -266,5 +270,118 @@ func TestScaleSetRejectsNegativeQuantity(t *testing.T) {
 
 	if err.Error() != "Invalid count for process type web: value must be zero or greater" {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+// writeTestProcfile writes a Procfile with the specified contents to a
+// temporary directory, skipping the test when procfile-util is not installed
+func writeTestProcfile(t *testing.T, contents string) string {
+	t.Helper()
+
+	if _, err := exec.LookPath("procfile-util"); err != nil {
+		t.Skip("procfile-util is not installed")
+	}
+
+	procfilePath := filepath.Join(t.TempDir(), "Procfile")
+	if err := os.WriteFile(procfilePath, []byte(contents), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	return procfilePath
+}
+
+// stubEnvfileExporter replaces the config-export call for the duration of a test
+func stubEnvfileExporter(t *testing.T, envfile string, err error) {
+	t.Helper()
+
+	original := envfileExporter
+	envfileExporter = func(appName string) ([]byte, error) {
+		return []byte(envfile), err
+	}
+	t.Cleanup(func() {
+		envfileExporter = original
+	})
+}
+
+func TestGetProcfileCommand(t *testing.T) {
+	testCases := []struct {
+		name            string
+		procfile        string
+		processType     string
+		envfile         string
+		envfileErr      error
+		expectedCommand string
+		expectedError   string
+	}{
+		{
+			name:            "listed process type",
+			procfile:        "web: python3 web.py --port $PORT\nworker: python3 worker.py\n",
+			processType:     "web",
+			expectedCommand: "python3 web.py --port 5001",
+		},
+		{
+			name:            "listed process type expands config",
+			procfile:        "worker: python3 worker.py $QUEUE\n",
+			processType:     "worker",
+			envfile:         "QUEUE=\"default\"\n",
+			expectedCommand: "python3 worker.py default",
+		},
+		{
+			name:            "absent process type",
+			procfile:        "worker: python3 worker.py\n",
+			processType:     "web",
+			expectedCommand: "",
+		},
+		{
+			name:            "empty process type",
+			procfile:        "worker: python3 worker.py\n",
+			processType:     "",
+			expectedCommand: "",
+		},
+		{
+			name:            "absent process type does not export config",
+			procfile:        "worker: python3 worker.py\n",
+			processType:     "web",
+			envfileErr:      errors.New("config-export failed"),
+			expectedCommand: "",
+		},
+		{
+			name:          "listed process type with failing config export",
+			procfile:      "web: python3 web.py\n",
+			processType:   "web",
+			envfileErr:    errors.New("config-export failed"),
+			expectedError: "config-export failed",
+		},
+		{
+			name:          "invalid procfile",
+			procfile:      "not a procfile\n",
+			processType:   "web",
+			expectedError: "Error listing processes",
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			procfilePath := writeTestProcfile(t, testCase.procfile)
+			stubEnvfileExporter(t, testCase.envfile, testCase.envfileErr)
+
+			command, err := getProcfileCommand("test-app", procfilePath, testCase.processType, 5001)
+			if testCase.expectedError != "" {
+				if err == nil {
+					t.Fatalf("expected an error containing %q, got none", testCase.expectedError)
+				}
+				if !strings.Contains(err.Error(), testCase.expectedError) {
+					t.Fatalf("expected an error containing %q, got %q", testCase.expectedError, err.Error())
+				}
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if command != testCase.expectedCommand {
+				t.Fatalf("expected command %q, got %q", testCase.expectedCommand, command)
+			}
+		})
 	}
 }

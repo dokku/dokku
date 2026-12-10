@@ -80,15 +80,42 @@ func deployableFormations(formations FormationSlice) FormationSlice {
 	return deployable
 }
 
+// envfileExporter returns the merged app environment in envfile format. It is
+// a variable so that tests can run without plugn.
+var envfileExporter = exportEnvfile
+
+// exportEnvfile fetches the merged app environment via the config-export trigger
+func exportEnvfile(appName string) ([]byte, error) {
+	result, err := common.CallPlugnTrigger(common.PlugnTriggerInput{
+		Trigger: "config-export",
+		Args:    []string{appName, "false", "true", "envfile"},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("Unable to export config for %s: %w", appName, err)
+	}
+
+	return result.StdoutBytes(), nil
+}
+
+// getProcfileCommand returns the command for a process type in the specified
+// Procfile. A process type that is not defined in the Procfile returns an empty
+// command and no error, while a failure to read the Procfile or to compute the
+// command returns an error.
 func getProcfileCommand(appName string, procfilePath string, processType string, port int) (string, error) {
 	if !common.FileExists(procfilePath) {
 		return "", errors.New("No procfile found")
 	}
 
-	configResult, err := common.CallPlugnTrigger(common.PlugnTriggerInput{
-		Trigger: "config-export",
-		Args:    []string{appName, "false", "true", "envfile"},
-	})
+	processes, err := processesInProcfile(procfilePath)
+	if err != nil {
+		return "", err
+	}
+
+	if processType == "" || !processes[processType] {
+		return "", nil
+	}
+
+	envfile, err := envfileExporter(appName)
 	if err != nil {
 		return "", err
 	}
@@ -96,11 +123,11 @@ func getProcfileCommand(appName string, procfilePath string, processType string,
 	// write the envfile to a temporary file
 	tempFile, err := os.CreateTemp("", "envfile-*.env")
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("Unable to create temporary envfile: %w", err)
 	}
 	defer os.Remove(tempFile.Name())
-	if _, err := tempFile.Write(configResult.StdoutBytes()); err != nil {
-		return "", err
+	if _, err := tempFile.Write(envfile); err != nil {
+		return "", fmt.Errorf("Unable to write temporary envfile: %w", err)
 	}
 	if err := tempFile.Close(); err != nil {
 		return "", err

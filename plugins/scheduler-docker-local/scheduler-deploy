@@ -7,6 +7,31 @@ source "$PLUGIN_AVAILABLE_PATH/checks/functions"
 source "$PLUGIN_AVAILABLE_PATH/config/functions"
 source "$PLUGIN_AVAILABLE_PATH/scheduler-docker-local/internal-functions"
 
+fn-scheduler-docker-local-write-deployable-scale() {
+  declare desc="writes the process-type=count line of each process type to deploy, failing before any container is started when a Procfile command cannot be looked up"
+  declare APP="$1" PROCESS_TYPE="$2" PROCFILE_EXISTS="$3" SCALE_FILE="$4"
+  local line PROC_TYPE PROC_CMD
+
+  while read -r line || [[ -n "$line" ]]; do
+    PROC_TYPE=${line%%=*}
+
+    if [[ -n "$PROCESS_TYPE" ]] && [[ "$PROC_TYPE" != "$PROCESS_TYPE" ]]; then
+      continue
+    fi
+
+    if ! PROC_CMD="$(plugn trigger procfile-get-command "$APP" "$PROC_TYPE" "5000")"; then
+      dokku_log_fail "Unable to look up the $PROC_TYPE command in the Procfile, no containers were changed"
+    fi
+
+    if [[ "$PROCFILE_EXISTS" == true ]] && [[ -z "$PROC_CMD" ]]; then
+      dokku_log_warn "Skipping $PROC_TYPE as it is missing from the current Procfile"
+      continue
+    fi
+
+    echo "$line" >>"$SCALE_FILE"
+  done < <(plugn trigger ps-current-scale "$APP")
+}
+
 trigger-scheduler-docker-local-scheduler-deploy() {
   declare desc="deploys an image tag for a given application"
   declare trigger="scheduler-deploy"
@@ -47,7 +72,10 @@ trigger-scheduler-docker-local-scheduler-deploy() {
   export DOKKU_WAIT_TO_RETIRE
 
   local TMP_FILE=$(mktemp "/tmp/dokku-${DOKKU_PID}-${FUNCNAME[0]}.XXXXXX")
-  trap "rm -rf '$TMP_FILE' >/dev/null" RETURN INT TERM EXIT
+  local SCALE_FILE=$(mktemp "/tmp/dokku-${DOKKU_PID}-${FUNCNAME[0]}.XXXXXX")
+  trap "rm -rf '$TMP_FILE' '$SCALE_FILE' >/dev/null" RETURN INT TERM EXIT
+
+  fn-scheduler-docker-local-write-deployable-scale "$APP" "$PROCESS_TYPE" "$PROCFILE_EXISTS" "$SCALE_FILE"
 
   local line
   local PROC_TYPE
@@ -56,23 +84,13 @@ trigger-scheduler-docker-local-scheduler-deploy() {
     local PROC_TYPE=${line%%=*}
     local PROC_COUNT=${line#*=}
 
-    if [[ -n "$PROCESS_TYPE" ]] && [[ "$PROC_TYPE" != "$PROCESS_TYPE" ]]; then
-      continue
-    fi
-
-    local PROC_CMD=$(plugn trigger procfile-get-command "$APP" "$PROC_TYPE" "5000" 2>/dev/null || echo '')
-    if [[ "$PROCFILE_EXISTS" == true ]] && [[ "$PROC_CMD" == "" ]]; then
-      dokku_log_warn "Skipping $PROC_TYPE as it is missing from the current Procfile"
-      continue
-    fi
-
     if [[ "$PROC_TYPE" != "web" ]]; then
       fn-scheduler-docker-local-quote-command "$PLUGIN_AVAILABLE_PATH/scheduler-docker-local/bin/scheduler-deploy-process" "$APP" "$IMAGE_SOURCE_TYPE" "$IMAGE" "$IMAGE_TAG" "$PROC_TYPE" "$PROC_COUNT" >>"$TMP_FILE"
       continue
     fi
 
     DOKKU_NETWORK_BIND_ALL="$DOKKU_NETWORK_BIND_ALL" DOKKU_HEROKUISH="$DOKKU_HEROKUISH" DOKKU_CNB="$DOKKU_CNB" DOCKER_RUN_LABEL_ARGS="$DOCKER_RUN_LABEL_ARGS" DOKKU_START_CMD="$DOKKU_START_CMD" DOCKER_STOP_TIME_ARG="$DOCKER_STOP_TIME_ARG" "$PLUGIN_AVAILABLE_PATH/scheduler-docker-local/bin/scheduler-deploy-process" "$APP" "$IMAGE_SOURCE_TYPE" "$IMAGE" "$IMAGE_TAG" "$PROC_TYPE" "$PROC_COUNT"
-  done < <(plugn trigger ps-current-scale "$APP")
+  done <"$SCALE_FILE"
 
   PARALLEL_DEPLOY_COUNT="$(fn-scheduler-docker-local-computed-parallel-schedule-count "$APP")"
 
