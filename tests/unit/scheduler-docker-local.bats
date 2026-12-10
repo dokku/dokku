@@ -277,7 +277,7 @@ teardown() {
   echo "status: $status"
   assert_failure
   assert_output_contains "simulated config-export failure" -1
-  assert_output_contains "Unable to look up the web command in the Procfile"
+  assert_output_contains "command in the Procfile, no containers were changed"
   assert_output_not_contains "Skipping web as it is missing from the current Procfile"
 
   run /bin/bash -c "docker container inspect --format '{{.State.Running}}' $WEB_CID"
