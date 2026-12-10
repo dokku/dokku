@@ -590,6 +590,94 @@ func TestPlanChartInstallsRunsHookPreflight(t *testing.T) {
 	}
 }
 
+func TestPlanChartInstallsRefusesUnknownInstalledVersion(t *testing.T) {
+	previous := ChartHooks
+	t.Cleanup(func() { ChartHooks = previous })
+
+	calls := 0
+	ChartHooks = map[string][]ChartHook{
+		"hooked": {{
+			TargetVersion: "1.1.0",
+			Preflight: func(ctx context.Context, clientset KubernetesClient, chart HelmChart, installedRevision Release) error {
+				calls++
+				return nil
+			},
+			PreUpgrade: func(context.Context, KubernetesClient, HelmChart, Release) error { return nil },
+		}},
+	}
+	chart := HelmChart{ReleaseName: "hooked", ChartPath: "hooked", Namespace: "hooked-system", Version: "1.1.0", DefaultEnabled: true}
+
+	cases := []struct {
+		name   string
+		mutate func(input *PlanChartInstallsInput)
+	}{
+		{name: "unforced", mutate: func(input *PlanChartInstallsInput) {}},
+		{name: "every chart forced", mutate: func(input *PlanChartInstallsInput) { input.ForceInstall = true }},
+		{name: "named with --charts", mutate: func(input *PlanChartInstallsInput) { input.ForceChartNames = []string{"hooked"} }},
+		{name: "named with --charts and --allow-downgrade", mutate: func(input *PlanChartInstallsInput) {
+			input.ForceChartNames = []string{"hooked"}
+			input.AllowDowngrade = true
+		}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			calls = 0
+			input := planFixture([]HelmChart{chart}, "v1.30.0", map[string]Release{"hooked": {Name: "hooked", Namespace: "hooked-system"}}, nil)
+			tc.mutate(&input)
+
+			plans, err := planChartInstalls(context.Background(), input)
+			if err == nil || !strings.Contains(err.Error(), "Chart hooked is deployed as release hooked in namespace hooked-system, but its installed chart version is unknown") {
+				t.Fatalf("expected the unknown version error, got %v", err)
+			}
+			if len(plans) != 0 {
+				t.Errorf("expected no plans, got %+v", plans)
+			}
+			if calls != 0 {
+				t.Errorf("expected no hook preflight, ran %d times", calls)
+			}
+		})
+	}
+
+	t.Run("an upgrade path reports it", func(t *testing.T) {
+		input := planFixture([]HelmChart{chart}, "", map[string]Release{"hooked": {Name: "hooked", Namespace: "hooked-system"}}, nil)
+
+		err := planChartPath(context.Background(), input, []string{"v1.30.0", "v1.31.0"})
+		if err == nil || !strings.Contains(err.Error(), "Kubernetes v1.30.0: Chart hooked is deployed as release hooked in namespace hooked-system, but its installed chart version is unknown") {
+			t.Fatalf("expected the unknown version error, got %v", err)
+		}
+	})
+
+	t.Run("a known installed version is planned with its hooks", func(t *testing.T) {
+		calls = 0
+		input := planFixture([]HelmChart{chart}, "v1.30.0", map[string]Release{"hooked": {Name: "hooked", Namespace: "hooked-system", Version: "1.0.0"}}, nil)
+
+		plans, err := planChartInstalls(context.Background(), input)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(plans) != 1 || !equalStrings(versionsOf(plans[0].Hooks), []string{"1.1.0"}) {
+			t.Fatalf("expected a single plan with the 1.1.0 hook, got %+v", plans)
+		}
+		if calls != 1 {
+			t.Errorf("expected the hook preflight to run once, ran %d times", calls)
+		}
+	})
+
+	t.Run("a chart that is not installed is planned without hooks", func(t *testing.T) {
+		calls = 0
+		input := planFixture([]HelmChart{chart}, "v1.30.0", map[string]Release{}, nil)
+
+		plans, err := planChartInstalls(context.Background(), input)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(plans) != 1 || len(plans[0].Hooks) != 0 {
+			t.Fatalf("expected a single plan without hooks, got %+v", plans)
+		}
+	})
+}
+
 func TestPlanChartInstallsDefersPreflightUntilReplay(t *testing.T) {
 	previous := ChartHooks
 	t.Cleanup(func() { ChartHooks = previous })

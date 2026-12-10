@@ -1353,6 +1353,54 @@ func TestChartInstallDecision(t *testing.T) {
 			wantInstall: false,
 			wantReason:  "Skipping chart: already installed",
 		},
+		{
+			name: "a release with an unknown chart version is refused",
+			input: ChartInstallDecisionInput{
+				Chart:             traefik,
+				IngressClass:      "traefik",
+				InstalledRevision: Release{Name: "traefik", Namespace: "traefik", Version: ""},
+				Target:            pinned,
+			},
+			wantInstall: false,
+			wantErr:     "Chart traefik is deployed as release traefik in namespace traefik, but its installed chart version is unknown",
+		},
+		{
+			name: "a release with an unknown chart version is refused when every chart is forced",
+			input: ChartInstallDecisionInput{
+				Chart:             traefik,
+				ForceInstall:      true,
+				IngressClass:      "traefik",
+				InstalledRevision: Release{Name: "traefik", Namespace: "traefik", Version: ""},
+				Target:            pinned,
+			},
+			wantInstall: false,
+			wantErr:     "Passing --force or --charts does not get past this",
+		},
+		{
+			name: "a release with an unknown chart version is refused when named with --charts",
+			input: ChartInstallDecisionInput{
+				AllowDowngrade:    true,
+				Chart:             traefik,
+				ForceChartNames:   []string{"traefik"},
+				IngressClass:      "traefik",
+				InstalledRevision: Release{Name: "traefik", Namespace: "traefik", Version: ""},
+				Target:            pinned,
+			},
+			wantInstall: false,
+			wantErr:     "helm -n traefik rollback traefik <revision>",
+		},
+		{
+			name: "a disabled release with an unknown chart version is skipped",
+			input: ChartInstallDecisionInput{
+				Chart:             traefik,
+				Disabled:          true,
+				IngressClass:      "traefik",
+				InstalledRevision: Release{Name: "traefik", Namespace: "traefik", Version: ""},
+				Target:            pinned,
+			},
+			wantInstall: false,
+			wantReason:  "Skipping chart: disabled",
+		},
 	}
 
 	for _, tc := range cases {

@@ -2463,7 +2463,9 @@ func kubernetesUpgradeHint(externalCluster bool) string {
 // Kubernetes version, and a deployed release is never downgraded unless the
 // chart is forced with AllowDowngrade. A forced chart deployed at a newer
 // version is reinstalled at that version when it supports the cluster. A
-// release whose newest revision failed is reinstalled even at the target.
+// release whose newest revision failed is reinstalled even at the target. A
+// deployed release whose chart version is unknown is an error, even when the
+// chart is forced, as the upgrade hooks it needs cannot be chosen.
 func chartInstallDecision(input ChartInstallDecisionInput) ChartInstallDecision {
 	if input.Disabled {
 		return ChartInstallDecision{Install: false, Reason: "Skipping chart: disabled"}
@@ -2474,6 +2476,13 @@ func chartInstallDecision(input ChartInstallDecisionInput) ChartInstallDecision 
 	}
 
 	installed := input.InstalledRevision.Name != ""
+	if installed && input.InstalledRevision.Version == "" {
+		return ChartInstallDecision{
+			Install: false,
+			Err:     unknownInstalledVersionError(input.Chart, input.InstalledRevision),
+		}
+	}
+
 	forced := input.ForceInstall || slices.Contains(input.ForceChartNames, input.Chart.ReleaseName)
 	if !input.Target.Compatible() {
 		if installed && !forced {
@@ -2556,6 +2565,19 @@ func chartInstallDecision(input ChartInstallDecisionInput) ChartInstallDecision 
 	}
 
 	return ChartInstallDecision{Install: false, Reason: "Skipping chart: already installed"}
+}
+
+// unknownInstalledVersionError explains that a chart's deployed release has
+// no known chart version, as helm's stored chart metadata for it is missing,
+// and how to recover. Forcing the chart does not help, as the upgrade hooks
+// the release needs depend on the version it is upgraded from.
+func unknownInstalledVersionError(chart HelmChart, revision Release) error {
+	namespace := revision.Namespace
+	if namespace == "" {
+		namespace = chart.Namespace
+	}
+
+	return fmt.Errorf("Chart %s is deployed as release %s in namespace %s, but its installed chart version is unknown as helm's stored chart metadata for the release is missing, so the upgrade hooks it needs cannot be chosen. Passing --force or --charts does not get past this. Roll the release back to a revision whose chart version is known with 'helm -n %s history %s' and 'helm -n %s rollback %s <revision>', or, if no revision has one, uninstall it with 'helm -n %s uninstall %s', which removes its resources, and try again", chart.ReleaseName, revision.Name, namespace, namespace, revision.Name, namespace, revision.Name, namespace, revision.Name)
 }
 
 // InstallHelmChartsInput is the input for the installHelmCharts function
