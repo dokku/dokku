@@ -169,3 +169,23 @@ func TriggerBuildsRecordFinalize(appName, buildID, exitStr string) error {
 
 	return PruneAppBuilds(appName)
 }
+
+// TriggerBuildsRecordSnapshot copies the extracted files the current deploy
+// reads into the snapshot for the build in DOKKU_BUILD_ID. It never fails the
+// deploy: a missing build or a failed copy only logs a warning.
+func TriggerBuildsRecordSnapshot(appName string) error {
+	buildID := os.Getenv("DOKKU_BUILD_ID")
+	if buildID == "" || ValidateBuildID(buildID) != nil {
+		return nil
+	}
+
+	if _, err := ReadBuild(appName, buildID); err != nil {
+		return nil
+	}
+
+	if err := SnapshotExtractedFiles(appName, buildID); err != nil {
+		common.LogWarn(fmt.Sprintf("Unable to record extracted files for build %s: %s", buildID, err))
+	}
+
+	return nil
+}

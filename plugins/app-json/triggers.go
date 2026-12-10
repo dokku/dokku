@@ -260,3 +260,23 @@ func TriggerPostReleaseBuilder(builderType string, appName string, image string)
 
 	return executeScript(appName, image, imageTag, "heroku.postdeploy")
 }
+
+// TriggerExtractedFiles prints the app.json extracted for an app. The deployed
+// mode prints the stored app.json, while the pending mode prints the app.json
+// the current deploy reads.
+func TriggerExtractedFiles(appName string, mode string) error {
+	switch mode {
+	case "deployed":
+		if common.FileExists(getAppJSONPath(appName)) {
+			common.PrintExtractedFile("app-json", "app.json", getAppJSONPath(appName))
+		}
+	case "pending":
+		if hasAppJSON(appName) {
+			common.PrintExtractedFile("app-json", "app.json", getProcessSpecificAppJSONPath(appName))
+		}
+	default:
+		return fmt.Errorf("Invalid extracted-files mode: %s", mode)
+	}
+
+	return nil
+}

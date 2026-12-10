@@ -5,6 +5,7 @@
 /builds-generate-id
 /builds-record-discard
 /builds-record-finalize
+/builds-record-snapshot
 /builds-record-start
 /install
 /post-app-rename-setup

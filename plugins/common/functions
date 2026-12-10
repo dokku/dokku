@@ -892,6 +892,7 @@ cmd-deploy() {
 
   verify_app_name "$APP"
   local DOKKU_SCHEDULER=$(get_app_scheduler "$APP")
+  plugn trigger builds-record-snapshot "$APP" || true
   plugn trigger scheduler-deploy "$DOKKU_SCHEDULER" "$APP" "$IMAGE_TAG" "$PROCESS_TYPE"
 }
 
@@ -904,6 +905,7 @@ release_and_deploy() {
   local SOURCE="${3:-deploy}"
 
   dokku_setup_build_capture "$APP" "$SOURCE"
+  plugn trigger builds-record-snapshot "$APP" || true
 
   local IMAGE=$(get_app_image_name "$APP" "$IMAGE_TAG")
   local exit_code=0

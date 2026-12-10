@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -eo pipefail
+[[ $DOKKU_TRACE ]] && set -x
+source "$PLUGIN_CORE_AVAILABLE_PATH/common/functions"
+source "$PLUGIN_AVAILABLE_PATH/nginx-vhosts/internal-functions"
+
+fn-nginx-vhosts-print-extracted-template() {
+  declare desc="prints the extracted-files entries for an nginx template and its includes directory"
+  declare TEMPLATE_PATH="$1" INCLUDES_DIR="$2"
+
+  if [[ ! -f "$TEMPLATE_PATH" ]]; then
+    return
+  fi
+
+  printf '%s\t%s\t%s\n' "nginx-vhosts" "nginx.conf.sigil" "$TEMPLATE_PATH"
+  if [[ -d "$INCLUDES_DIR" ]]; then
+    printf '%s\t%s\t%s\n' "nginx-vhosts" "nginx.conf.sigil.d" "$INCLUDES_DIR"
+  fi
+}
+
+trigger-nginx-vhosts-extracted-files() {
+  declare desc="prints the nginx template and includes extracted for an app"
+  declare trigger="extracted-files"
+  declare APP="$1" MODE="$2"
+  local APP_DIR="${DOKKU_LIB_ROOT}/data/nginx-vhosts/app-$APP"
+
+  if [[ "$MODE" != "deployed" ]] && [[ "$MODE" != "pending" ]]; then
+    dokku_log_fail "Invalid extracted-files mode: $MODE"
+  fi
+
+  if [[ "$(fn-nginx-computed-disable-custom-config "$APP")" == "true" ]]; then
+    return
+  fi
+
+  if [[ "$MODE" == "pending" ]]; then
+    if [[ -f "$APP_DIR/nginx.conf.sigil.$DOKKU_PID.missing" ]]; then
+      return
+    fi
+
+    if [[ -f "$APP_DIR/nginx.conf.sigil.$DOKKU_PID" ]]; then
+      fn-nginx-vhosts-print-extracted-template "$APP_DIR/nginx.conf.sigil.$DOKKU_PID" "$APP_DIR/includes.$DOKKU_PID"
+      return
+    fi
+  fi
+
+  fn-nginx-vhosts-print-extracted-template "$APP_DIR/nginx.conf.sigil" "$APP_DIR/includes"
+}
+
+trigger-nginx-vhosts-extracted-files "$@"

@@ -106,7 +106,9 @@ trigger-scheduler-docker-local-scheduler-run() {
 
   local POTENTIAL_PROCFILE_KEY="$1"
   if [[ -n "$POTENTIAL_PROCFILE_KEY" ]]; then
-    PROC_CMD=$(plugn trigger procfile-get-command "$APP" "$POTENTIAL_PROCFILE_KEY" "5000" 2>/dev/null || echo '')
+    if ! PROC_CMD=$(plugn trigger procfile-get-command "$APP" "$POTENTIAL_PROCFILE_KEY" "5000"); then
+      dokku_log_fail "Unable to look up the $POTENTIAL_PROCFILE_KEY command in the Procfile"
+    fi
 
     if [[ -n "$PROC_CMD" ]]; then
       dokku_log_info1_quiet "Found '$POTENTIAL_PROCFILE_KEY' in Procfile, running that command"

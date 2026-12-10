@@ -1482,6 +1482,81 @@ func TestParseOverrideKey(t *testing.T) {
 	}
 }
 
+// stubProcfileCommandFetcher replaces the procfile-get-command call for the duration of a test
+func stubProcfileCommandFetcher(t *testing.T, command string, err error) {
+	t.Helper()
+
+	original := procfileCommandFetcher
+	procfileCommandFetcher = func(appName string, processType string, port string) (string, error) {
+		return command, err
+	}
+	t.Cleanup(func() {
+		procfileCommandFetcher = original
+	})
+}
+
+func TestResolveRunCommand(t *testing.T) {
+	testCases := []struct {
+		name            string
+		args            []string
+		procfileCommand string
+		procfileErr     error
+		expected        []string
+		expectError     bool
+	}{
+		{
+			name:     "no arguments runs the shell",
+			args:     []string{},
+			expected: []string{"/bin/bash"},
+		},
+		{
+			name:        "multiple arguments run as given",
+			args:        []string{"python3", "manage.py"},
+			procfileErr: errors.New("should not be called"),
+			expected:    []string{"python3", "manage.py"},
+		},
+		{
+			name:            "procfile process type runs its command",
+			args:            []string{"worker"},
+			procfileCommand: "python3 worker.py --queue 'high priority'",
+			expected:        []string{"python3", "worker.py", "--queue", "high priority"},
+		},
+		{
+			name:     "missing process type runs the argument",
+			args:     []string{"ls"},
+			expected: []string{"ls"},
+		},
+		{
+			name:        "lookup failure is returned",
+			args:        []string{"worker"},
+			procfileErr: errors.New("config-export failed"),
+			expectError: true,
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Setenv("DOKKU_QUIET_OUTPUT", "1")
+			stubProcfileCommandFetcher(t, testCase.procfileCommand, testCase.procfileErr)
+
+			command, err := resolveRunCommand("test-app", testCase.args, "/bin/bash")
+			if testCase.expectError {
+				if err == nil {
+					t.Fatal("expected the lookup error to be returned, got none")
+				}
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if strings.Join(command, "\x00") != strings.Join(testCase.expected, "\x00") {
+				t.Fatalf("expected command %q, got %q", testCase.expected, command)
+			}
+		})
+	}
+}
+
 func TestTypedOverrideValue(t *testing.T) {
 	cases := []struct {
 		value string
@@ -1742,4 +1817,38 @@ func TestWaitForDeploymentsGone(t *testing.T) {
 			t.Fatal("expected a timeout error")
 		}
 	})
+}
+
+func TestExtractStartCommandUsesTheProcfileCommand(t *testing.T) {
+	t.Setenv("DOKKU_LIB_ROOT", t.TempDir())
+	stubProcfileCommandFetcher(t, "python3 web.py", nil)
+
+	command, err := extractStartCommand(StartCommandInput{AppName: "test-app", ProcessType: "web", ImageSourceType: "pack", Port: 5000})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if command != "python3 web.py" {
+		t.Fatalf("expected the Procfile command, got %q", command)
+	}
+}
+
+func TestExtractStartCommandReturnsLookupErrors(t *testing.T) {
+	t.Setenv("DOKKU_LIB_ROOT", t.TempDir())
+	stubProcfileCommandFetcher(t, "", errors.New("config-export failed"))
+
+	if _, err := extractStartCommand(StartCommandInput{AppName: "test-app", ProcessType: "web", ImageSourceType: "pack", Port: 5000}); err == nil {
+		t.Fatal("expected the lookup error to be returned, got none")
+	}
+}
+
+func TestExtractStartCommandSkipsTheLookupForHerokuish(t *testing.T) {
+	stubProcfileCommandFetcher(t, "", errors.New("should not be called"))
+
+	command, err := extractStartCommand(StartCommandInput{AppName: "test-app", ProcessType: "web", ImageSourceType: "herokuish", Port: 5000})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if command != "/start web" {
+		t.Fatalf("expected the herokuish start command, got %q", command)
+	}
 }

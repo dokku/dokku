@@ -539,6 +539,21 @@ set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 # TODO
 ```
 
+### `builds-record-snapshot`
+
+- Description: Copies the extracted files the current deploy reads into the snapshot for the build in `DOKKU_BUILD_ID`, replacing any earlier snapshot for that build. The files are listed with the `extracted-files` trigger in `pending` mode. Does nothing when `DOKKU_BUILD_ID` is unset or has no build record, and only logs a warning when the snapshot cannot be written.
+- Invoked by: after the `post-extract` trigger in a git-based build, after build capture is set up in `release_and_deploy`, and before `scheduler-deploy` in `dokku deploy` and `ps:restart`
+- Arguments: `$APP`
+- Example:
+
+```shell
+#!/usr/bin/env bash
+
+set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
+
+# TODO
+```
+
 ### `caddy-template-source`
 
 - Description: Retrieves an alternative template for the caddy compose config
@@ -1251,6 +1266,31 @@ set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 APP="$1"; FORMAT="$2"
 
 # TODO
+```
+
+### `extracted-files`
+
+- Description: Prints the files and directories a plugin extracted from an app's source or image, one per line as `<plugin>\t<name>\t<path>`. The name is a relative, slash-separated path such as `Procfile` or `nginx.conf.sigil.d`, and the path is the absolute location of the file or directory on disk. In `deployed` mode, only the stored copies from the last successful deploy are printed. In `pending` mode, the copies the current deploy reads are printed: the process-specific `<file>.$DOKKU_PID` copy when one exists, nothing when a `<file>.$DOKKU_PID.missing` marker exists, and the stored copy otherwise. Plugins that store extracted files should implement this trigger so `builds:files` and `builds:file` can show them.
+- Invoked by: `builds:files`, `builds:file` and the `builds-record-snapshot` trigger
+- Arguments: `$APP $MODE`
+- Example:
+
+```shell
+#!/usr/bin/env bash
+
+set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
+APP="$1"; MODE="$2"
+
+STORED="$DOKKU_LIB_ROOT/data/my-plugin/$APP/my-plugin.toml"
+if [[ "$MODE" == "pending" ]] && [[ -f "$STORED.$DOKKU_PID.missing" ]]; then
+  exit 0
+fi
+
+if [[ "$MODE" == "pending" ]] && [[ -f "$STORED.$DOKKU_PID" ]]; then
+  printf '%s\t%s\t%s\n' "my-plugin" "my-plugin.toml" "$STORED.$DOKKU_PID"
+elif [[ -f "$STORED" ]]; then
+  printf '%s\t%s\t%s\n' "my-plugin" "my-plugin.toml" "$STORED"
+fi
 ```
 
 ### `git-deploy-branch`
@@ -2514,7 +2554,7 @@ curl "https://dokku.me/starting/${APP}" || true
 
 ### `procfile-get-command`
 
-- Description: Fetches the command for a specific process type
+- Description: Fetches the command for a specific process type. The trigger exits `0` with no output when the app has no Procfile or the process type is not defined in it. It exits non-zero, with the reason on stderr, when the command cannot be looked up, for example when the Procfile cannot be parsed or the app config cannot be exported. Callers should treat a non-zero exit as a failure and not as a missing process type.
 - Invoked by: `internally`
 - Arguments: `$APP $PROCESS_TYPE $PORT`
 - Example:
@@ -2524,7 +2564,13 @@ curl "https://dokku.me/starting/${APP}" || true
 
 set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 
-# TODO
+APP="$1"; PROCESS_TYPE="$2"
+if ! PROC_CMD="$(plugn trigger procfile-get-command "$APP" "$PROCESS_TYPE" "5000")"; then
+  echo "Unable to look up the $PROCESS_TYPE command" >&2
+  exit 1
+fi
+
+[[ -z "$PROC_CMD" ]] && echo "$PROCESS_TYPE is not defined in the Procfile"
 ```
 
 ### `procfile-exists`

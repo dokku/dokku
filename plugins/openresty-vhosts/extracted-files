@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+source "$PLUGIN_CORE_AVAILABLE_PATH/common/functions"
+source "$PLUGIN_AVAILABLE_PATH/openresty-vhosts/internal-functions"
+set -eo pipefail
+[[ $DOKKU_TRACE ]] && set -x
+
+fn-openresty-vhosts-print-extracted-dir() {
+  declare desc="prints the extracted-files entry for an openresty includes directory"
+  declare NAME="$1" DIR="$2"
+
+  if [[ -n "$DIR" ]] && [[ -d "$DIR" ]]; then
+    printf '%s\t%s\t%s\n' "openresty-vhosts" "$NAME" "$DIR"
+  fi
+}
+
+trigger-openresty-vhosts-extracted-files() {
+  declare desc="prints the openresty includes directories extracted for an app"
+  declare trigger="extracted-files"
+  declare APP="$1" MODE="$2"
+  local APP_DIR="${DOKKU_LIB_ROOT}/data/openresty-vhosts/app-$APP"
+
+  case "$MODE" in
+    deployed)
+      fn-openresty-vhosts-print-extracted-dir "openresty/http-includes" "$APP_DIR/openresty-http-includes"
+      fn-openresty-vhosts-print-extracted-dir "openresty/http-location-includes" "$APP_DIR/openresty-location-includes"
+      ;;
+    pending)
+      fn-openresty-vhosts-print-extracted-dir "openresty/http-includes" "$(fn-openresty-get-http-includes-dir "$APP")"
+      fn-openresty-vhosts-print-extracted-dir "openresty/http-location-includes" "$(fn-openresty-get-location-includes-dir "$APP")"
+      ;;
+    *)
+      dokku_log_fail "Invalid extracted-files mode: $MODE"
+      ;;
+  esac
+}
+
+trigger-openresty-vhosts-extracted-files "$@"

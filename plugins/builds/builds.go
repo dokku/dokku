@@ -494,4 +494,5 @@ func removeBuildFiles(appName, buildID string) {
 	if err := os.Remove(LogPathFor(appName, buildID)); err != nil && !os.IsNotExist(err) {
 		common.LogWarn(fmt.Sprintf("Could not remove build log %s/%s.log: %s", appName, buildID, err))
 	}
+	removeSnapshotDirs(appName, buildID)
 }

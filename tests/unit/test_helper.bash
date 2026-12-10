@@ -516,6 +516,37 @@ teardown_test_tls() {
   rm -rf "$TLS"
 }
 
+FAILING_PROCFILE_LOOKUP_PLUGIN_NAME="failing-procfile-lookup-test"
+
+setup_failing_procfile_lookup_plugin() {
+  declare desc="installs a plugin whose config-export hook fails for the envfile format, which only Procfile command lookups request"
+  local PLUGIN_DIR="$PLUGIN_AVAILABLE_PATH/$FAILING_PROCFILE_LOOKUP_PLUGIN_NAME"
+  mkdir -p "$PLUGIN_DIR"
+
+  cat <<EOF >"$PLUGIN_DIR/plugin.toml"
+[plugin]
+description = "test plugin failing procfile command lookups"
+version = "0.1.0"
+[plugin.config]
+EOF
+
+  cat <<'EOF' >"$PLUGIN_DIR/config-export"
+#!/usr/bin/env bash
+if [[ "$4" == "envfile" ]]; then
+  echo "simulated config-export failure" >&2
+  exit 1
+fi
+EOF
+  chmod +x "$PLUGIN_DIR/config-export"
+
+  dokku plugin:enable "$FAILING_PROCFILE_LOOKUP_PLUGIN_NAME"
+}
+
+teardown_failing_procfile_lookup_plugin() {
+  declare desc="removes the plugin installed by setup_failing_procfile_lookup_plugin"
+  rm -rf "${PLUGIN_ENABLED_PATH:?}/$FAILING_PROCFILE_LOOKUP_PLUGIN_NAME" "${PLUGIN_AVAILABLE_PATH:?}/$FAILING_PROCFILE_LOOKUP_PLUGIN_NAME"
+}
+
 custom_ssl_nginx_template() {
   local APP="$1"
   local APP_REPO_DIR="$2"

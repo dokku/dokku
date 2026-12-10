@@ -41,6 +41,10 @@ func main() {
 		appName := flag.Arg(0)
 		sourceWorkDir := flag.Arg(1)
 		err = scheduler_k3s.TriggerCorePostExtract(appName, sourceWorkDir)
+	case "extracted-files":
+		appName := flag.Arg(0)
+		mode := flag.Arg(1)
+		err = scheduler_k3s.TriggerExtractedFiles(appName, mode)
 	case "install":
 		err = scheduler_k3s.TriggerInstall()
 	case "post-app-clone-setup":

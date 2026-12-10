@@ -101,15 +101,28 @@ func getPhaseScript(appName string, phase string) (string, error) {
 	return appJSON.Scripts.Dokku.Postdeploy, nil
 }
 
-// getReleaseCommand extracts the release command from a given app's procfile
-func getReleaseCommand(appName string) string {
-	processType := "release"
-	port := "5000"
-	results, _ := common.CallPlugnTrigger(common.PlugnTriggerInput{
+// procfileCommandFetcher returns the command for a process type in an app's
+// Procfile. It is a variable so that tests can run without plugn.
+var procfileCommandFetcher = fetchProcfileCommand
+
+// fetchProcfileCommand fetches the command for a process type via the
+// procfile-get-command trigger. A process type that is missing from the
+// Procfile returns an empty command and no error.
+func fetchProcfileCommand(appName string, processType string, port string) (string, error) {
+	results, err := common.CallPlugnTrigger(common.PlugnTriggerInput{
 		Trigger: "procfile-get-command",
 		Args:    []string{appName, processType, port},
 	})
-	return results.StdoutContents()
+	if err != nil {
+		return "", fmt.Errorf("Unable to look up the %s command in the Procfile: %w", processType, err)
+	}
+
+	return results.StdoutContents(), nil
+}
+
+// getReleaseCommand extracts the release command from a given app's procfile
+func getReleaseCommand(appName string) (string, error) {
+	return procfileCommandFetcher(appName, "release", "5000")
 }
 
 func hasAppJSON(appName string) bool {
@@ -142,8 +155,11 @@ func executeScript(appName string, image string, imageTag string, phase string) 
 	command := ""
 	phaseSource := ""
 	if phase == "release" {
-		command = getReleaseCommand(appName)
+		var err error
 		phaseSource = "Procfile"
+		if command, err = getReleaseCommand(appName); err != nil {
+			return err
+		}
 	} else {
 		var err error
 		phaseSource = "app.json"

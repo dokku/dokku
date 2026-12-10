@@ -44,6 +44,10 @@ func main() {
 		appName := flag.Arg(0)
 		sourceWorkDir := flag.Arg(1)
 		err = appjson.TriggerCorePostExtract(appName, sourceWorkDir)
+	case "extracted-files":
+		appName := flag.Arg(0)
+		mode := flag.Arg(1)
+		err = appjson.TriggerExtractedFiles(appName, mode)
 	case "install":
 		err = appjson.TriggerInstall()
 	case "post-app-clone-setup":

@@ -20,7 +20,6 @@ import (
 	nginxvhosts "github.com/dokku/dokku/plugins/nginx-vhosts"
 	"github.com/dokku/dokku/plugins/registry"
 	"github.com/fatih/color"
-	"github.com/kballard/go-shellquote"
 	"github.com/ryanuber/columnize"
 	corev1 "k8s.io/api/core/v1"
 	v1 "k8s.io/api/core/v1"
@@ -1135,23 +1134,9 @@ func TriggerSchedulerRun(scheduler string, appName string, envCount int, args []
 	imageSourceType := imageMetadata.SourceType
 
 	// todo: do something with docker args
-	command := args
-	commandShell := common.GetDokkuAppShell(appName)
-	if len(args) == 0 {
-		command = []string{commandShell}
-	} else if len(args) == 1 {
-		resp, err := common.CallPlugnTrigger(common.PlugnTriggerInput{
-			Trigger: "procfile-get-command",
-			Args:    []string{appName, args[0], "5000"},
-		})
-		if err == nil && resp.StdoutContents() != "" {
-			common.LogInfo1Quiet(fmt.Sprintf("Found '%s' in Procfile, running that command", args[0]))
-			words, err := shellquote.Split(resp.StdoutContents())
-			if err != nil {
-				return fmt.Errorf("Error parsing Procfile command: %w", err)
-			}
-			command = words
-		}
+	command, err := resolveRunCommand(appName, args, common.GetDokkuAppShell(appName))
+	if err != nil {
+		return err
 	}
 
 	entrypoint := ""
@@ -1622,5 +1607,25 @@ func checkDeployBlockedByUpgrade(ctx context.Context) error {
 	if active := deployBlockedByUpgrade(jobs); len(active) > 0 {
 		return fmt.Errorf("Deploys are refused while k3s is being upgraded (active upgrade jobs: %s). Deploy after 'dokku scheduler-k3s:upgrade' finishes", strings.Join(active, ", "))
 	}
+	return nil
+}
+
+// TriggerExtractedFiles prints the kustomization directory extracted for an
+// app. The deployed mode prints the stored directory, while the pending mode
+// prints the directory the current deploy reads.
+func TriggerExtractedFiles(appName string, mode string) error {
+	switch mode {
+	case "deployed":
+		if common.DirectoryExists(getKustomizeDirectory(appName)) {
+			common.PrintExtractedFile("scheduler-k3s", "kustomization", getKustomizeDirectory(appName))
+		}
+	case "pending":
+		if hasKustomizeDirectory(appName) {
+			common.PrintExtractedFile("scheduler-k3s", "kustomization", getProcessSpecificKustomizeRootPath(appName))
+		}
+	default:
+		return fmt.Errorf("Invalid extracted-files mode: %s", mode)
+	}
+
 	return nil
 }

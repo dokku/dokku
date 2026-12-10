@@ -36,6 +36,9 @@ func main() {
 		buildID := flag.Arg(1)
 		exitStr := flag.Arg(2)
 		err = builds.TriggerBuildsRecordFinalize(appName, buildID, exitStr)
+	case "builds-record-snapshot":
+		appName := flag.Arg(0)
+		err = builds.TriggerBuildsRecordSnapshot(appName)
 	case "builds-record-start":
 		appName := flag.Arg(0)
 		buildID := flag.Arg(1)

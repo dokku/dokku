@@ -7,15 +7,21 @@ trigger-builder-pack-docker-args-process-deploy() {
   declare trigger="docker-args-process-deploy"
   declare APP="$1" IMAGE_SOURCE_TYPE="$2" IMAGE_TAG="$3" PROC_TYPE="$4"
   local STDIN=$(cat)
-  local inject_launcher output
+  local inject_launcher output proc_cmd
 
   if [[ "$IMAGE_SOURCE_TYPE" != "pack" ]]; then
     return
   fi
 
   inject_launcher=true
-  if [[ -n "$IMAGE_TAG" ]] && [[ -n "$PROC_TYPE" ]] && [[ -z "$(plugn trigger procfile-get-command "$APP" "$PROC_TYPE" "5000" 2>/dev/null || echo '')" ]]; then
-    inject_launcher=false
+  if [[ -n "$IMAGE_TAG" ]] && [[ -n "$PROC_TYPE" ]]; then
+    if ! proc_cmd="$(plugn trigger procfile-get-command "$APP" "$PROC_TYPE" "5000")"; then
+      return 1
+    fi
+
+    if [[ -z "$proc_cmd" ]]; then
+      inject_launcher=false
+    fi
   fi
 
   if [[ "$inject_launcher" == "true" ]]; then

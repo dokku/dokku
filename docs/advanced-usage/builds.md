@@ -7,6 +7,10 @@ Every deploy that flows through Dokku - whether triggered by `git push`, `ps:reb
 
 ```
 builds:cancel <app>                               # Cancel a running build for an app
+builds:file <app> <build-id>|current|deployed <name>
+                                                  # Show the contents of an extracted file
+builds:files <app> [<build-id>|current|deployed] [--format json]
+                                                  # List the files extracted for a build or currently deployed
 builds:info <app> <build-id> [--format json]      # Show details for a single build
 builds:list [<app>] [--format json] [--kind ...] [--status ...]
                                                   # List builds (running across all apps, or running + history for one)
@@ -22,6 +26,7 @@ Every build is identified by a sortable base36 ULID-style id (`DOKKU_BUILD_ID`) 
 
 - `$DOKKU_LIB_ROOT/data/builds/<app>/<build-id>.json` - the structured record
 - `$DOKKU_LIB_ROOT/data/builds/<app>/<build-id>.log` - the captured stdout/stderr of the deploy
+- `$DOKKU_LIB_ROOT/data/builds/<app>/<build-id>.files/` - a snapshot of the files extracted for the build, see [extracted files](#extracted-files)
 
 Build ids are made up of lowercase letters, digits and hyphens. The `builds` commands and build record triggers reject any other value with an `Invalid build id` error, and an inherited `DOKKU_BUILD_ID` that does not match this format is replaced with a newly generated id.
 
@@ -117,6 +122,36 @@ dokku builds:output myapp current
 ```
 
 If the on-disk log file is missing (for example, a build from before this plugin was installed), `builds:output` falls back to `journalctl -t dokku-<build-id>`.
+
+## Extracted files
+
+Deploys read a number of files extracted from the app's source code or image, such as the `Procfile`, `app.json`, `CHECKS` file, a custom `nginx.conf.sigil` and its includes, openresty includes and the k3s kustomization folder. `builds:files` lists these files and `builds:file` prints the contents of one of them.
+
+```shell
+# list the files stored for the app by the last successful deploy
+dokku builds:files myapp
+
+# list the files a specific build used
+dokku builds:files myapp 01j8c4xv7bk5w3
+
+# print the Procfile a specific build used
+dokku builds:file myapp 01j8c4xv7bk5w3 Procfile
+
+# print the Procfile currently stored for the app
+dokku builds:file myapp deployed Procfile
+```
+
+Both commands take one of the following sources:
+
+- `deployed`: the files currently stored for the app, as promoted by the last successful deploy. This is the default for `builds:files`. The nginx template and its includes are promoted when the nginx config is built.
+- `<build-id>`: the files a build used, as recorded in its snapshot.
+- `current`: the snapshot of the in-flight build, resolved from the app's deploy lock in the same way as `builds:output current`. Only git-based builds, including `ps:rebuild`, hold the deploy lock, so deploys triggered by commands such as `config:set`, `ps:start`, `ps:restart` and `ps:scale` cannot be resolved as `current`. Use `builds:list` to find their build id instead.
+
+`builds:files` prints the name, plugin and size of each file, and supports `--format json`. Extracted directories are listed as one entry per file, for example `kustomization/kustomization.yaml` or `nginx.conf.sigil.d/extra.conf`. Symlinks and other files that are not regular files are skipped and never followed.
+
+The snapshot for a build is recorded after the source is extracted, so a build that fails before it is deployed can still be inspected. It is refreshed when the release and deploy phases start, and deploys that do not extract any files, such as `config:set` or `ps:restart`, record the stored files they deploy with. A `dokku deploy` run directly does not set up a build record and does not record a snapshot. Builds recorded before this feature was added have no snapshot.
+
+Snapshots are stored alongside the build record and are removed along with it by [retention](#retention), `builds:prune` and `apps:destroy`. They are not included in backups.
 
 ## Cancelling a build
 

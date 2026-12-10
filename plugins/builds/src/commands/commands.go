@@ -19,6 +19,8 @@ Additional commands:`
 
 	helpContent = `
     builds:cancel <app>, Cancel a running build for an app
+    builds:file <app> <build-id>|current|deployed <name>, Show the contents of an extracted file
+    builds:files <app> [<build-id>|current|deployed] [--format json], List the files extracted for a build or currently deployed
     builds:info <app> <build-id> [--format json|stdout], Show details for a single build
     builds:list [<app>] [--format json] [--kind build|deploy] [--status <status>], List builds
     builds:output <app> [<build-id>|current], Show build output

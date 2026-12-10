@@ -41,6 +41,7 @@ git_trigger_build() {
   if ! plugn trigger post-extract "$APP" "$TMP_WORK_DIR" "$REV"; then
     return 1
   fi
+  plugn trigger builds-record-snapshot "$APP" || true
 
   BUILDER="$(plugn trigger builder-detect "$APP" "$TMP_WORK_DIR" | head -n1 || true)"
   if [[ -z "$BUILDER" ]]; then

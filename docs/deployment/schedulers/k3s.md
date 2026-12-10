@@ -485,6 +485,10 @@ The global default value may be set by passing an empty value for the option.
 dokku scheduler-k3s:set --global deploy-timeout
 ```
 
+### Procfile command lookups
+
+The command for each process type is looked up in the app's `Procfile` when the deployment is generated, and `run` looks up its argument in the `Procfile` as well. If a lookup fails - for example, because the app config cannot be exported - the deploy or `run` fails with the reason for the failure instead of falling back to the image's default command or to running the argument as a command.
+
 ### Restarting apps
 
 A `ps:restart` re-renders the app's Helm chart from its current configuration and upgrades the release, which is how configuration changes are picked up. Pods cycle because each Deployment's pod template carries an `app.kubernetes.io/version` annotation that changes on restart.
