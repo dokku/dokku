@@ -21,6 +21,15 @@ func main() {
 		args := flag.NewFlagSet("builds:cancel", flag.ExitOnError)
 		args.Parse(os.Args[2:])
 		err = builds.CommandCancel(args.Arg(0))
+	case "file":
+		args := flag.NewFlagSet("builds:file", flag.ExitOnError)
+		args.Parse(os.Args[2:])
+		err = builds.CommandFile(args.Arg(0), args.Arg(1), args.Arg(2))
+	case "files":
+		args := flag.NewFlagSet("builds:files", flag.ExitOnError)
+		format := args.String("format", "stdout", "format: [ stdout | json ]")
+		args.Parse(os.Args[2:])
+		err = builds.CommandFiles(args.Arg(0), args.Arg(1), *format)
 	case "info":
 		args := flag.NewFlagSet("builds:info", flag.ExitOnError)
 		format := args.String("format", "stdout", "format: [ stdout | json ]")

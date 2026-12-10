@@ -1143,3 +1143,9 @@ func VerifyAppName(appName string) error {
 
 	return nil
 }
+
+// PrintExtractedFile prints an extracted-files trigger entry for a file or
+// directory extracted by a plugin
+func PrintExtractedFile(pluginName string, name string, path string) {
+	fmt.Printf("%s\t%s\t%s\n", pluginName, name, path)
+}

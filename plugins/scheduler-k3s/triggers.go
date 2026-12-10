@@ -1609,3 +1609,23 @@ func checkDeployBlockedByUpgrade(ctx context.Context) error {
 	}
 	return nil
 }
+
+// TriggerExtractedFiles prints the kustomization directory extracted for an
+// app. The deployed mode prints the stored directory, while the pending mode
+// prints the directory the current deploy reads.
+func TriggerExtractedFiles(appName string, mode string) error {
+	switch mode {
+	case "deployed":
+		if common.DirectoryExists(getKustomizeDirectory(appName)) {
+			common.PrintExtractedFile("scheduler-k3s", "kustomization", getKustomizeDirectory(appName))
+		}
+	case "pending":
+		if hasKustomizeDirectory(appName) {
+			common.PrintExtractedFile("scheduler-k3s", "kustomization", getProcessSpecificKustomizeRootPath(appName))
+		}
+	default:
+		return fmt.Errorf("Invalid extracted-files mode: %s", mode)
+	}
+
+	return nil
+}

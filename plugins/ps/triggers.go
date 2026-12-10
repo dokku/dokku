@@ -354,3 +354,23 @@ func TriggerPsGetProperty(appName string, property string) error {
 	fmt.Println(fn(appName))
 	return nil
 }
+
+// TriggerExtractedFiles prints the Procfile extracted for an app. The deployed
+// mode prints the stored Procfile, while the pending mode prints the Procfile
+// the current deploy reads.
+func TriggerExtractedFiles(appName string, mode string) error {
+	switch mode {
+	case "deployed":
+		if common.FileExists(getProcfilePath(appName)) {
+			common.PrintExtractedFile("ps", "Procfile", getProcfilePath(appName))
+		}
+	case "pending":
+		if hasProcfile(appName) {
+			common.PrintExtractedFile("ps", "Procfile", getProcessSpecificProcfilePath(appName))
+		}
+	default:
+		return fmt.Errorf("Invalid extracted-files mode: %s", mode)
+	}
+
+	return nil
+}

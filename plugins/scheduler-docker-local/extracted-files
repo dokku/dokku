@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -eo pipefail
+[[ $DOKKU_TRACE ]] && set -x
+source "$PLUGIN_CORE_AVAILABLE_PATH/common/functions"
+source "$PLUGIN_AVAILABLE_PATH/scheduler-docker-local/internal-functions"
+
+trigger-scheduler-docker-local-extracted-files() {
+  declare desc="prints the CHECKS file extracted for an app"
+  declare trigger="extracted-files"
+  declare APP="$1" MODE="$2"
+  local CHECKS_PATH
+
+  case "$MODE" in
+    deployed)
+      CHECKS_PATH="$(fn-scheduler-docker-local-get-checks-file-path "$APP")"
+      if [[ -f "$CHECKS_PATH" ]]; then
+        printf '%s\t%s\t%s\n' "scheduler-docker-local" "CHECKS" "$CHECKS_PATH"
+      fi
+      ;;
+    pending)
+      if fn-scheduler-docker-local-has-checks-file "$APP"; then
+        printf '%s\t%s\t%s\n' "scheduler-docker-local" "CHECKS" "$(fn-scheduler-docker-local-get-process-specific-checks-file-path "$APP")"
+      fi
+      ;;
+    *)
+      dokku_log_fail "Invalid extracted-files mode: $MODE"
+      ;;
+  esac
+}
+
+trigger-scheduler-docker-local-extracted-files "$@"

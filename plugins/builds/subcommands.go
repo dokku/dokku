@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -382,20 +383,20 @@ func CommandOutput(appName, buildID string) error {
 		return err
 	}
 
-	if buildID == "" || buildID == "current" {
-		body, err := os.ReadFile(deployLockPath(appName))
+	if buildID == "" || buildID == FilesSourceCurrent {
+		id, deploying, err := currentBuildID(appName)
 		if err != nil {
-			if os.IsNotExist(err) {
-				common.LogInfo1("App not currently deploying")
-				return nil
-			}
 			return err
 		}
-		buildID = strings.TrimSpace(string(body))
-		if buildID == "" {
+		if !deploying {
+			common.LogInfo1("App not currently deploying")
+			return nil
+		}
+		if id == "" {
 			common.LogInfo1("No matching app deploy found")
 			return nil
 		}
+		buildID = id
 	}
 
 	if err := ValidateBuildID(buildID); err != nil {
@@ -441,6 +442,82 @@ func execStreaming(name string, args ...string) error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
+}
+
+// CommandFiles lists the extracted files for a build, the in-flight build or
+// the files currently stored for an app
+func CommandFiles(appName string, source string, format string) error {
+	if format == "" {
+		format = "stdout"
+	}
+	if format != "stdout" && format != "json" {
+		return fmt.Errorf("Invalid format specified, supported formats: json, stdout")
+	}
+	if err := common.VerifyAppName(appName); err != nil {
+		return err
+	}
+
+	files, err := resolveExtractedFiles(appName, source)
+	if err != nil {
+		return err
+	}
+
+	if format == "json" {
+		body, err := json.Marshal(files)
+		if err != nil {
+			return err
+		}
+		common.Log(string(body))
+		return nil
+	}
+
+	if len(files) == 0 {
+		fmt.Println("No extracted files found")
+		return nil
+	}
+
+	rows := []string{"Name | Plugin | Size"}
+	for _, file := range files {
+		rows = append(rows, fmt.Sprintf("%s | %s | %d", file.Name, file.Plugin, file.Size))
+	}
+	fmt.Println(columnize.SimpleFormat(rows))
+	return nil
+}
+
+// CommandFile prints the contents of a single extracted file for a build, the
+// in-flight build or the files currently stored for an app
+func CommandFile(appName string, source string, name string) error {
+	if err := common.VerifyAppName(appName); err != nil {
+		return err
+	}
+	if source == "" {
+		return errors.New("Please specify a build id, current or deployed")
+	}
+	if name == "" {
+		return errors.New("Please specify a file name")
+	}
+
+	files, err := resolveExtractedFiles(appName, source)
+	if err != nil {
+		return err
+	}
+
+	for _, file := range files {
+		if file.Name != name {
+			continue
+		}
+
+		f, err := openRegularFile(file.path)
+		if err != nil {
+			return fmt.Errorf("Unable to read %s: %w", name, err)
+		}
+		defer f.Close()
+
+		_, err = io.Copy(os.Stdout, f)
+		return err
+	}
+
+	return fmt.Errorf("No extracted file named %s found", name)
 }
 
 // CommandPrune manually invokes PruneAppBuilds for one or every app.

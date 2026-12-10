@@ -39,6 +39,10 @@ func main() {
 	case "docker-args-process-deploy":
 		appName := flag.Arg(0)
 		err = ps.TriggerDockerArgsProcessDeploy(appName)
+	case "extracted-files":
+		appName := flag.Arg(0)
+		mode := flag.Arg(1)
+		err = ps.TriggerExtractedFiles(appName, mode)
 	case "install":
 		err = ps.TriggerInstall()
 	case "post-app-clone":

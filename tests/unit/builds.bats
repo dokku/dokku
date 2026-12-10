@@ -8,7 +8,7 @@ setup() {
 }
 
 teardown() {
-  rm -rf "$DOKKU_LIB_ROOT/data/builds/$TEST_APP" || true
+  rm -rf "$DOKKU_LIB_ROOT/data/builds/$TEST_APP" "$DOKKU_LIB_ROOT/data/nginx-vhosts/app-$TEST_APP" || true
   destroy_app
   global_teardown
 }
@@ -67,6 +67,139 @@ EOF
   echo "output: $output"
   echo "status: $status"
   assert_output_contains "Manage running and historical builds"
+}
+
+@test "(builds:files) lists deployed files" {
+  seed_deployed_files
+
+  run /bin/bash -c "dokku builds:files $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "Procfile"
+  assert_output_contains "app.json"
+
+  run /bin/bash -c "dokku builds:files $TEST_APP deployed --format json | jq -r '.[] | \"\(.plugin) \(.name) \(.size)\"'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output $'ps Procfile 20\napp-json app.json 3'
+}
+
+@test "(builds:file) prints a deployed file" {
+  seed_deployed_files
+
+  run /bin/bash -c "dokku builds:file $TEST_APP deployed Procfile"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "web: python3 web.py"
+}
+
+@test "(builds:file) rejects unknown names" {
+  seed_deployed_files
+
+  run /bin/bash -c "dokku builds:file $TEST_APP deployed ../Procfile"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "No extracted file named ../Procfile found"
+
+  run /bin/bash -c "dokku builds:file $TEST_APP deployed"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Please specify a file name"
+}
+
+@test "(builds:files) build snapshot" {
+  write_finished_record "$TEST_APP" "snapshot001" "succeeded"
+  mkdir -p "$DOKKU_LIB_ROOT/data/ps/$TEST_APP"
+  printf 'web: python3 web.py\n' >"$DOKKU_LIB_ROOT/data/ps/$TEST_APP/Procfile"
+  printf 'web: python3 pending.py\n' >"$DOKKU_LIB_ROOT/data/ps/$TEST_APP/Procfile.12345"
+
+  run_plugn_trigger DOKKU_BUILD_ID=snapshot001 DOKKU_PID=12345 builds-record-snapshot "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  rm -f "$DOKKU_LIB_ROOT/data/ps/$TEST_APP/Procfile.12345"
+
+  run /bin/bash -c "dokku builds:files $TEST_APP snapshot001"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "Procfile"
+
+  run /bin/bash -c "dokku builds:file $TEST_APP snapshot001 Procfile"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "web: python3 pending.py"
+
+  run /bin/bash -c "dokku builds:file $TEST_APP deployed Procfile"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "web: python3 web.py"
+}
+
+@test "(builds:files) reports a build without a snapshot" {
+  write_finished_record "$TEST_APP" "nosnapshot01" "succeeded"
+
+  run /bin/bash -c "dokku builds:files $TEST_APP nosnapshot01"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "No extracted files recorded for build nosnapshot01"
+
+  run /bin/bash -c "dokku builds:files $TEST_APP current"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "App not currently deploying"
+}
+
+@test "(builds:files) skips symlinks in extracted directories" {
+  local APP_DIR="$DOKKU_LIB_ROOT/data/nginx-vhosts/app-$TEST_APP"
+  mkdir -p "$APP_DIR/includes"
+  printf 'server {}\n' >"$APP_DIR/nginx.conf.sigil"
+  printf 'location {}\n' >"$APP_DIR/includes/extra.conf"
+  ln -sf /etc/passwd "$APP_DIR/includes/passwd.conf"
+
+  run /bin/bash -c "dokku builds:files $TEST_APP deployed --format json | jq -r '.[].name'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output $'nginx.conf.sigil\nnginx.conf.sigil.d/extra.conf'
+
+  run /bin/bash -c "dokku builds:file $TEST_APP deployed nginx.conf.sigil.d/passwd.conf"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_not_contains "root:"
+}
+
+@test "(builds:files) [git] deploy records a Procfile snapshot" {
+  run deploy_app python dokku@$DOKKU_DOMAIN:$TEST_APP
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  local BUILD_ID
+  BUILD_ID="$(dokku builds:list "$TEST_APP" --format json | jq -r '.[0].id')"
+
+  run /bin/bash -c "dokku builds:files $TEST_APP $BUILD_ID --format json | jq -r '.[] | select(.name == \"Procfile\") | .plugin'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "ps"
+
+  run /bin/bash -c "dokku builds:file $TEST_APP $BUILD_ID Procfile | grep -c '^web:'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "1"
 }
 
 @test "(builds:list) returns empty list when no builds have run" {
@@ -477,4 +610,11 @@ EOF
   run /bin/bash -c "dokku builds:report $TEST_APP --format json | jq -r 'has(\"build-id\")'"
   assert_success
   assert_output "true"
+}
+
+seed_deployed_files() {
+  declare desc="writes a stored Procfile and app.json for the test app"
+  mkdir -p "$DOKKU_LIB_ROOT/data/ps/$TEST_APP" "$DOKKU_LIB_ROOT/data/app-json/$TEST_APP"
+  printf 'web: python3 web.py\n' >"$DOKKU_LIB_ROOT/data/ps/$TEST_APP/Procfile"
+  printf '{}\n' >"$DOKKU_LIB_ROOT/data/app-json/$TEST_APP/app.json"
 }
