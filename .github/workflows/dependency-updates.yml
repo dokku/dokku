@@ -96,7 +96,7 @@ jobs:
         uses: peter-evans/create-pull-request@v8
         with:
           token: ${{ secrets.HOMEBREW_GITHUB_API_TOKEN }}
-          branch: chore/bump-${{ matrix.name }}-${{ steps.latest.outputs.latest }}
+          branch: chore/bump-${{ matrix.name }}
           base: ${{ github.ref_name }}
           delete-branch: true
           committer: 'Dokku Bot <no-reply@dokku.com>'
@@ -221,14 +221,13 @@ jobs:
             echo "subject=${subject}"
             echo "notes=${notes}"
           } >> "$GITHUB_OUTPUT"
-          echo "branch=$(echo "${NAME}-${NEW}" | tr '+' '-')" >> "$GITHUB_OUTPUT"
 
       - name: Open pull request
         if: steps.latest.outputs.outdated == 'true'
         uses: peter-evans/create-pull-request@v8
         with:
           token: ${{ secrets.HOMEBREW_GITHUB_API_TOKEN }}
-          branch: chore/bump-k3s-${{ steps.describe.outputs.branch }}
+          branch: chore/bump-k3s-${{ matrix.name }}
           base: ${{ github.ref_name }}
           delete-branch: true
           committer: 'Dokku Bot <no-reply@dokku.com>'
