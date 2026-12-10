@@ -56,12 +56,14 @@ traefik.host.match renders a domain as a Traefik router rule. A wildcard label m
 label, mirroring both DNS and Kubernetes Ingress wildcard hosts. Traefik v2 resolves HostRegexp
 through gorilla/mux, where the pattern is a {name:regexp} template and every literal segment is
 quoted, so the wildcard label is spelled out as a named group. Traefik v3 reads HostRegexp as a
-plain Go regular expression, so the rest of the domain is escaped instead.
+plain Go regular expression, so the rest of the domain is escaped instead. A cluster that only
+serves the traefik.containo.us CRDs runs Traefik v2, even when no traefik release is installed.
 Usage: include "traefik.host.match" (dict "root" $ "domain" $domain.name)
 */}}
 {{- define "traefik.host.match" -}}
 {{- if hasPrefix "*." .domain -}}
-{{- if include "dokku.systemChart.appVersionAtLeast" (dict "root" .root "release" "traefik" "version" "3.0.0-0") -}}
+{{- $v2Only := and (not (.root.Capabilities.APIVersions.Has "traefik.io/v1alpha1")) (.root.Capabilities.APIVersions.Has "traefik.containo.us/v1alpha1") -}}
+{{- if and (not $v2Only) (include "dokku.systemChart.appVersionAtLeast" (dict "root" .root "release" "traefik" "version" "3.0.0-0")) -}}
 HostRegexp(`^[^.]+\.{{ trimPrefix "*." .domain | regexQuoteMeta }}$`)
 {{- else -}}
 HostRegexp(`{subdomain:[^.]+}.{{ trimPrefix "*." .domain }}`)

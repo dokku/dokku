@@ -1,14 +1,21 @@
 package scheduler_k3s
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/dokku/dokku/plugins/common"
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
+	"helm.sh/helm/v3/pkg/release"
+	batchv1 "k8s.io/api/batch/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
 )
 
 func TestGetNodeSysctlsProperty(t *testing.T) {
@@ -219,11 +226,38 @@ func TestNodeSysctlsDaemonSetRendering(t *testing.T) {
 		values.PauseImage = "registry.internal/pause:3.9"
 		manifest := renderNodeSysctlsTemplate(t, values)
 
-		if !strings.Contains(manifest, `image: "registry.internal/busybox:1.36"`) {
-			t.Errorf("daemonset did not use the sysctl image override:\n%s", manifest)
+		if count := strings.Count(manifest, `image: "registry.internal/busybox:1.36"`); count != 2 {
+			t.Errorf("daemonset used the sysctl image override %d times, want 2 (init and main containers):\n%s", count, manifest)
 		}
-		if !strings.Contains(manifest, `image: "registry.internal/pause:3.9"`) {
-			t.Errorf("daemonset did not use the pause image override:\n%s", manifest)
+		if strings.Contains(manifest, "registry.internal/pause:3.9") {
+			t.Errorf("daemonset used the deprecated pause image override:\n%s", manifest)
+		}
+	})
+
+	t.Run("main container re-applies each sysctl", func(t *testing.T) {
+		values := base
+		values.ReleaseName = "dokku-node-sysctls-global"
+		values.Sysctls = []Sysctl{
+			{Name: "vm.max_map_count", Value: "262144"},
+			{Name: "vm.swappiness", Value: "10"},
+		}
+		manifest := renderNodeSysctlsTemplate(t, values)
+
+		index := strings.Index(manifest, "- name: reapply-sysctls")
+		if index == -1 {
+			t.Fatalf("daemonset missing the reapply-sysctls container:\n%s", manifest)
+		}
+		mainContainer := manifest[index:]
+		if !strings.Contains(mainContainer, "sleep 60") {
+			t.Errorf("main container does not loop:\n%s", manifest)
+		}
+		if !strings.Contains(mainContainer, "privileged: true") {
+			t.Errorf("main container is not privileged:\n%s", manifest)
+		}
+		for _, write := range []string{`sysctl -w "vm.max_map_count=262144"`, `sysctl -w "vm.swappiness=10"`} {
+			if !strings.Contains(mainContainer, write) {
+				t.Errorf("main container missing %s:\n%s", write, manifest)
+			}
 		}
 	})
 }
@@ -420,5 +454,295 @@ func TestFilterNodeSysctlScopes(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestJoinedNodeNeedsSysctls(t *testing.T) {
+	scopes := []nodeSysctlScope{
+		{ReleaseName: getNodeSysctlsReleaseName(""), Sysctls: []Sysctl{{Name: "vm.max_map_count", Value: "262144"}}},
+		{ProfileName: "edge", ReleaseName: getNodeSysctlsReleaseName("edge"), Sysctls: []Sysctl{{Name: "vm.max_map_count", Value: "262144"}}},
+		{ProfileName: "empty", ReleaseName: getNodeSysctlsReleaseName("empty")},
+	}
+
+	cases := []struct {
+		name        string
+		profileName string
+		want        bool
+	}{
+		{name: "a node without a profile is covered by the global DaemonSet", profileName: "", want: false},
+		{name: "a profile inheriting global sysctls needs its DaemonSet", profileName: "edge", want: true},
+		{name: "a profile resolving to no sysctls needs nothing", profileName: "empty", want: false},
+		{name: "an unknown profile needs nothing", profileName: "missing", want: false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := joinedNodeNeedsSysctls(c.profileName, scopes); got != c.want {
+				t.Errorf("joinedNodeNeedsSysctls(%q) = %v, want %v", c.profileName, got, c.want)
+			}
+		})
+	}
+}
+
+func TestInstallNodeSysctlsChartRefusesPendingRelease(t *testing.T) {
+	scope := nodeSysctlScope{
+		ReleaseName: "dokku-node-sysctls-global",
+		Sysctls:     []Sysctl{{Name: "vm.max_map_count", Value: "262144"}},
+	}
+
+	agent := memoryHelmAgent(t, storedRelease(scope.ReleaseName, NodeSysctlsNamespace, 1, release.StatusPendingUpgrade))
+	err := installNodeSysctlsChartWith(context.Background(), agent, scope)
+	want := "helm -n " + NodeSysctlsNamespace + " rollback " + scope.ReleaseName
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("error = %v, want it to contain %q", err, want)
+	}
+
+	agent = memoryHelmAgent(t, storedRelease(scope.ReleaseName, NodeSysctlsNamespace, 1, release.StatusDeployed))
+	if err := installNodeSysctlsChartWith(context.Background(), agent, scope); err != nil {
+		t.Fatalf("upgrade of a deployed release failed: %v", err)
+	}
+	state, err := agent.ReleaseState(scope.ReleaseName)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if state.Deployed.Revision != 2 {
+		t.Errorf("deployed revision = %d, want 2", state.Deployed.Revision)
+	}
+}
+
+// nodeSysctlsGuardTest points the node-sysctls commands at a temporary data
+// directory and an unreachable kubeconfig, and installs guard as their guard,
+// returning the node sysctls cluster changes the command makes
+func nodeSysctlsGuardTest(t *testing.T, guard clusterChangeGuard) *[]string {
+	t.Helper()
+	return clusterChangeGuardTest(t, &nodeSysctlsChangeGuard, guard)
+}
+
+// clusterChangeGuardTest points a command at a temporary data directory and
+// an unreachable kubeconfig, and replaces the guard at target with guard. It
+// returns the node sysctls cluster changes the command makes, which are
+// recorded rather than run.
+func clusterChangeGuardTest(t *testing.T, target *clusterChangeGuard, guard clusterChangeGuard) *[]string {
+	t.Helper()
+	changes := []string{}
+	previousReconcile := nodeSysctlsReconcile
+	previousRemove := nodeSysctlsReleaseRemove
+	nodeSysctlsReconcile = func(ctx context.Context) error {
+		changes = append(changes, "reconcile")
+		return nil
+	}
+	nodeSysctlsReleaseRemove = func(releaseName string) error {
+		changes = append(changes, "remove "+releaseName)
+		return nil
+	}
+	t.Cleanup(func() {
+		nodeSysctlsReconcile = previousReconcile
+		nodeSysctlsReleaseRemove = previousRemove
+	})
+
+	t.Setenv("DOKKU_LIB_ROOT", t.TempDir())
+	if err := common.PropertyWrite("scheduler-k3s", "--global", "kubeconfig-path", filepath.Join(t.TempDir(), "missing.yaml")); err != nil {
+		t.Fatalf("PropertyWrite: %v", err)
+	}
+	lockPath := clusterLockPath()
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0755); err != nil {
+		t.Fatalf("unable to create lock directory: %v", err)
+	}
+	if err := os.WriteFile(lockPath, nil, 0644); err != nil {
+		t.Fatalf("unable to create lock file: %v", err)
+	}
+
+	previous := *target
+	*target = guard
+	t.Cleanup(func() { *target = previous })
+	return &changes
+}
+
+// unreachableAfterFirstCheck returns an Available function that reports the
+// cluster as unreachable on its first call and reachable afterwards, as when
+// the API server comes back while a command runs
+func unreachableAfterFirstCheck() func() error {
+	calls := 0
+	return func() error {
+		calls++
+		if calls == 1 {
+			return errors.New("unreachable")
+		}
+		return nil
+	}
+}
+
+func TestNodeSysctlsCommandsHoldClusterLock(t *testing.T) {
+	activeJob := testJob("agent", upgradeAgentPlanName, "b", testTarget, 1, "paused")
+	cases := []struct {
+		name          string
+		available     error
+		recovers      bool
+		jobs          []batchv1.Job
+		holdLock      bool
+		wantErr       string
+		wantWrite     bool
+		wantReconcile bool
+	}{
+		{name: "the change is refused while another command holds the lock", holdLock: true, wantErr: "Another scheduler-k3s command"},
+		{name: "the change is refused while an upgrade job is unfinished", jobs: []batchv1.Job{activeJob}, wantErr: "active upgrade jobs: agent"},
+		{name: "the change is written when nothing blocks it", wantWrite: true, wantReconcile: true},
+		{name: "without a cluster the change is refused while another command holds the lock", available: errors.New("unreachable"), holdLock: true, wantErr: "Another scheduler-k3s command"},
+		{name: "without a cluster only the properties change", available: errors.New("unreachable"), jobs: []batchv1.Job{activeJob}, wantWrite: true},
+		{name: "a cluster that becomes reachable after the check is left unchanged", recovers: true, jobs: []batchv1.Job{activeJob}, wantWrite: true},
+	}
+
+	commands := []struct {
+		name    string
+		command string
+		seed    bool
+		run     func() error
+		written func(values map[string]string) bool
+	}{
+		{
+			name:    "set",
+			command: "scheduler-k3s:node-sysctls:set",
+			run: func() error {
+				return CommandNodeSysctlsSet(NodeSysctlsSetInput{Key: "vm.max_map_count", Value: "262144"})
+			},
+			written: func(values map[string]string) bool { return values["vm.max_map_count"] == "262144" },
+		},
+		{
+			name:    "set --replace",
+			command: "scheduler-k3s:node-sysctls:set",
+			seed:    true,
+			run: func() error {
+				return CommandNodeSysctlsSet(NodeSysctlsSetInput{Replace: true, Pairs: []string{"vm.max_map_count=262144"}})
+			},
+			written: func(values map[string]string) bool {
+				return values["vm.max_map_count"] == "262144" && values["vm.swappiness"] == ""
+			},
+		},
+		{
+			name:    "clear",
+			command: "scheduler-k3s:node-sysctls:clear",
+			seed:    true,
+			run:     func() error { return CommandNodeSysctlsClear("") },
+			written: func(values map[string]string) bool { return len(values) == 0 },
+		},
+	}
+
+	for _, command := range commands {
+		for _, tc := range cases {
+			t.Run(command.name+": "+tc.name, func(t *testing.T) {
+				objects := []runtime.Object{}
+				for i := range tc.jobs {
+					objects = append(objects, &tc.jobs[i])
+				}
+				client := fake.NewSimpleClientset(objects...)
+				available := func() error { return tc.available }
+				if tc.recovers {
+					available = unreachableAfterFirstCheck()
+				}
+				changes := nodeSysctlsGuardTest(t, clusterChangeGuard{
+					Available: available,
+					Lock:      acquireClusterLock,
+					NewClient: func() (KubernetesClient, error) { return KubernetesClient{Client: client}, nil },
+				})
+
+				if command.seed {
+					if err := common.PropertyMapSet("scheduler-k3s", "--global", getNodeSysctlsProperty(""), "vm.swappiness", "10"); err != nil {
+						t.Fatalf("PropertyMapSet: %v", err)
+					}
+				}
+
+				if tc.holdLock {
+					release, err := acquireFileLock(clusterLockPath())
+					if err != nil {
+						t.Fatalf("acquire failed: %v", err)
+					}
+					defer release()
+				}
+
+				err := command.run()
+				if tc.wantErr == "" && err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), command.command)) {
+					t.Fatalf("error = %v, want it to contain %q and %q", err, tc.wantErr, command.command)
+				}
+
+				values, err := common.PropertyMapGet("scheduler-k3s", "--global", getNodeSysctlsProperty(""))
+				if err != nil {
+					t.Fatalf("PropertyMapGet: %v", err)
+				}
+				if got := command.written(values); got != tc.wantWrite {
+					t.Errorf("property written = %v, want %v (values %v)", got, tc.wantWrite, values)
+				}
+				if reconciled := len(*changes) > 0; reconciled != tc.wantReconcile {
+					t.Errorf("cluster changes = %v, want reconciled = %v", *changes, tc.wantReconcile)
+				}
+
+				if !tc.holdLock {
+					release, err := acquireFileLock(clusterLockPath())
+					if err != nil {
+						t.Fatalf("the lock was not released: %v", err)
+					}
+					release()
+				}
+			})
+		}
+	}
+}
+
+// stubNodeSysctlsReleasesCheck replaces the node sysctls release check with
+// check for the duration of the test, recording the commands it is run for
+func stubNodeSysctlsReleasesCheck(t *testing.T, check func(command string) error) *[]string {
+	t.Helper()
+	commands := []string{}
+	previous := nodeSysctlsReleasesCheck
+	nodeSysctlsReleasesCheck = func(command string) error {
+		commands = append(commands, command)
+		return check(command)
+	}
+	t.Cleanup(func() { nodeSysctlsReleasesCheck = previous })
+	return &commands
+}
+
+func TestPendingNodeSysctlsReleases(t *testing.T) {
+	sysctls := []Sysctl{{Name: "vm.max_map_count", Value: "262144"}}
+	agent := memoryHelmAgent(t,
+		storedRelease("dokku-node-sysctls-global", NodeSysctlsNamespace, 1, release.StatusPendingUpgrade),
+		storedRelease("dokku-node-sysctls-cleared", NodeSysctlsNamespace, 1, release.StatusPendingUpgrade),
+		storedRelease("dokku-node-sysctls-deployed", NodeSysctlsNamespace, 1, release.StatusDeployed),
+		storedRelease("dokku-node-sysctls-installing", NodeSysctlsNamespace, 1, release.StatusPendingInstall),
+	)
+	scopes := []nodeSysctlScope{
+		{ReleaseName: "dokku-node-sysctls-global", Sysctls: sysctls},
+		{ProfileName: "cleared", ReleaseName: "dokku-node-sysctls-cleared"},
+		{ProfileName: "deployed", ReleaseName: "dokku-node-sysctls-deployed", Sysctls: sysctls},
+		{ProfileName: "installing", ReleaseName: "dokku-node-sysctls-installing", Sysctls: sysctls},
+		{ProfileName: "Invalid_Name", ReleaseName: "dokku-node-sysctls-Invalid_Name", Sysctls: sysctls},
+		{ProfileName: "missing", ReleaseName: "dokku-node-sysctls-missing", Sysctls: sysctls},
+	}
+
+	err := pendingNodeSysctlsReleases(scopes, agent.ReleaseState, "scheduler-k3s:upgrade")
+	if err == nil {
+		t.Fatal("expected the pending releases to be refused")
+	}
+	for _, want := range []string{
+		"helm -n " + NodeSysctlsNamespace + " rollback dokku-node-sysctls-global' and re-run 'dokku scheduler-k3s:upgrade'",
+		"helm -n " + NodeSysctlsNamespace + " uninstall dokku-node-sysctls-installing' and re-run 'dokku scheduler-k3s:upgrade'",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %v, want it to contain %q", err, want)
+		}
+	}
+	for _, unwanted := range []string{"cleared", "deployed", "Invalid_Name", "missing"} {
+		if strings.Contains(err.Error(), "dokku-node-sysctls-"+unwanted) {
+			t.Errorf("error = %v, want no mention of the %s scope", err, unwanted)
+		}
+	}
+
+	failing := func(releaseName string) (ReleaseState, error) {
+		return ReleaseState{}, errors.New("forbidden")
+	}
+	err = pendingNodeSysctlsReleases(scopes[:1], failing, "scheduler-k3s:upgrade")
+	if err == nil || !strings.Contains(err.Error(), "forbidden") {
+		t.Errorf("error = %v, want the release state error", err)
 	}
 }

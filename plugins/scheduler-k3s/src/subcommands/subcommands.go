@@ -157,7 +157,7 @@ func main() {
 		taintScheduling := args.Bool("taint-scheduling", false, "taint-scheduling: add a taint against scheduling app workloads")
 		serverIP := args.String("server-ip", "", "server-ip: IP address of the dokku server node")
 		kubeletArgs := args.StringSlice("kubelet-args", []string{}, "kubelet-args: repeatable key=value kubelet arguments (e.g., --kubelet-args key=value)")
-		role := args.String("role", "worker", "role: [ server | worker ]")
+		role := args.String("role", "", "role: [ server | worker ], defaults to the role of the profile, then worker")
 		profileName := args.String("profile", "", "profile: name of the node profile to use")
 		args.Parse(os.Args[2:])
 		remoteHost := args.Arg(0)
@@ -169,15 +169,18 @@ func main() {
 		err = scheduler_k3s.CommandClusterList(*format)
 	case "cluster:remove":
 		args := flag.NewFlagSet("scheduler-k3s:cluster:remove", flag.ExitOnError)
+		force := args.Bool("force", false, "--force: remove the node even when it cannot be drained, skipping the k3s uninstall over ssh")
+		allowUnknownHosts := args.Bool("insecure-allow-unknown-hosts", false, "insecure-allow-unknown-hosts: allow unknown hosts")
 		args.Parse(os.Args[2:])
 		nodeName := args.Arg(0)
-		err = scheduler_k3s.CommandClusterRemove(nodeName)
+		err = scheduler_k3s.CommandClusterRemove(nodeName, *force, *allowUnknownHosts)
 	case "ensure-charts":
 		args := flag.NewFlagSet("scheduler-k3s:ensure-charts", flag.ExitOnError)
 		forceInstall := args.Bool("force", false, "--force: force install all charts")
 		chartNames := args.StringSlice("charts", []string{}, "--charts: comma separated list of chart names to force install")
+		allowDowngrade := args.Bool("allow-downgrade", false, "--allow-downgrade: install forced charts at the selected version even when the deployed version is newer")
 		args.Parse(os.Args[2:])
-		err = scheduler_k3s.CommandEnsureCharts(*forceInstall, *chartNames)
+		err = scheduler_k3s.CommandEnsureCharts(*forceInstall, *chartNames, *allowDowngrade)
 	case "initialize":
 		args := flag.NewFlagSet("scheduler-k3s:initialize", flag.ExitOnError)
 		taintScheduling := args.Bool("taint-scheduling", false, "taint-scheduling: add a taint against scheduling app workloads")
@@ -185,13 +188,15 @@ func main() {
 		ingressClass := args.String("ingress-class", "nginx", "ingress-class: ingress-class to use for all outbound traffic")
 		kubeletArgs := args.StringSlice("kubelet-args", []string{}, "kubelet-args: repeatable key=value kubelet arguments (e.g., --kubelet-args key=value)")
 		k3sVersion := args.String("k3s-version", "", "k3s-version: k3s release to install, defaults to the version pinned by dokku")
+		skipVersionCheck := args.Bool("skip-version-check", false, "skip-version-check: skip checking that the k3s release exists")
 		args.Parse(os.Args[2:])
 		err = scheduler_k3s.CommandInitialize(scheduler_k3s.InitializeInput{
-			IngressClass:    *ingressClass,
-			K3sVersion:      *k3sVersion,
-			KubeletArgs:     *kubeletArgs,
-			ServerIP:        *serverIP,
-			TaintScheduling: *taintScheduling,
+			IngressClass:     *ingressClass,
+			K3sVersion:       *k3sVersion,
+			KubeletArgs:      *kubeletArgs,
+			ServerIP:         *serverIP,
+			SkipVersionCheck: *skipVersionCheck,
+			TaintScheduling:  *taintScheduling,
 		})
 	case "labels:clear":
 		args := flag.NewFlagSet("scheduler-k3s:labels:clear", flag.ExitOnError)
@@ -361,6 +366,19 @@ func main() {
 		args := flag.NewFlagSet("scheduler-k3s:show-kubeconfig", flag.ExitOnError)
 		args.Parse(os.Args[2:])
 		err = scheduler_k3s.CommandShowKubeconfig()
+	case "upgrade":
+		args := flag.NewFlagSet("scheduler-k3s:upgrade", flag.ExitOnError)
+		k3sVersion := args.String("k3s-version", "", "k3s-version: k3s release to upgrade to, defaults to the version pinned by dokku")
+		noWait := args.Bool("no-wait", false, "no-wait: return once the upgrade plans are applied, without waiting for the nodes")
+		timeout := args.String("timeout", "30m", "timeout: how long each upgrade phase may take")
+		skipVersionCheck := args.Bool("skip-version-check", false, "skip-version-check: skip every check that needs network access")
+		args.Parse(os.Args[2:])
+		err = scheduler_k3s.CommandUpgrade(scheduler_k3s.UpgradeInput{
+			K3sVersion:       *k3sVersion,
+			NoWait:           *noWait,
+			SkipVersionCheck: *skipVersionCheck,
+			Timeout:          *timeout,
+		})
 	case "uninstall":
 		args := flag.NewFlagSet("scheduler-k3s:uninstall", flag.ExitOnError)
 		args.Parse(os.Args[2:])

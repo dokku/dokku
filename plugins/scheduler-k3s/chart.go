@@ -314,6 +314,9 @@ func BuildAppChart(ctx context.Context, appName, imageTag string, opts BuildOpti
 	if err != nil {
 		return cleanup(fmt.Errorf("Error getting app routes: %w", err))
 	}
+	for i, priority := range wildcardRoutePriorities(appRoutes) {
+		appRoutes[i].Priority = priority
+	}
 	routedPorts := RoutedProcessPorts(appRoutes)
 
 	values := &AppValues{

@@ -3,6 +3,7 @@
 load test_helper
 
 DEPENDENCIES_JSON="$BATS_TEST_DIRNAME/../../plugins/scheduler-k3s/dependencies.json"
+GLOBAL_PROPERTY_PATH="/var/lib/dokku/config/scheduler-k3s/--global"
 
 setup() {
   uninstall_k3s || true
@@ -12,13 +13,14 @@ setup() {
 }
 
 teardown() {
+  rm -f "$GLOBAL_PROPERTY_PATH/chart-enabled.keda"
   dokku storage:destroy --force rdmtest-longhorn >/dev/null 2>/dev/null || true
   global_teardown
   dokku nginx:start
   uninstall_k3s || true
 }
 
-@test "(scheduler-k3s:ensure-charts) upgrades an existing release to the pinned chart version" {
+@test "(scheduler-k3s:ensure-charts) reinstalls a chart named with --charts at the pinned version" {
   if [[ -z "$DOCKERHUB_USERNAME" ]] || [[ -z "$DOCKERHUB_TOKEN" ]]; then
     skip "skipping due to missing docker.io credentials DOCKERHUB_USERNAME:DOCKERHUB_TOKEN"
   fi
@@ -104,4 +106,36 @@ teardown() {
   assert_failure
   assert_output_contains "storage class \"longhorn\" does not exist" -1
   assert_output_contains "dokku scheduler-k3s:charts:enable longhorn" -1
+}
+
+@test "(scheduler-k3s:ensure-charts) refuses keda-add-ons-http without keda" {
+  if [[ -z "$DOCKERHUB_USERNAME" ]] || [[ -z "$DOCKERHUB_TOKEN" ]]; then
+    skip "skipping due to missing docker.io credentials DOCKERHUB_USERNAME:DOCKERHUB_TOKEN"
+  fi
+
+  install_k3s
+
+  run /bin/bash -c "helm list -A -o json | jq -r '.[] | \"\\(.name)=\\(.revision)\"' | sort"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  local initial_revisions="$output"
+
+  run /bin/bash -c "dokku scheduler-k3s:charts:disable keda"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku scheduler-k3s:ensure-charts --charts keda-add-ons-http"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Chart preflight failed"
+  assert_output_contains "Chart keda-add-ons-http requires chart keda"
+
+  run /bin/bash -c "helm list -A -o json | jq -r '.[] | \"\\(.name)=\\(.revision)\"' | sort"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "$initial_revisions"
 }

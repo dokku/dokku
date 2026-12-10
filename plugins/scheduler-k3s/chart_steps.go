@@ -35,7 +35,7 @@ type ChartUpgradeStep struct {
 // next step. A final step installs the target unless the last hook step
 // already did.
 func chartUpgradeSteps(plan ChartInstallPlan) []ChartUpgradeStep {
-	applyCRDs := plan.Chart.UpgradeCRDs && plan.InstalledRevision.Name != ""
+	applyCRDs := plan.Chart.UpgradeCRDs
 
 	steps := []ChartUpgradeStep{}
 	pendingPre := []ChartHook{}
@@ -83,6 +83,42 @@ func chartUpgradeSteps(plan ChartInstallPlan) []ChartUpgradeStep {
 		PostUpgrade: pendingPost,
 		Version:     plan.Target.Version,
 	})
+}
+
+// chartStepValues returns the helm values for a step, applying the step's
+// values transform to a copy of values when it has one. For cert-manager
+// v1.15 and later, an installCRDs value is mapped onto crds.enabled, as those
+// releases only read crds.enabled.
+func chartStepValues(chart HelmChart, values map[string]interface{}, step ChartUpgradeStep) (map[string]interface{}, error) {
+	stepValues := copyValues(values)
+	if stepValues == nil {
+		stepValues = map[string]interface{}{}
+	}
+
+	if step.Values != nil {
+		var err error
+		stepValues, err = step.Values(stepValues)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if chart.ReleaseName == "cert-manager" && certManagerUsesCRDsEnabled(step.Version) {
+		stepValues = certManagerCRDValues(stepValues)
+	}
+
+	return stepValues, nil
+}
+
+// isIntermediateStep reports whether a step installs a version other than the
+// target. Versions are compared by semver, so a leading v is insignificant,
+// falling back to string comparison when either version does not parse.
+func isIntermediateStep(stepVersion string, targetVersion string) bool {
+	comparison, err := compareChartVersions(stepVersion, targetVersion)
+	if err != nil {
+		return stepVersion != targetVersion
+	}
+	return comparison != 0
 }
 
 // copyValues deep copies helm values so a step's transform cannot change the

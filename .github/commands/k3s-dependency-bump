@@ -55,7 +55,7 @@ is-newer() {
 }
 
 apply-helm() {
-  declare desc="pin a helm chart to a new version, keeping the old pin as a fallback on a minor or major bump"
+  declare desc="pin a helm chart to a new version, keeping the old pin as a fallback on a minor or major bump or when the minimum kubernetes minor rises"
   declare NAME="$1" NEW="$2" DECLARED="$3"
   local declared_minor tmp
   declared_minor="$(kube-minor "$DECLARED")"
@@ -69,7 +69,7 @@ apply-helm() {
         (minor(.kube_version)) as $oldMinor |
         ([$oldMinor, $declaredMinor] | max) as $newMinor |
         (">=1.\($newMinor).0-0") as $newKube |
-        if series(.version) == series($new) then
+        if series(.version) == series($new) and $newMinor == $oldMinor then
           .version = $new | .kube_version = $newKube
         else
           .fallbacks = ([{version: .version, kube_version: .kube_version}] + .fallbacks)

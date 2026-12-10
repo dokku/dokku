@@ -99,6 +99,11 @@ type GlobalRoute struct {
 	// Slug is a deterministic kebab-case identifier derived from Path. It is
 	// used as a stable name fragment for generated CRDs.
 	Slug string `yaml:"slug"`
+
+	// Priority is the traefik router priority used for the route on wildcard
+	// domains, from wildcardRoutePriorities. Exact-host routes leave it to
+	// traefik's default.
+	Priority int `yaml:"priority,omitempty"`
 }
 
 // GlobalKedaValues contains the global keda configuration
@@ -455,6 +460,27 @@ type Job struct {
 	RemoveContainer       bool
 	WorkingDir            string
 	ActiveDeadlineSeconds int64
+	// RetryOnDisruption replaces a pod evicted or preempted instead of failing the job
+	RetryOnDisruption bool
+}
+
+// disruptionPodFailurePolicy returns a pod failure policy that does not count a pod failure
+// caused by a disruption, such as an eviction during a node drain, against the backoff limit,
+// so the job creates a replacement pod
+func disruptionPodFailurePolicy() *batchv1.PodFailurePolicy {
+	return &batchv1.PodFailurePolicy{
+		Rules: []batchv1.PodFailurePolicyRule{
+			{
+				Action: batchv1.PodFailurePolicyActionIgnore,
+				OnPodConditions: []batchv1.PodFailurePolicyOnPodConditionsPattern{
+					{
+						Type:   corev1.DisruptionTarget,
+						Status: corev1.ConditionTrue,
+					},
+				},
+			},
+		},
+	}
 }
 
 // SecurityContext contains the security context for a process
@@ -589,6 +615,11 @@ func templateKubernetesJob(input Job) (batchv1.Job, error) {
 
 	securityContext := input.SecurityContext.ToCoreV1SecurityContext()
 
+	var podFailurePolicy *batchv1.PodFailurePolicy
+	if input.RetryOnDisruption {
+		podFailurePolicy = disruptionPodFailurePolicy()
+	}
+
 	job := batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        fmt.Sprintf("%s-%s-%s", input.AppName, input.ProcessType, suffix),
@@ -599,6 +630,7 @@ func templateKubernetesJob(input Job) (batchv1.Job, error) {
 		Spec: batchv1.JobSpec{
 			ActiveDeadlineSeconds: ptr.To(input.ActiveDeadlineSeconds),
 			BackoffLimit:          ptr.To(int32(0)),
+			PodFailurePolicy:      podFailurePolicy,
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
 					Labels:      labels,

@@ -45,6 +45,10 @@ type ManifestDependency struct {
 
 	// URLs are the manifest files to apply, in order
 	URLs []string `json:"urls"`
+
+	// K3sOnly is whether the bundle is only applied to clusters where every
+	// node runs k3s
+	K3sOnly bool `json:"k3s_only,omitempty"`
 }
 
 // Manifest is a single manifest file applied to the cluster
@@ -57,6 +61,10 @@ type Manifest struct {
 
 	// Path is the url of the manifest file
 	Path string
+
+	// K3sOnly is whether the bundle is only applied to clusters where every
+	// node runs k3s
+	K3sOnly bool
 }
 
 // HelmChart is a helm chart installed into the cluster by dokku
@@ -86,6 +94,10 @@ type HelmChart struct {
 
 	// RepoURL is the url of the helm repository
 	RepoURL string `json:"repo_url"`
+
+	// Requires are the release names of charts that must be enabled, and
+	// deployed or installed in the same run, for this chart to be installed
+	Requires []string `json:"requires,omitempty"`
 
 	// Timeout is how long each install or upgrade of the chart may take,
 	// defaulting to defaultChartTimeout when empty
@@ -155,6 +167,7 @@ func expandManifests(bundles []ManifestDependency) []Manifest {
 				Name:    bundle.Name,
 				Version: bundle.Version,
 				Path:    url,
+				K3sOnly: bundle.K3sOnly,
 			})
 		}
 	}

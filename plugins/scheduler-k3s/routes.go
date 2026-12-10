@@ -60,6 +60,41 @@ func GetAppRoutes(appName string) ([]GlobalRoute, error) {
 	return routes, nil
 }
 
+const (
+	// wildcardRouteMinPriority is the traefik priority of a wildcard route
+	// that no other route path of the app is a prefix of. The wildcard
+	// catch-all rule uses 1, below every route.
+	wildcardRouteMinPriority = 2
+
+	// wildcardRouteMaxPriority is the highest traefik priority a wildcard
+	// route gets. It is below the length of the shortest possible exact-host
+	// rule, Host(`a`), so an exact host always wins over a wildcard route.
+	wildcardRouteMaxPriority = 8
+)
+
+// wildcardRoutePriorities returns, for each route in order, the traefik
+// priority its rule gets on a wildcard domain: 2 plus the number of the app's
+// other route paths that are a string prefix of its path, capped at 8.
+// traefik's PathPrefix is a plain string-prefix match, so only a path and one
+// of its prefixes can match the same request, and a path outranks every path
+// that is a prefix of it, up to a prefix chain seven deep.
+func wildcardRoutePriorities(routes []GlobalRoute) []int {
+	priorities := make([]int, len(routes))
+	for i, route := range routes {
+		priority := wildcardRouteMinPriority
+		for j, other := range routes {
+			if i == j {
+				continue
+			}
+			if strings.HasPrefix(route.Path, other.Path) {
+				priority++
+			}
+		}
+		priorities[i] = min(priority, wildcardRouteMaxPriority)
+	}
+	return priorities
+}
+
 // routeSlug returns a deterministic kebab-case identifier derived from a
 // route path. Example: "/api/v0" -> "api-v0".
 func routeSlug(path string) string {

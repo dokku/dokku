@@ -6,16 +6,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 
 	"github.com/dokku/dokku/plugins/common"
 	"github.com/ryanuber/columnize"
 	"helm.sh/helm/v3/pkg/chartutil"
+	corev1 "k8s.io/api/core/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // CommandAnnotationsSet sets, clears or replaces scheduler-k3s annotations for an app
@@ -40,12 +46,16 @@ type NodeSysctlsSetInput struct {
 	Replace     bool
 }
 
-// CommandNodeSysctlsSet sets, clears or replaces node-level kernel sysctls for a scope
+// CommandNodeSysctlsSet sets, clears or replaces node-level kernel sysctls for a scope.
+// When the cluster can be reached, the change is refused before anything is
+// written while another command that changes the cluster runs or an upgrade
+// Job of scheduler-k3s:upgrade is unfinished.
 func CommandNodeSysctlsSet(input NodeSysctlsSetInput) error {
 	if err := verifyNodeSysctlsScope(input.ProfileName); err != nil {
 		return err
 	}
 
+	commandName := "scheduler-k3s:node-sysctls:set"
 	property := getNodeSysctlsProperty(input.ProfileName)
 	if input.Replace {
 		if len(input.Pairs) == 0 {
@@ -57,56 +67,63 @@ func CommandNodeSysctlsSet(input NodeSysctlsSetInput) error {
 			return err
 		}
 
-		removed, err := removedSysctlNames(property, parsed)
-		if err != nil {
-			return err
-		}
+		return applyNodeSysctlsChange(commandName, func() error {
+			removed, err := removedSysctlNames(property, parsed)
+			if err != nil {
+				return err
+			}
 
-		if err := common.PropertyMapWrite("scheduler-k3s", "--global", property, parsed); err != nil {
-			return fmt.Errorf("Unable to write property map: %w", err)
-		}
+			if err := common.PropertyMapWrite("scheduler-k3s", "--global", property, parsed); err != nil {
+				return fmt.Errorf("Unable to write property map: %w", err)
+			}
 
-		warnUnmanagedSysctls(removed)
-		return CreateOrUpdateNodeSysctls(context.Background())
+			warnUnmanagedSysctls(removed)
+			return nil
+		})
 	}
 
 	if input.Key == "" {
 		return fmt.Errorf("Missing sysctl name")
 	}
 
-	if input.Value == "" {
-		if err := common.PropertyMapDelete("scheduler-k3s", "--global", property, input.Key); err != nil {
-			return fmt.Errorf("Unable to delete property map entry: %w", err)
+	return applyNodeSysctlsChange(commandName, func() error {
+		if input.Value == "" {
+			if err := common.PropertyMapDelete("scheduler-k3s", "--global", property, input.Key); err != nil {
+				return fmt.Errorf("Unable to delete property map entry: %w", err)
+			}
+
+			warnUnmanagedSysctls([]string{input.Key})
+			return nil
 		}
 
-		warnUnmanagedSysctls([]string{input.Key})
-	} else {
 		if err := common.PropertyMapSet("scheduler-k3s", "--global", property, input.Key, input.Value); err != nil {
 			return fmt.Errorf("Unable to set property map entry: %w", err)
 		}
-	}
-
-	return CreateOrUpdateNodeSysctls(context.Background())
+		return nil
+	})
 }
 
-// CommandNodeSysctlsClear clears every node-level kernel sysctl for a scope
+// CommandNodeSysctlsClear clears every node-level kernel sysctl for a scope,
+// with the same checks as CommandNodeSysctlsSet
 func CommandNodeSysctlsClear(profileName string) error {
 	if err := verifyNodeSysctlsScope(profileName); err != nil {
 		return err
 	}
 
 	property := getNodeSysctlsProperty(profileName)
-	removed, err := removedSysctlNames(property, map[string]string{})
-	if err != nil {
-		return err
-	}
+	return applyNodeSysctlsChange("scheduler-k3s:node-sysctls:clear", func() error {
+		removed, err := removedSysctlNames(property, map[string]string{})
+		if err != nil {
+			return err
+		}
 
-	if err := common.PropertyDelete("scheduler-k3s", "--global", property); err != nil {
-		return fmt.Errorf("Unable to delete property: %w", err)
-	}
+		if err := common.PropertyDelete("scheduler-k3s", "--global", property); err != nil {
+			return fmt.Errorf("Unable to delete property: %w", err)
+		}
 
-	warnUnmanagedSysctls(removed)
-	return CreateOrUpdateNodeSysctls(context.Background())
+		warnUnmanagedSysctls(removed)
+		return nil
+	})
 }
 
 // verifyNodeSysctlsScope returns an error when a profile-scoped command names a profile
@@ -400,12 +417,17 @@ type InitializeInput struct {
 	// ServerIP is the IP address of the dokku server node
 	ServerIP string
 
+	// SkipVersionCheck skips checking that the k3s release exists
+	SkipVersionCheck bool
+
 	// TaintScheduling is whether to taint the node against app workloads
 	TaintScheduling bool
 }
 
 // CommandInitialize initializes a k3s cluster on the dokku server
 func CommandInitialize(input InitializeInput) error {
+	ignoreBrokenPipe()
+
 	ingressClass := input.IngressClass
 	serverIP := input.ServerIP
 	taintScheduling := input.TaintScheduling
@@ -414,9 +436,11 @@ func CommandInitialize(input InitializeInput) error {
 		return fmt.Errorf("Invalid ingress-class: %s", ingressClass)
 	}
 
-	if err := isK3sInstalled(); err == nil {
-		return fmt.Errorf("k3s already installed, cannot re-initialize k3s")
+	releaseLock, err := acquireInitializeLock(isK3sInstalled, acquireClusterLock)
+	if err != nil {
+		return err
 	}
+	defer releaseLock()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	signals := make(chan os.Signal, 1)
@@ -428,6 +452,29 @@ func CommandInitialize(input InitializeInput) error {
 		<-signals
 		cancel()
 	}()
+
+	k3sVersion := input.K3sVersion
+	if k3sVersion == "" {
+		k3sVersion = DefaultK3sVersion
+	}
+
+	if err := validateK3sVersion(ctx, newVersionChecker(), k3sVersion, input.SkipVersionCheck); err != nil {
+		return err
+	}
+
+	if err := checkInitializeChartCompatibility(HelmCharts, k3sVersion, ingressClass, func(chart HelmChart) string {
+		return common.PropertyGet("scheduler-k3s", "--global", chartEnabledProperty(chart.ReleaseName))
+	}); err != nil {
+		return err
+	}
+
+	if err := checkInitializeChartConfiguration(HelmCharts, ingressClass, func(chart HelmChart) string {
+		return common.PropertyGet("scheduler-k3s", "--global", chartEnabledProperty(chart.ReleaseName))
+	}, func(chart HelmChart) (map[string]string, error) {
+		return common.PropertyMapGet("scheduler-k3s", "--global", "chart-overrides."+chart.ReleaseName)
+	}); err != nil {
+		return err
+	}
 
 	if serverIP == "" {
 		var err error
@@ -442,7 +489,7 @@ func CommandInitialize(input InitializeInput) error {
 	common.LogInfo1Quiet("Initializing k3s")
 
 	common.LogInfo2Quiet("Updating apt")
-	err := retryExecCommand(ctx, "update apt", common.ExecCommandInput{
+	err = retryExecCommand(ctx, "update apt", common.ExecCommandInput{
 		Command: "apt-get",
 		Args: []string{
 			"update",
@@ -524,11 +571,6 @@ func CommandInitialize(input InitializeInput) error {
 		Token:           token,
 	})
 
-	k3sVersion := input.K3sVersion
-	if k3sVersion == "" {
-		k3sVersion = DefaultK3sVersion
-	}
-
 	common.LogInfo2Quiet(fmt.Sprintf("Running k3s installer for %s", k3sVersion))
 	err = retryExecCommand(ctx, "run k3s installer", common.ExecCommandInput{
 		Command:     f.Name(),
@@ -549,7 +591,7 @@ func CommandInitialize(input InitializeInput) error {
 	nodes, err := waitForNodeToExist(ctx, WaitForNodeToExistInput{
 		Clientset:  clientset,
 		NodeName:   nodeName,
-		RetryCount: 20,
+		RetryCount: 120,
 	})
 	if err != nil {
 		return fmt.Errorf("Error waiting for pod to exist: %w", err)
@@ -558,16 +600,12 @@ func CommandInitialize(input InitializeInput) error {
 		return fmt.Errorf("Unable to find node after initializing cluster, node will not be annotated/labeled appropriately access registry secrets")
 	}
 
-	if err := applyKubernetesManifests(ctx, clientset); err != nil {
+	if err := applyKubernetesManifests(ctx, clientset, nil); err != nil {
 		return err
 	}
 
 	for key, value := range ServerLabels {
 		common.LogInfo2Quiet(fmt.Sprintf("Labeling node %s=%s", key, value))
-		if err != nil {
-			return fmt.Errorf("Unable to create kubernetes client: %w", err)
-		}
-
 		err = clientset.LabelNode(ctx, LabelNodeInput{
 			Name:  nodeName,
 			Key:   key,
@@ -576,6 +614,12 @@ func CommandInitialize(input InitializeInput) error {
 		if err != nil {
 			return fmt.Errorf("Unable to patch node: %w", err)
 		}
+	}
+
+	common.LogInfo2Quiet("Installing helper commands")
+	err = installHelperCommands(ctx)
+	if err != nil {
+		return fmt.Errorf("Unable to install helper commands: %w", err)
 	}
 
 	common.LogInfo2Quiet("Installing helm charts")
@@ -587,12 +631,6 @@ func CommandInitialize(input InitializeInput) error {
 		return fmt.Errorf("Unable to install helm charts: %w", err)
 	}
 
-	common.LogInfo2Quiet("Installing helper commands")
-	err = installHelperCommands(ctx)
-	if err != nil {
-		return fmt.Errorf("Unable to install helper commands: %w", err)
-	}
-
 	common.LogInfo2Quiet("Applying node sysctls")
 	if err := CreateOrUpdateNodeSysctls(ctx); err != nil {
 		return fmt.Errorf("Unable to apply node sysctls: %w", err)
@@ -601,6 +639,110 @@ func CommandInitialize(input InitializeInput) error {
 	common.LogVerboseQuiet("Done")
 
 	return nil
+}
+
+// checkInitializeChartCompatibility returns an error naming every chart that
+// initialize would install, as it is enabled and selected by the ingress
+// class, when no known version of the chart supports the Kubernetes version of
+// the k3s release, so initialize fails before installing k3s
+func checkInitializeChartCompatibility(charts []HelmChart, k3sVersion string, ingressClass string, enabledProperty func(chart HelmChart) string) error {
+	problems := []string{}
+	for _, chart := range charts {
+		enabledState, err := resolveChartEnabled(chart, enabledProperty(chart), false)
+		if err != nil {
+			return err
+		}
+		if !enabledState.Enabled || !chartSelectedByIngressClass(chart, ingressClass) {
+			continue
+		}
+
+		target, err := resolveChartTarget(chart, k3sVersion)
+		if err != nil {
+			return err
+		}
+		if !target.Compatible() {
+			problems = append(problems, fmt.Sprintf("Chart %s requires Kubernetes %s", chart.ReleaseName, target.LowestKubeVersion))
+		}
+	}
+
+	if len(problems) == 0 {
+		return nil
+	}
+	return fmt.Errorf("k3s %s is not supported by every chart to install:\n  %s\nPass a newer release with '--k3s-version', or disable the chart with 'dokku scheduler-k3s:charts:disable' where possible", k3sVersion, strings.Join(problems, "\n  "))
+}
+
+// acquireInitializeLock takes the cluster lock for initialize with acquire,
+// refusing when isInstalled reports k3s as installed, both before taking the
+// lock and again once it is held, as another initialize may have installed
+// k3s and released the lock in between. The lock is released when the second
+// check refuses.
+func acquireInitializeLock(isInstalled func() error, acquire func(commandName string) (func(), error)) (func(), error) {
+	if err := isInstalled(); err == nil {
+		return nil, fmt.Errorf("k3s already installed, cannot re-initialize k3s")
+	}
+
+	release, err := acquire("scheduler-k3s:initialize")
+	if err != nil {
+		return nil, err
+	}
+
+	if err := isInstalled(); err == nil {
+		release()
+		return nil, fmt.Errorf("k3s already installed, cannot re-initialize k3s")
+	}
+	return release, nil
+}
+
+// checkInitializeChartConfiguration returns an error naming every chart that
+// initialize would install, as it is enabled and selected by the ingress
+// class, whose installation would fail on the fresh cluster: a chart that
+// requires a chart that is not enabled or not selected by the ingress class,
+// and a chart whose chart overrides cannot be applied. This lets initialize
+// fail before installing k3s rather than after.
+func checkInitializeChartConfiguration(charts []HelmChart, ingressClass string, enabledProperty func(chart HelmChart) string, overrides func(chart HelmChart) (map[string]string, error)) error {
+	installed := map[string]bool{}
+	for _, chart := range charts {
+		enabledState, err := resolveChartEnabled(chart, enabledProperty(chart), false)
+		if err != nil {
+			return err
+		}
+		installed[chart.ReleaseName] = enabledState.Enabled && chartSelectedByIngressClass(chart, ingressClass)
+	}
+
+	known := map[string]bool{}
+	for _, chart := range charts {
+		known[chart.ReleaseName] = true
+	}
+
+	problems := []string{}
+	for _, chart := range charts {
+		if !installed[chart.ReleaseName] {
+			continue
+		}
+
+		for _, required := range chart.Requires {
+			if !known[required] {
+				problems = append(problems, fmt.Sprintf("Chart %s is required but is not a known chart", required))
+				continue
+			}
+			if !installed[required] {
+				problems = append(problems, fmt.Sprintf("Chart %s requires chart %s, which is not enabled. Run 'scheduler-k3s:charts:enable %s', or 'scheduler-k3s:charts:disable %s'", chart.ReleaseName, required, required, chart.ReleaseName))
+			}
+		}
+
+		chartOverrides, err := overrides(chart)
+		if err != nil {
+			return fmt.Errorf("Unable to read chart overrides for %s: %w", chart.ReleaseName, err)
+		}
+		if err := applyChartOverrides(map[string]interface{}{}, chartOverrides); err != nil {
+			problems = append(problems, fmt.Sprintf("Chart %s has invalid chart overrides, fix them with 'scheduler-k3s:charts:set': %v", chart.ReleaseName, err))
+		}
+	}
+
+	if len(problems) == 0 {
+		return nil
+	}
+	return fmt.Errorf("The charts to install would fail to install:\n  %s", strings.Join(problems, "\n  "))
 }
 
 // ChartsSetInput captures the inputs accepted by charts:set.
@@ -774,11 +916,13 @@ func CommandChartsReport(chartName string, format string, infoFlag string) error
 	for _, chart := range charts {
 		common.LogInfo2Quiet(fmt.Sprintf("%s chart information", chart.ReleaseName))
 
-		enabledState, err := resolveChartEnabled(chart, common.PropertyGet("scheduler-k3s", "--global", chartEnabledProperty(chart.ReleaseName)), chartInstalledForReport(chart))
+		releaseState := chartReleaseStateForReport(chart)
+		enabledState, err := chartReportEnabledState(chart, common.PropertyGet("scheduler-k3s", "--global", chartEnabledProperty(chart.ReleaseName)), releaseState.Deployed.Name != "", getComputedIngressClass())
 		if err != nil {
 			return err
 		}
 		common.LogVerbose(fmt.Sprintf("%s%t (%s)", common.RightPad("Chart enabled:", length, " "), enabledState.Enabled, enabledState.Source))
+		common.LogVerbose(fmt.Sprintf("%s%s", common.RightPad("Chart release status:", length, " "), chartReleaseStatusForReport(releaseState)))
 
 		overrideKeys := []string{}
 		for key := range overridesByChart[chart.ReleaseName] {
@@ -797,9 +941,17 @@ func CommandChartsReport(chartName string, format string, infoFlag string) error
 
 // CommandClusterAdd adds a server to the k3s cluster
 func CommandClusterAdd(profileName string, role string, remoteHost string, serverIP string, allowUknownHosts bool, taintScheduling bool, kubeletArgs []string) error {
+	ignoreBrokenPipe()
+
 	if err := isK3sInstalled(); err != nil {
 		return fmt.Errorf("k3s not installed, cannot add node to cluster: %w", err)
 	}
+
+	releaseLock, err := acquireClusterLock("scheduler-k3s:cluster:add")
+	if err != nil {
+		return err
+	}
+	defer releaseLock()
 
 	clientset, err := NewKubernetesClient()
 	if err != nil {
@@ -824,9 +976,7 @@ func CommandClusterAdd(profileName string, role string, remoteHost string, serve
 		}
 	}
 
-	if role != "" {
-		incomingProfile.Role = role
-	}
+	incomingProfile.Role = resolveClusterAddRole(role, incomingProfile.Role)
 
 	if allowUknownHosts {
 		incomingProfile.AllowUknownHosts = allowUknownHosts
@@ -874,7 +1024,9 @@ func CommandClusterAdd(profileName string, role string, remoteHost string, serve
 		cancel()
 	}()
 
-	// todo: check if k3s is installed on the remote host
+	if err := clusterAddPreflight(ctx, clientset, remoteHost, incomingProfile.AllowUknownHosts, common.CallSshCommandWithContext); err != nil {
+		return err
+	}
 
 	k3sVersionCmd, err := common.CallExecCommand(common.ExecCommandInput{
 		Command: "k3s",
@@ -887,15 +1039,12 @@ func CommandClusterAdd(profileName string, role string, remoteHost string, serve
 		return fmt.Errorf("Invalid exit code from k3s --version command: %d", k3sVersionCmd.ExitCode)
 	}
 
-	k3sVersion := ""
-	k3sVersionLines := strings.Split(string(k3sVersionCmd.Stdout), "\n")
-	if len(k3sVersionLines) > 0 {
-		k3sVersionParts := strings.Split(k3sVersionLines[0], " ")
-		if len(k3sVersionParts) != 4 {
-			return fmt.Errorf("Unable to get k3s version from k3s --version: %s", k3sVersionCmd.Stdout)
-		}
-		k3sVersion = k3sVersionParts[2]
+	k3sVersionLine := strings.Split(string(k3sVersionCmd.Stdout), "\n")[0]
+	k3sVersionParts := strings.Split(k3sVersionLine, " ")
+	if len(k3sVersionParts) != 4 || k3sVersionParts[2] == "" {
+		return fmt.Errorf("Unable to get k3s version from k3s --version: %s", k3sVersionCmd.Stdout)
 	}
+	k3sVersion := k3sVersionParts[2]
 	common.LogDebug(fmt.Sprintf("k3s version: %s", k3sVersion))
 
 	common.LogInfo1(fmt.Sprintf("Joining %s to k3s cluster as %s", remoteHost, incomingProfile.Role))
@@ -970,8 +1119,9 @@ func CommandClusterAdd(profileName string, role string, remoteHost string, serve
 	}
 
 	common.LogInfo2Quiet("Ensuring compatible k3s version for node")
-	lowestNodeVersion, err := clientset.GetLowestNodeVersion(ctx, ListNodesInput{
+	lowestNodeVersion, err := clientset.GetLowestNodeVersion(ctx, GetLowestNodeVersionInput{
 		LabelSelector: "node-role.kubernetes.io/control-plane=true",
+		OnlyReady:     true,
 	})
 	if err != nil {
 		return fmt.Errorf("Unable to get lowest node version: %w", err)
@@ -1004,7 +1154,7 @@ export INSTALL_K3S_VERSION=%s
 		return fmt.Errorf("Unable to copy installer script via sftp: %w", err)
 	}
 	if sftpCopyCmd.ExitErr != nil {
-		return fmt.Errorf("Invalid exit code from sftp copy command: %d", sftpCopyCmd.ExitErr)
+		return fmt.Errorf("Unable to copy installer script via sftp: %w", sftpCopyCmd.ExitErr)
 	}
 
 	chmodExecutorCmd, err := common.CallSshCommand(common.SshCommandInput{
@@ -1037,55 +1187,14 @@ export INSTALL_K3S_VERSION=%s
 	}
 	nodeName = strings.ReplaceAll(strings.ToLower(fmt.Sprintf("ip-%s-%s", nodeName, fmt.Sprintf("%X", b))), ".", "-")
 
-	args := []string{
-		// disable local-storage
-		"--disable", "local-storage",
-		// use wireguard for flannel
-		"--flannel-backend=wireguard-native",
-		// specify the node name
-		"--node-name", nodeName,
-		// server to connect to as the main
-		"--server",
-		fmt.Sprintf("https://%s:6443", serverIP),
-		// specify a token
-		"--token",
-		token,
-	}
-
-	if incomingProfile.Role == "server" {
-		args = append([]string{"server"}, args...)
-		// expose etcd metrics
-		args = append(args, "--etcd-expose-metrics")
-		// bind controller-manager to all interfaces
-		args = append(args, "--kube-controller-manager-arg", "bind-address=0.0.0.0")
-		// bind proxy metrics to all interfaces
-		args = append(args, "--kube-proxy-arg", "metrics-bind-address=0.0.0.0")
-		// bind scheduler to all interfaces
-		args = append(args, "--kube-scheduler-arg", "bind-address=0.0.0.0")
-		// gc terminated pods
-		args = append(args, "--kube-controller-manager-arg", "terminated-pod-gc-threshold=10")
-		// allow access for the dokku user
-		args = append(args, "--write-kubeconfig-mode", "0644")
-	} else {
-		// disable etcd on workers
-		args = append(args, "--disable-etcd")
-		// disable apiserver on workers
-		args = append(args, "--disable-apiserver")
-		// disable controller-manager on workers
-		args = append(args, "--disable-controller-manager")
-		// disable scheduler on workers
-		args = append(args, "--disable-scheduler")
-		// bind proxy metrics to all interfaces
-		args = append(args, "--kube-proxy-arg", "metrics-bind-address=0.0.0.0")
-	}
-
-	if incomingProfile.TaintScheduling {
-		args = append(args, "--node-taint", "CriticalAddonsOnly=true:NoSchedule")
-	}
-
-	for _, kubeletArg := range incomingProfile.KubeletArgs {
-		args = append(args, "--kubelet-arg", kubeletArg)
-	}
+	args := clusterAddInstallerArgs(JoinInstallerArgsInput{
+		KubeletArgs:     incomingProfile.KubeletArgs,
+		NodeName:        nodeName,
+		Role:            incomingProfile.Role,
+		ServerIP:        serverIP,
+		TaintScheduling: incomingProfile.TaintScheduling,
+		Token:           token,
+	})
 
 	common.LogInfo2Quiet(fmt.Sprintf("Adding %s k3s cluster", nodeName))
 	err = retrySshCommand(ctx, "run k3s installer", common.SshCommandInput{
@@ -1104,7 +1213,7 @@ export INSTALL_K3S_VERSION=%s
 	nodes, err := waitForNodeToExist(ctx, WaitForNodeToExistInput{
 		Clientset:  clientset,
 		NodeName:   nodeName,
-		RetryCount: 20,
+		RetryCount: 120,
 	})
 	if err != nil {
 		return fmt.Errorf("Error waiting for pod to exist: %w", err)
@@ -1113,35 +1222,169 @@ export INSTALL_K3S_VERSION=%s
 		return fmt.Errorf("Unable to find node after joining cluster, node will not be annotated/labeled appropriately access registry secrets")
 	}
 
-	labels := nodeLabels(incomingProfile.Role, profileName)
+	err = markJoinedNode(ctx, clientset, markJoinedNodeInput{
+		AllowUnknownHosts: incomingProfile.AllowUknownHosts,
+		Labels:            nodeLabels(incomingProfile.Role, profileName),
+		NodeName:          nodes[0].Name,
+		RemoteHost:        remoteHost,
+	})
+	if err != nil {
+		return err
+	}
 
-	for key, value := range labels {
-		common.LogInfo2Quiet(fmt.Sprintf("Labeling node %s=%s", key, value))
-		if err != nil {
-			return fmt.Errorf("Unable to create kubernetes client: %w", err)
+	if err := syncJoinedNodeSysctls(ctx, profileName); err != nil {
+		common.LogWarn(fmt.Sprintf("Unable to apply node sysctls to node %s, run 'dokku scheduler-k3s:ensure-charts' to apply them: %v", nodes[0].Name, err))
+	}
+
+	common.LogVerboseQuiet("Done")
+	return nil
+}
+
+// sshRunner runs a command over ssh, as common.CallSshCommandWithContext does
+type sshRunner func(ctx context.Context, input common.SshCommandInput) (common.SshResult, error)
+
+// resolveClusterAddRole returns the role a node joins the cluster with: the
+// --role flag when set, then the role of the node profile, then worker
+func resolveClusterAddRole(flagRole string, profileRole string) string {
+	if flagRole != "" {
+		return flagRole
+	}
+	if profileRole != "" {
+		return profileRole
+	}
+	return "worker"
+}
+
+// clusterAddPreflight refuses to add a node while a k3s upgrade is in
+// progress, as a node joining mid-upgrade is never upgraded by it, and when
+// the remote host already runs k3s, as installing again would register the
+// host a second time under a new node name
+func clusterAddPreflight(ctx context.Context, clientset KubernetesClient, remoteHost string, allowUnknownHosts bool, run sshRunner) error {
+	if err := ensureNoUpgradeInProgress(ctx, clientset); err != nil {
+		return err
+	}
+
+	return ensureK3sNotInstalled(ctx, remoteHost, allowUnknownHosts, run)
+}
+
+// ensureNoUpgradeInProgress returns an error when a dokku k3s upgrade Plan
+// exists, which is only the case while an upgrade is in progress. A missing
+// Plan CRD means no upgrade is in progress.
+func ensureNoUpgradeInProgress(ctx context.Context, clientset KubernetesClient) error {
+	plans, err := clientset.ListUpgradePlans(ctx)
+	if errors.Is(err, errPlanCRDNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("Unable to check for a k3s upgrade in progress: %w", err)
+	}
+
+	for _, plan := range dokkuUpgradePlans(plans) {
+		if isDokkuUpgradePlanName(plan.Name) {
+			return fmt.Errorf("A k3s upgrade is in progress (upgrade Plan %s/%s exists), and a node added now would not be upgraded by it. Finish the upgrade by re-running 'dokku scheduler-k3s:upgrade' first", upgradeNamespace, plan.Name)
 		}
+	}
+	return nil
+}
 
-		err = clientset.LabelNode(ctx, LabelNodeInput{
-			Name:  nodeName,
-			Key:   key,
-			Value: value,
-		})
-		if err != nil {
-			return fmt.Errorf("Unable to patch node: %w", err)
+// k3sInstallCheckScript prints present when the k3s binary exists and absent
+// otherwise, so a check can tell an existing install from an ssh or sudo error
+var k3sInstallCheckScript = fmt.Sprintf("if [ -e %s ]; then echo present; else echo absent; fi", k3sBinaryPath)
+
+// ensureK3sNotInstalled checks over ssh, with the same settings the k3s
+// installer uses, that k3s is not already installed on a remote host. The
+// check decides on the last line of stdout of a successful command, so
+// warnings that sudo or a login profile print do not fail it, and anything
+// else is an ssh or sudo error
+func ensureK3sNotInstalled(ctx context.Context, remoteHost string, allowUnknownHosts bool, run sshRunner) error {
+	result, err := run(ctx, common.SshCommandInput{
+		Command:          "sh",
+		Args:             []string{"-c", "'" + k3sInstallCheckScript + "'"},
+		AllowUknownHosts: allowUnknownHosts,
+		RemoteHost:       remoteHost,
+		Sudo:             true,
+	})
+	if err == nil && result.ExitCode == 0 {
+		switch lastOutputLine(result.Stdout) {
+		case "present":
+			return fmt.Errorf("k3s is already installed on %s. Remove the node it runs with 'dokku scheduler-k3s:cluster:remove', or uninstall k3s there with %s or %s, before adding it again", remoteHost, k3sUninstallScriptPath, k3sAgentUninstallScriptPath)
+		case "absent":
+			return nil
 		}
 	}
 
+	detail := fmt.Sprintf("exit code %d", result.ExitCode)
+	if err != nil && strings.TrimSpace(err.Error()) != "" {
+		detail = strings.TrimSpace(err.Error())
+	} else if stderr := strings.TrimSpace(result.Stderr); stderr != "" {
+		detail = stderr
+	} else if err == nil && result.ExitCode == 0 {
+		detail = fmt.Sprintf("unexpected output %q", strings.TrimSpace(result.Stdout))
+	}
+	return fmt.Errorf("Unable to check for an existing k3s install on %s over ssh: %s", remoteHost, detail)
+}
+
+// lastOutputLine returns the last non-empty line of command output, trimmed
+func lastOutputLine(output string) string {
+	lines := strings.Split(strings.TrimSpace(output), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
+}
+
+// markJoinedNodeInput is the input for markJoinedNode
+type markJoinedNodeInput struct {
+	// AllowUnknownHosts is whether ssh to the node's host accepts an unknown host key
+	AllowUnknownHosts bool
+
+	// Labels are the labels set on the node
+	Labels map[string]string
+
+	// NodeName is the name of the node
+	NodeName string
+
+	// RemoteHost is the ssh address of the node's host
+	RemoteHost string
+}
+
+// markJoinedNode annotates a node that joined the cluster with its ssh
+// connection information, then labels it. The annotations come first, so that
+// a node whose labelling fails is still known to be managed by Dokku and can
+// be removed with scheduler-k3s:cluster:remove.
+func markJoinedNode(ctx context.Context, clientset KubernetesClient, input markJoinedNodeInput) error {
 	common.LogInfo2Quiet("Annotating node with connection information")
-	err = clientset.AnnotateNode(ctx, AnnotateNodeInput{
-		Name:  nodes[0].Name,
-		Key:   "dokku.com/remote-host",
-		Value: remoteHost,
+	err := clientset.AnnotateNode(ctx, AnnotateNodeInput{
+		Name:  input.NodeName,
+		Key:   remoteHostAnnotation,
+		Value: input.RemoteHost,
 	})
 	if err != nil {
 		return fmt.Errorf("Unable to patch node: %w", err)
 	}
 
-	common.LogVerboseQuiet("Done")
+	err = clientset.AnnotateNode(ctx, AnnotateNodeInput{
+		Name:  input.NodeName,
+		Key:   InsecureAllowUnknownHostsAnnotation,
+		Value: strconv.FormatBool(input.AllowUnknownHosts),
+	})
+	if err != nil {
+		return fmt.Errorf("Unable to patch node: %w", err)
+	}
+
+	keys := make([]string, 0, len(input.Labels))
+	for key := range input.Labels {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		common.LogInfo2Quiet(fmt.Sprintf("Labeling node %s=%s", key, input.Labels[key]))
+		err = clientset.LabelNode(ctx, LabelNodeInput{
+			Name:  input.NodeName,
+			Key:   key,
+			Value: input.Labels[key],
+		})
+		if err != nil {
+			return fmt.Errorf("Unable to patch node: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -1202,10 +1445,18 @@ func CommandClusterList(format string) error {
 }
 
 // CommandClusterRemove removes a node from the k3s cluster
-func CommandClusterRemove(nodeName string) error {
+func CommandClusterRemove(nodeName string, force bool, allowUnknownHosts bool) error {
+	ignoreBrokenPipe()
+
 	if err := isK3sInstalled(); err != nil {
 		return fmt.Errorf("k3s not installed, cannot remove node from cluster: %w", err)
 	}
+
+	releaseLock, err := acquireClusterLock("scheduler-k3s:cluster:remove")
+	if err != nil {
+		return err
+	}
+	defer releaseLock()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	signals := make(chan os.Signal, 1)
@@ -1228,6 +1479,47 @@ func CommandClusterRemove(nodeName string) error {
 		return fmt.Errorf("kubernetes api not available: %w", err)
 	}
 
+	return clusterRemove(ctx, clientset, clusterRemoveInput{
+		AllowUnknownHosts: allowUnknownHosts,
+		Force:             force,
+		LocalAddresses:    localInterfaceAddresses,
+		NodeName:          nodeName,
+		RunSsh:            common.CallSshCommandWithContext,
+	})
+}
+
+// clusterRemoveInput is the input for clusterRemove
+type clusterRemoveInput struct {
+	// AllowUnknownHosts is whether ssh to the node's host accepts an unknown host key
+	AllowUnknownHosts bool
+
+	// Force removes the node even when it cannot be drained, skipping the k3s uninstall over ssh
+	Force bool
+
+	// LocalAddresses returns the addresses of this host
+	LocalAddresses func() ([]string, error)
+
+	// NodeName is the name of the node to remove
+	NodeName string
+
+	// RunSsh runs a command over ssh
+	RunSsh sshRunner
+}
+
+// clusterRemove drains a node, deletes it from the cluster and uninstalls
+// k3s from its host over ssh. A node without the remote host annotation, such
+// as one left by an interrupted cluster:add, and a node whose host is shared
+// with another node are only removed with --force, which skips the uninstall.
+// The removal is refused while an upgrade Job of scheduler-k3s:upgrade is
+// still running, unless --force is set
+func clusterRemove(ctx context.Context, clientset KubernetesClient, input clusterRemoveInput) error {
+	nodeName := input.NodeName
+	force := input.Force
+
+	if err := checkClusterChangeBlockedByUpgrade(ctx, clientset, "scheduler-k3s:cluster:remove", force); err != nil {
+		return err
+	}
+
 	common.LogVerboseQuiet("Getting node remote connection information")
 	node, err := clientset.GetNode(ctx, GetNodeInput{
 		Name: nodeName,
@@ -1238,31 +1530,73 @@ func CommandClusterRemove(nodeName string) error {
 
 	common.LogVerboseQuiet("Checking if node is a remote node managed by Dokku")
 	if node.RemoteHost == "" {
-		return fmt.Errorf("Node %s is not a remote node managed by Dokku", nodeName)
+		if !force {
+			return fmt.Errorf("Node %s is not a remote node managed by Dokku. Pass --force to remove it from the cluster without uninstalling k3s from its host, such as a node left by an interrupted scheduler-k3s:cluster:add", nodeName)
+		}
+
+		local, err := isLocalNode(ctx, clientset, nodeName, input.LocalAddresses)
+		if err != nil {
+			return err
+		}
+		if local {
+			return fmt.Errorf("Node %s runs on this host, so it cannot be removed", nodeName)
+		}
+
+		common.LogWarn(fmt.Sprintf("Node %s has no %s annotation, so k3s is not uninstalled from its host. Remove k3s from that host by hand, as the node may otherwise re-register itself", nodeName, remoteHostAnnotation))
+		return drainAndDeleteNode(ctx, clientset, nodeName, force)
+	}
+
+	sharedWith, err := nodesSharingRemoteHost(ctx, clientset, nodeName, node.RemoteHost)
+	if err != nil {
+		return err
+	}
+	if len(sharedWith) > 0 {
+		if !force {
+			return fmt.Errorf("Nodes %s use the same remote host %s as node %s, so uninstalling k3s there would also remove them. Pass --force to remove %s from the cluster without uninstalling k3s", strings.Join(sharedWith, ", "), node.RemoteHost, nodeName, nodeName)
+		}
+		common.LogWarn(fmt.Sprintf("Nodes %s use the same remote host %s, so k3s is not uninstalled there", strings.Join(sharedWith, ", "), node.RemoteHost))
+	}
+
+	allowUnknownHosts := resolveAllowUnknownHosts(input.AllowUnknownHosts, node)
+	if !force {
+		common.LogVerboseQuiet("Checking ssh access to remote host")
+		if err := clusterRemoveSshPreflight(ctx, node.RemoteHost, allowUnknownHosts, input.RunSsh); err != nil {
+			return err
+		}
+	}
+
+	if err := drainAndDeleteNode(ctx, clientset, nodeName, force); err != nil {
+		return err
+	}
+
+	reRegisterNote := fmt.Sprintf("Remove k3s from %s by hand, as the node may re-register itself (schedulable) until k3s is stopped there", node.RemoteHost)
+	if force {
+		if len(sharedWith) == 0 {
+			common.LogWarn(fmt.Sprintf("Skipping k3s uninstall due to --force. %s", reRegisterNote))
+		}
+		common.LogVerboseQuiet("Done")
+		return nil
 	}
 
 	common.LogVerboseQuiet("Uninstalling k3s on remote host")
-	removeCmd, err := common.CallSshCommand(common.SshCommandInput{
-		Command:          "/usr/local/bin/k3s-uninstall.sh",
+	removeCmd, err := input.RunSsh(ctx, common.SshCommandInput{
+		Command:          k3sUninstallScriptPath,
 		Args:             []string{},
-		AllowUknownHosts: true,
+		AllowUknownHosts: allowUnknownHosts,
 		RemoteHost:       node.RemoteHost,
 		StreamStdio:      true,
 		Sudo:             true,
 	})
 	if err != nil {
-		return fmt.Errorf("Unable to call k3s uninstall command over ssh: %w", err)
+		return fmt.Errorf("Unable to call k3s uninstall command over ssh. %s: %w", reRegisterNote, err)
 	}
 
 	if removeCmd.ExitCode != 0 {
-		return fmt.Errorf("Invalid exit code from k3s uninstall command over ssh: %d", removeCmd.ExitCode)
+		return fmt.Errorf("Invalid exit code from k3s uninstall command over ssh: %d. %s", removeCmd.ExitCode, reRegisterNote)
 	}
 
-	common.LogVerboseQuiet("Deleting node from k3s cluster")
-	err = clientset.DeleteNode(ctx, DeleteNodeInput{
-		Name: nodeName,
-	})
-	if err != nil {
+	common.LogVerboseQuiet("Deleting re-registered node from k3s cluster")
+	if err := deleteNodeIgnoringNotFound(ctx, clientset, nodeName); err != nil {
 		return fmt.Errorf("Unable to delete node: %w", err)
 	}
 
@@ -1271,8 +1605,450 @@ func CommandClusterRemove(nodeName string) error {
 	return nil
 }
 
+// drainAndDeleteNode drains a node and deletes it from the cluster. A forced
+// removal continues when the drain fails, when pods on the node mount
+// hostPath PersistentVolumes that are not pinned to it, and when hostPath
+// PersistentVolumes are pinned to it.
+func drainAndDeleteNode(ctx context.Context, clientset KubernetesClient, nodeName string, force bool) error {
+	if err := checkNodeHostPathVolumes(ctx, clientset, nodeName, force); err != nil {
+		return err
+	}
+
+	common.LogVerboseQuiet("Cordoning and draining node")
+	err := clientset.DrainNode(ctx, clusterRemoveDrainInput(nodeName, force))
+	if err != nil {
+		if !force {
+			return fmt.Errorf("Unable to drain node, pass --force to remove it anyway: %w", err)
+		}
+		common.LogWarn(fmt.Sprintf("Unable to drain node, continuing due to --force: %v", err))
+	}
+
+	common.LogVerboseQuiet("Deleting node from k3s cluster")
+	if err := deleteNodeIgnoringNotFound(ctx, clientset, nodeName); err != nil {
+		return fmt.Errorf("Unable to delete node: %w", err)
+	}
+	return nil
+}
+
+// checkNodeHostPathVolumes refuses to remove a node, unless force is set, while
+// pods on it mount hostPath PersistentVolumes that are not pinned to a node,
+// as a drain would start those pods on another node with an empty directory,
+// or while bound hostPath PersistentVolumes are pinned to it or, when not
+// shared between nodes, have a node affinity selecting it among other nodes,
+// as their data may stay on its host. A forced removal warns instead.
+func checkNodeHostPathVolumes(ctx context.Context, clientset KubernetesClient, nodeName string, force bool) error {
+	common.LogVerboseQuiet("Checking for hostPath volumes on node")
+	node, err := clientset.GetNode(ctx, GetNodeInput{Name: nodeName})
+	if err != nil {
+		err = fmt.Errorf("Unable to get node: %w", err)
+	}
+	var pods []corev1.Pod
+	if err == nil {
+		pods, err = clientset.ListPods(ctx, ListPodsInput{})
+		if err != nil {
+			err = fmt.Errorf("Unable to list pods: %w", err)
+		}
+	}
+	var pvs []corev1.PersistentVolume
+	if err == nil {
+		pvs, err = clientset.ListPersistentVolumes(ctx)
+		if err != nil {
+			err = fmt.Errorf("Unable to list persistent volumes: %w", err)
+		}
+	}
+	if err != nil {
+		if !force {
+			return fmt.Errorf("Unable to check node %s for hostPath volumes, pass --force to remove it anyway: %w", nodeName, err)
+		}
+		common.LogWarn(fmt.Sprintf("Unable to check node %s for hostPath volumes, continuing due to --force: %v", nodeName, err))
+		return nil
+	}
+
+	hostname := nodeName
+	if value := node.Labels["kubernetes.io/hostname"]; value != "" {
+		hostname = value
+	}
+
+	problems := []string{}
+	if unpinned := nodeHostPathBlockers(nodeName, pods, pvs); len(unpinned) > 0 {
+		problems = append(problems, fmt.Sprintf("Pods on node %s mount hostPath PersistentVolumes that are not pinned to a node, so draining the node would start them on another node with an empty directory:\n  %s\nRedeploy the apps first so their volumes are pinned to the node", nodeName, strings.Join(unpinned, "\n  ")))
+	}
+	if pinned := nodePinnedHostPathBlockers(nodeName, hostname, pvs); len(pinned) > 0 {
+		problems = append(problems, fmt.Sprintf("Bound hostPath PersistentVolumes are pinned to node %s or may hold data on it, so their data would stay on its host and pods mounting them could not use it from another node:\n  %s\nMove the data to another node and recreate the storage entries first", nodeName, strings.Join(pinned, "\n  ")))
+	}
+	unselected := slices.DeleteFunc(slices.Clone(pvs), func(pv corev1.PersistentVolume) bool {
+		return persistentVolumeAffinitySelectsNode(pv, nodeName, hostname)
+	})
+	if unknown := nodeUnknownAffinityHostPathBlockers(nodeName, pods, unselected); len(unknown) > 0 {
+		problems = append(problems, fmt.Sprintf("Pods on node %s mount hostPath PersistentVolumes whose node affinity does not name a single node, so draining the node could start them on another node with an empty directory:\n  %s\nMove the data to another node and recreate the storage entries first", nodeName, strings.Join(unknown, "\n  ")))
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+
+	if !force {
+		return fmt.Errorf("%s\nPass --force to remove the node anyway", strings.Join(problems, "\n"))
+	}
+	common.LogWarn(fmt.Sprintf("%s\nContinuing due to --force", strings.Join(problems, "\n")))
+	return nil
+}
+
+// nodePinnedHostPathBlockers returns a line for each hostPath
+// PersistentVolume bound to a claim whose required node affinity pins it to
+// the node alone, by its kubernetes.io/hostname label or its name, and for
+// each bound hostPath PersistentVolume that is not shared between nodes and
+// whose required node affinity selects the node by its
+// kubernetes.io/hostname label or its name among other nodes, as its data may
+// be on the node's host, whether or not a pod mounts it
+func nodePinnedHostPathBlockers(nodeName string, hostname string, pvs []corev1.PersistentVolume) []string {
+	blockers := []string{}
+	for _, pv := range pvs {
+		if !boundHostPathPersistentVolume(pv) {
+			continue
+		}
+		line := fmt.Sprintf("hostPath PersistentVolume %s, bound to claim %s/%s", pv.Name, pv.Spec.ClaimRef.Namespace, pv.Spec.ClaimRef.Name)
+		if persistentVolumePinnedToNode(pv, nodeName, hostname) {
+			blockers = append(blockers, line+", is pinned to the node")
+			continue
+		}
+		if !hostPathShared(pv) && persistentVolumeAffinitySelectsNode(pv, nodeName, hostname) {
+			blockers = append(blockers, line+", may hold data on the node, as its node affinity selects the node among others")
+		}
+	}
+	sort.Strings(blockers)
+	return blockers
+}
+
+// boundHostPathPersistentVolume reports whether a PersistentVolume is a
+// hostPath volume bound to a claim, and not released or failed
+func boundHostPathPersistentVolume(pv corev1.PersistentVolume) bool {
+	return pv.Spec.HostPath != nil && pv.Spec.ClaimRef != nil && pv.Status.Phase != corev1.VolumeReleased && pv.Status.Phase != corev1.VolumeFailed
+}
+
+// nodeNameRequirement is a requirement of a node selector term that names a
+// single node, by its kubernetes.io/hostname label or its metadata.name field
+type nodeNameRequirement struct {
+	// Key is kubernetes.io/hostname or metadata.name
+	Key string
+
+	// Value is the hostname label or node name
+	Value string
+}
+
+// matchesNode reports whether the requirement names the node with the given
+// name and kubernetes.io/hostname label
+func (r nodeNameRequirement) matchesNode(nodeName string, hostname string) bool {
+	if r.Key == "kubernetes.io/hostname" {
+		return r.Value == hostname
+	}
+	return r.Value == nodeName
+}
+
+// persistentVolumePinnedToNode reports whether a PersistentVolume's required
+// node affinity names a single node, as persistentVolumeAffinityNamesNode
+// requires, and that node is this one: a requirement every term shares is a
+// kubernetes.io/hostname In expression naming hostname or a metadata.name In
+// field naming nodeName
+func persistentVolumePinnedToNode(pv corev1.PersistentVolume, nodeName string, hostname string) bool {
+	for _, requirement := range persistentVolumeSharedNodeNames(pv) {
+		if requirement.matchesNode(nodeName, hostname) {
+			return true
+		}
+	}
+	return false
+}
+
+// persistentVolumeAffinityNamesNode reports whether a PersistentVolume's
+// required node affinity keeps its pods on a single node, as the pinning of
+// hostPath volumes does: every term has the same kubernetes.io/hostname In
+// expression or the same metadata.name In field with a single value. A
+// hostname label and a node name are not compared with each other, as the
+// hostname label of one node may be the name of another. An affinity listing
+// several nodes, or one whose terms allow other nodes, lets a pod move to a
+// node without its data.
+func persistentVolumeAffinityNamesNode(pv corev1.PersistentVolume) bool {
+	return len(persistentVolumeSharedNodeNames(pv)) > 0
+}
+
+// persistentVolumeSharedNodeNames returns the single-node requirements that
+// every term of a PersistentVolume's required node affinity has
+func persistentVolumeSharedNodeNames(pv corev1.PersistentVolume) []nodeNameRequirement {
+	if pv.Spec.NodeAffinity == nil || pv.Spec.NodeAffinity.Required == nil {
+		return nil
+	}
+	terms := pv.Spec.NodeAffinity.Required.NodeSelectorTerms
+	if len(terms) == 0 {
+		return nil
+	}
+
+	shared := nodeSelectorTermNodeNames(terms[0])
+	for _, term := range terms[1:] {
+		inTerm := nodeSelectorTermNodeNames(term)
+		shared = slices.DeleteFunc(shared, func(requirement nodeNameRequirement) bool {
+			return !slices.Contains(inTerm, requirement)
+		})
+	}
+	return shared
+}
+
+// nodeSelectorTermNodeNames returns the requirements of a node selector term
+// that name a single node: kubernetes.io/hostname In expressions and
+// metadata.name In fields with exactly one value
+func nodeSelectorTermNodeNames(term corev1.NodeSelectorTerm) []nodeNameRequirement {
+	requirements := []nodeNameRequirement{}
+	for _, expression := range term.MatchExpressions {
+		if expression.Key == "kubernetes.io/hostname" && expression.Operator == corev1.NodeSelectorOpIn && len(expression.Values) == 1 {
+			requirements = append(requirements, nodeNameRequirement{Key: expression.Key, Value: expression.Values[0]})
+		}
+	}
+	for _, field := range term.MatchFields {
+		if field.Key == "metadata.name" && field.Operator == corev1.NodeSelectorOpIn && len(field.Values) == 1 {
+			requirements = append(requirements, nodeNameRequirement{Key: field.Key, Value: field.Values[0]})
+		}
+	}
+	return requirements
+}
+
+// persistentVolumeAffinitySelectsNode reports whether any term of a
+// PersistentVolume's required node affinity has a kubernetes.io/hostname In
+// expression listing hostname or a metadata.name In field listing nodeName,
+// with any number of values
+func persistentVolumeAffinitySelectsNode(pv corev1.PersistentVolume, nodeName string, hostname string) bool {
+	if pv.Spec.NodeAffinity == nil || pv.Spec.NodeAffinity.Required == nil {
+		return false
+	}
+	for _, term := range pv.Spec.NodeAffinity.Required.NodeSelectorTerms {
+		for _, expression := range term.MatchExpressions {
+			if expression.Key == "kubernetes.io/hostname" && expression.Operator == corev1.NodeSelectorOpIn && slices.Contains(expression.Values, hostname) {
+				return true
+			}
+		}
+		for _, field := range term.MatchFields {
+			if field.Key == "metadata.name" && field.Operator == corev1.NodeSelectorOpIn && slices.Contains(field.Values, nodeName) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// unknownAffinityHostPathClaims returns the names of the bound hostPath
+// PersistentVolumes that have a node affinity that does not name a single
+// node, such as one selecting a custom node label or listing several nodes,
+// keyed by the namespace and name of their claim. Such a volume is never pinned, and its pods may be started on
+// any node the affinity selects. ReadWriteMany and ReadOnlyMany volumes are
+// left out, as their path is expected to be shared between nodes.
+func unknownAffinityHostPathClaims(pvs []corev1.PersistentVolume) map[string]string {
+	claims := map[string]string{}
+	for _, pv := range pvs {
+		if !boundHostPathPersistentVolume(pv) || pv.Spec.NodeAffinity == nil || persistentVolumeAffinityNamesNode(pv) {
+			continue
+		}
+		if hostPathShared(pv) {
+			continue
+		}
+		claims[pv.Spec.ClaimRef.Namespace+"/"+pv.Spec.ClaimRef.Name] = pv.Name
+	}
+	return claims
+}
+
+// nodeUnknownAffinityHostPathBlockers returns a line for each hostPath
+// PersistentVolume whose node affinity does not name a single node and that is
+// mounted by a pod on the node that a drain evicts
+func nodeUnknownAffinityHostPathBlockers(nodeName string, pods []corev1.Pod, pvs []corev1.PersistentVolume) []string {
+	return nodePodClaimBlockers(nodeName, pods, unknownAffinityHostPathClaims(pvs))
+}
+
+// nodeHostPathBlockers returns a line for each hostPath PersistentVolume that
+// is not pinned to a node and is mounted by a pod on the node that a drain
+// evicts, skipping finished pods, mirror pods and DaemonSet pods
+func nodeHostPathBlockers(nodeName string, pods []corev1.Pod, pvs []corev1.PersistentVolume) []string {
+	return nodePodClaimBlockers(nodeName, pods, unpinnedHostPathClaims(pvs))
+}
+
+// nodePodClaimBlockers returns a line for each PersistentVolume in claims,
+// keyed by the namespace and name of its claim, that is mounted by a pod on
+// the node that a drain evicts, skipping finished pods, mirror pods and
+// DaemonSet pods
+func nodePodClaimBlockers(nodeName string, pods []corev1.Pod, claims map[string]string) []string {
+	blockers := []string{}
+	if len(claims) == 0 {
+		return blockers
+	}
+
+	for _, pod := range pods {
+		if pod.Spec.NodeName != nodeName || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+			continue
+		}
+		if _, mirror := pod.Annotations[corev1.MirrorPodAnnotationKey]; mirror {
+			continue
+		}
+		if controller := metav1.GetControllerOf(&pod); controller != nil && controller.Kind == "DaemonSet" {
+			continue
+		}
+
+		for _, pvName := range podUnpinnedHostPathVolumes(pod, claims) {
+			blockers = append(blockers, fmt.Sprintf("pod %s/%s mounts hostPath PersistentVolume %s", pod.Namespace, pod.Name, pvName))
+		}
+	}
+	sort.Strings(blockers)
+	return blockers
+}
+
+// nodesSharingRemoteHost returns the names of the nodes other than nodeName
+// whose remote host annotation is remoteHost
+func nodesSharingRemoteHost(ctx context.Context, clientset KubernetesClient, nodeName string, remoteHost string) ([]string, error) {
+	nodes, err := clientset.ListNodes(ctx, ListNodesInput{})
+	if err != nil {
+		return nil, fmt.Errorf("Unable to list nodes: %w", err)
+	}
+
+	names := []string{}
+	for _, node := range nodes {
+		if node.Name != nodeName && node.Annotations[remoteHostAnnotation] == remoteHost {
+			names = append(names, node.Name)
+		}
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+// isLocalNode returns whether one of a node's addresses belongs to this host
+func isLocalNode(ctx context.Context, clientset KubernetesClient, nodeName string, localAddresses func() ([]string, error)) (bool, error) {
+	node, err := clientset.Client.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{})
+	if err != nil {
+		return false, fmt.Errorf("Unable to get node: %w", err)
+	}
+
+	addresses, err := localAddresses()
+	if err != nil {
+		return false, fmt.Errorf("Unable to list the addresses of this host: %w", err)
+	}
+	local := map[string]bool{}
+	for _, address := range addresses {
+		local[address] = true
+	}
+
+	for _, address := range node.Status.Addresses {
+		if (address.Type == corev1.NodeInternalIP || address.Type == corev1.NodeExternalIP) && local[address.Address] {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// localInterfaceAddresses returns the IP addresses of this host's network interfaces
+func localInterfaceAddresses() ([]string, error) {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil, err
+	}
+
+	addresses := []string{}
+	for _, addr := range addrs {
+		if ipNet, ok := addr.(*net.IPNet); ok {
+			addresses = append(addresses, ipNet.IP.String())
+		}
+	}
+	return addresses, nil
+}
+
+const (
+	// remoteHostAnnotation is the node annotation holding the ssh address of
+	// the host a node added with cluster:add runs on
+	remoteHostAnnotation = "dokku.com/remote-host"
+
+	// k3sBinaryPath is the k3s binary the k3s installer leaves on a node
+	k3sBinaryPath = "/usr/local/bin/k3s"
+
+	// k3sUninstallScriptPath is the script the k3s installer leaves on a node
+	// to uninstall k3s
+	k3sUninstallScriptPath = "/usr/local/bin/k3s-uninstall.sh"
+
+	// k3sAgentUninstallScriptPath is the script the k3s installer leaves on an
+	// agent node to uninstall k3s
+	k3sAgentUninstallScriptPath = "/usr/local/bin/k3s-agent-uninstall.sh"
+
+	// forceDrainSkipWaitForDeleteTimeoutSeconds is how long a pod may have
+	// been terminating before a forced drain stops waiting for it, as pods on
+	// a NotReady node never finish terminating
+	forceDrainSkipWaitForDeleteTimeoutSeconds = 1
+)
+
+// clusterRemoveDrainInput returns the drain cluster:remove runs. A forced drain does not
+// uncordon the node on failure, deletes pods instead of evicting them so that a
+// PodDisruptionBudget refusing evictions does not hold the drain until it times out, and
+// stops waiting for pods that have been terminating for longer than
+// forceDrainSkipWaitForDeleteTimeoutSeconds, as pods on a NotReady node never finish
+// terminating.
+func clusterRemoveDrainInput(nodeName string, force bool) DrainNodeInput {
+	input := DrainNodeInput{
+		Name:              nodeName,
+		Force:             force,
+		UncordonOnFailure: !force,
+	}
+	if force {
+		input.DisableEviction = true
+		input.SkipWaitForDeleteTimeoutSeconds = forceDrainSkipWaitForDeleteTimeoutSeconds
+	}
+	return input
+}
+
+// clusterRemoveSshPreflight checks, with the same ssh settings the k3s
+// uninstall uses, that the uninstall script can be run with sudo on a node's
+// remote host, so that an ssh failure stops cluster:remove before the node is
+// cordoned, drained or deleted
+func clusterRemoveSshPreflight(ctx context.Context, remoteHost string, allowUnknownHosts bool, run func(ctx context.Context, input common.SshCommandInput) (common.SshResult, error)) error {
+	result, err := run(ctx, common.SshCommandInput{
+		Command:          "test",
+		Args:             []string{"-x", k3sUninstallScriptPath},
+		AllowUknownHosts: allowUnknownHosts,
+		RemoteHost:       remoteHost,
+		Sudo:             true,
+	})
+	if err == nil && result.ExitCode == 0 {
+		return nil
+	}
+
+	detail := fmt.Sprintf("exit code %d", result.ExitCode)
+	if err != nil && strings.TrimSpace(err.Error()) != "" {
+		detail = strings.TrimSpace(err.Error())
+	}
+
+	hint := "Pass --force to remove the node without uninstalling k3s from it"
+	if !allowUnknownHosts {
+		hint = "Pass --insecure-allow-unknown-hosts if the host key is not yet known, or --force to remove the node without uninstalling k3s from it"
+	}
+
+	return fmt.Errorf("Unable to run %s with sudo on %s over ssh, so the node was not changed (%s). %s", k3sUninstallScriptPath, remoteHost, detail, hint)
+}
+
+// deleteNodeIgnoringNotFound deletes a node, treating a node that no longer exists as deleted
+func deleteNodeIgnoringNotFound(ctx context.Context, clientset KubernetesClient, nodeName string) error {
+	err := clientset.DeleteNode(ctx, DeleteNodeInput{
+		Name: nodeName,
+	})
+	if err != nil && !k8serrors.IsNotFound(err) {
+		return err
+	}
+
+	return nil
+}
+
 // CommandEnsureCharts ensures that the required helm charts are installed
-func CommandEnsureCharts(forceInstall bool, forceChartNames []string) error {
+func CommandEnsureCharts(forceInstall bool, forceChartNames []string, allowDowngrade bool) error {
+	ignoreBrokenPipe()
+
+	if err := validateEnsureChartsFlags(forceInstall, forceChartNames, allowDowngrade); err != nil {
+		return err
+	}
+
+	releaseLock, err := acquireClusterLock("scheduler-k3s:ensure-charts")
+	if err != nil {
+		return err
+	}
+	defer releaseLock()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGHUP,
@@ -1289,26 +2065,117 @@ func CommandEnsureCharts(forceInstall bool, forceChartNames []string) error {
 		return fmt.Errorf("Unable to create kubernetes client: %w", err)
 	}
 
-	ingressClass := getComputedIngressClass()
+	return ensureCharts(ctx, clientset, func() error {
+		ingressClass := getComputedIngressClass()
 
-	common.LogInfo2Quiet("Installing helm charts")
-	err = installHelmCharts(ctx, clientset, InstallHelmChartsInput{
-		ForceChartNames: forceChartNames,
-		ForceInstall:    forceInstall,
-		IngressClass:    ingressClass,
-		LogDecisions:    true,
+		common.LogInfo2Quiet("Installing helm charts")
+		err := installHelmCharts(ctx, clientset, InstallHelmChartsInput{
+			AllowDowngrade:  allowDowngrade,
+			ForceChartNames: forceChartNames,
+			ForceInstall:    forceInstall,
+			IngressClass:    ingressClass,
+			LogDecisions:    true,
+		})
+		if err != nil {
+			return fmt.Errorf("Unable to install helm charts: %w", err)
+		}
+
+		if err := applyKubernetesManifests(ctx, clientset, nil); err != nil {
+			return err
+		}
+
+		common.LogInfo2Quiet("Applying node sysctls")
+		if err := CreateOrUpdateNodeSysctls(ctx); err != nil {
+			return fmt.Errorf("Unable to apply node sysctls: %w", rerunPendingReleaseError(err, "scheduler-k3s:ensure-charts"))
+		}
+
+		common.LogInfo2Quiet("Done")
+		return nil
 	})
-	if err != nil {
-		return fmt.Errorf("Unable to install helm charts: %w", err)
-	}
+}
 
-	if err := applyKubernetesManifests(ctx, clientset); err != nil {
+// ensureCharts runs install, the chart, manifest and sysctl changes of
+// scheduler-k3s:ensure-charts, unless an upgrade Job of
+// scheduler-k3s:upgrade is still running or a node sysctls release that
+// install would upgrade is left pending, as it would fail only after every
+// chart changed
+func ensureCharts(ctx context.Context, clientset KubernetesClient, install func() error) error {
+	if err := checkClusterChangeBlockedByUpgrade(ctx, clientset, "scheduler-k3s:ensure-charts", false); err != nil {
 		return err
 	}
+	if err := nodeSysctlsReleasesCheck("scheduler-k3s:ensure-charts"); err != nil {
+		return err
+	}
+	return install()
+}
 
-	common.LogInfo2Quiet("Done")
+// checkClusterChangeBlockedByUpgrade refuses a cluster change while
+// scheduler-k3s:upgrade has an unfinished upgrade Job, as the API server
+// restarts during it and would interrupt the change, unless force is set,
+// which warns instead. As for deploys, a failure to list the Jobs is logged
+// as a warning rather than refusing the change.
+func checkClusterChangeBlockedByUpgrade(ctx context.Context, clientset KubernetesClient, command string, force bool) error {
+	jobs, err := clientset.ListUpgradePlanJobs(ctx)
+	if err != nil {
+		common.LogWarn(fmt.Sprintf("Unable to check for an active k3s upgrade: %v", err))
+		return nil
+	}
 
+	active := deployBlockedByUpgrade(jobs)
+	if len(active) == 0 {
+		return nil
+	}
+
+	if !force {
+		return fmt.Errorf("%s is refused while k3s is being upgraded (active upgrade jobs: %s). Wait for the upgrade to finish, or re-run 'dokku scheduler-k3s:upgrade' to complete it", command, strings.Join(active, ", "))
+	}
+	common.LogWarn(fmt.Sprintf("k3s is being upgraded (active upgrade jobs: %s), continuing due to --force", strings.Join(active, ", ")))
 	return nil
+}
+
+// validateEnsureChartsFlags checks that every chart named with --charts is a
+// known chart, and that --allow-downgrade comes with --force or --charts
+func validateEnsureChartsFlags(forceInstall bool, forceChartNames []string, allowDowngrade bool) error {
+	for _, chartName := range forceChartNames {
+		if _, err := getHelmChart(chartName); err != nil {
+			return err
+		}
+	}
+
+	if allowDowngrade && !forceInstall && len(forceChartNames) == 0 {
+		return errors.New("The --allow-downgrade flag requires --force or --charts")
+	}
+	return nil
+}
+
+// CommandUpgrade upgrades k3s on every node of a dokku-managed k3s cluster
+func CommandUpgrade(input UpgradeInput) error {
+	ignoreBrokenPipe()
+
+	releaseLock, err := acquireClusterLock("scheduler-k3s:upgrade")
+	if err != nil {
+		return err
+	}
+	defer releaseLock()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGHUP,
+		syscall.SIGINT,
+		syscall.SIGQUIT,
+		syscall.SIGTERM)
+	defer signal.Stop(signals)
+	go func() {
+		select {
+		case <-signals:
+			common.LogWarn("The upgrade has been cancelled. Re-run 'dokku scheduler-k3s:upgrade' to resume it")
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+
+	return runK3sUpgrade(ctx, input)
 }
 
 // CommandLabelsSet sets, clears or replaces scheduler-k3s labels for an app
@@ -1406,16 +2273,75 @@ func CommandProfilesRemove(profileName string) error {
 		return err
 	}
 
+	commandName := "scheduler-k3s:profiles:remove"
+	releaseLock, err := profilesRemoveChangeGuard.Lock(commandName)
+	if err != nil {
+		return err
+	}
+	defer releaseLock()
+
+	reachable, err := profilesRemoveChangeGuard.refuseDuringUpgrade(context.Background(), commandName)
+	if err != nil {
+		return err
+	}
+	if !reachable && common.FileExists(getComputedKubeconfigPath()) {
+		return fmt.Errorf("Unable to reach the kubernetes cluster to remove the node sysctls of node profile %s, re-run %s once the cluster can be reached", profileName, commandName)
+	}
+
+	if err := verifyNodeProfileUnused(context.Background(), profileName); err != nil {
+		return err
+	}
+
 	if err := common.PropertyDelete("scheduler-k3s", "--global", fmt.Sprintf("node-profile-%s.json", profileName)); err != nil {
 		return fmt.Errorf("Unable to delete node profile: %w", err)
 	}
 
-	if err := DeleteNodeSysctls(context.Background(), profileName); err != nil {
+	if err := deleteNodeSysctls(profileName, reachable, commandName); err != nil {
 		return err
 	}
 
 	common.LogInfo1(fmt.Sprintf("Node profile %s removed", profileName))
 	return nil
+}
+
+// verifyNodeProfileUnused returns an error naming the nodes that still carry the node profile
+// label. The check is skipped when no kubeconfig exists, as there is then no cluster whose nodes
+// could carry the label, and fails when the kubernetes api cannot be reached.
+func verifyNodeProfileUnused(ctx context.Context, profileName string) error {
+	return checkNodeProfileUnused(ctx, profileName, getComputedKubeconfigPath(), NewKubernetesClient)
+}
+
+// checkNodeProfileUnused implements verifyNodeProfileUnused against the kubeconfig at
+// kubeconfigPath, creating the client with newClient
+func checkNodeProfileUnused(ctx context.Context, profileName string, kubeconfigPath string, newClient func() (KubernetesClient, error)) error {
+	if !common.FileExists(kubeconfigPath) {
+		common.LogDebug("kubeconfig not found, skipping node profile usage check")
+		return nil
+	}
+
+	clientset, err := newClient()
+	if err != nil {
+		return fmt.Errorf("Unable to create kubernetes client: %w", err)
+	}
+
+	nodes, err := clientset.ListNodes(ctx, ListNodesInput{
+		LabelSelector: fmt.Sprintf("%s=%s", NodeProfileLabel, profileName),
+	})
+	if err != nil {
+		return fmt.Errorf("Unable to list nodes using node profile %s: %w", profileName, err)
+	}
+
+	if len(nodes) == 0 {
+		return nil
+	}
+
+	names := make([]string, 0, len(nodes))
+	for _, node := range nodes {
+		names = append(names, node.Name)
+	}
+	sort.Strings(names)
+
+	return fmt.Errorf("Node profile %s is still used by nodes, remove them with scheduler-k3s:cluster:remove first: %s", profileName, strings.Join(names, ", "))
 }
 
 // CommandReport displays a scheduler-k3s report for one or more apps
@@ -1516,6 +2442,12 @@ func CommandSet(appName string, property string, value string) error {
 		if err := validateLetsencryptServer(value); err != nil {
 			return err
 		}
+	case "upgrade-concurrency", "upgrade-drain", "upgrade-window-days", "upgrade-window-end-time", "upgrade-window-start-time", "upgrade-window-time-zone":
+		normalized, err := validateUpgradeProperty(property, value)
+		if err != nil {
+			return err
+		}
+		value = normalized
 	}
 
 	common.CommandPropertySet("scheduler-k3s", appName, property, value, validProperties, globalProperties)

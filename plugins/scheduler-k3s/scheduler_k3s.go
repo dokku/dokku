@@ -53,6 +53,12 @@ var (
 		"rollback-on-failure":          true,
 		"shm-size":                     true,
 		"token":                        true,
+		"upgrade-concurrency":          true,
+		"upgrade-drain":                true,
+		"upgrade-window-days":          true,
+		"upgrade-window-end-time":      true,
+		"upgrade-window-start-time":    true,
+		"upgrade-window-time-zone":     true,
 	}
 )
 
@@ -123,6 +129,7 @@ var LabelResourceTypes = []string{
 var reservedAnnotationPrefixes = []string{
 	"chart.",
 	"chart-enabled.",
+	chartPendingHooksPropertyPrefix,
 	"chart-overrides.",
 	"labels.",
 	"node-profile-",
@@ -155,6 +162,10 @@ type NodeProfile struct {
 
 // NodeProfileLabel is the node label recording the node profile a node was added with
 const NodeProfileLabel = "dokku.com/node-profile"
+
+// InsecureAllowUnknownHostsAnnotation is the node annotation recording whether cluster:add
+// skipped ssh host key checking for the node
+const InsecureAllowUnknownHostsAnnotation = "dokku.com/insecure-allow-unknown-hosts"
 
 // NodeSysctlsNamespace is the namespace the node sysctls daemonsets are installed into
 const NodeSysctlsNamespace = "kube-system"

@@ -397,3 +397,66 @@ func TestIngressRouteTemplateHTTPSPortMapSkippedWhenHTTPCovers(t *testing.T) {
 	findDocByName(t, docs, "myapp-web-http-80-5000")
 	findDocByName(t, docs, "myapp-web-http-80-5000-websecure")
 }
+
+func TestIngressRouteTemplateWildcardPathRoutesUseSuppliedPriority(t *testing.T) {
+	values := testIngressRouteValues(false)
+	web := values["processes"].(map[string]interface{})["web"].(map[string]interface{})["web"].(map[string]interface{})
+	web["domains"] = []interface{}{
+		map[string]interface{}{"name": "*.example.com"},
+		map[string]interface{}{"name": "app.example.com"},
+	}
+
+	routes := []GlobalRoute{{Path: "/api"}, {Path: "/api/v1"}}
+	priorities := wildcardRoutePriorities(routes)
+	rawRoutes := []interface{}{}
+	for i, route := range routes {
+		rawRoutes = append(rawRoutes, map[string]interface{}{
+			"path":     route.Path,
+			"process":  "api",
+			"port":     5000,
+			"slug":     routeSlug(route.Path),
+			"priority": priorities[i],
+		})
+	}
+	values["global"].(map[string]interface{})["network"].(map[string]interface{})["routes"] = rawRoutes
+
+	docs := renderIngressRouteTemplate(t, values)
+	rendered := findDocByName(t, docs, "myapp-web-http-80-5000")["spec"].(map[string]interface{})["routes"].([]interface{})
+	if len(rendered) != 6 {
+		t.Fatalf("expected 6 routes (two path routes and a catch-all per domain), got %d", len(rendered))
+	}
+
+	shortestExact := ""
+	for _, entry := range rendered {
+		route := entry.(map[string]interface{})
+		match := route["match"].(string)
+		if strings.HasPrefix(match, "Host(") && (shortestExact == "" || len(match) < len(shortestExact)) {
+			shortestExact = match
+		}
+	}
+
+	for i, path := range []string{"/api", "/api/v1"} {
+		wildcard := rendered[i].(map[string]interface{})
+		if want := "HostRegexp(`^[^.]+\\.example\\.com$`) && PathPrefix(`" + path + "`)"; wildcard["match"] != want {
+			t.Fatalf("wildcard route %d match = %#v, want %q", i, wildcard["match"], want)
+		}
+		if got := wildcard["priority"]; got != priorities[i] {
+			t.Fatalf("wildcard route %s priority = %#v, want %d", path, got, priorities[i])
+		}
+		if priorities[i] >= len(shortestExact) {
+			t.Fatalf("wildcard route %s priority %d is not below the exact-host rule length %d", path, priorities[i], len(shortestExact))
+		}
+
+		exact := rendered[3+i].(map[string]interface{})
+		if want := "Host(`app.example.com`) && PathPrefix(`" + path + "`)"; exact["match"] != want {
+			t.Fatalf("exact route %d match = %#v, want %q", i, exact["match"], want)
+		}
+		if got, ok := exact["priority"]; ok {
+			t.Fatalf("expected exact route %s to omit priority, got %#v", path, got)
+		}
+	}
+
+	if got := rendered[2].(map[string]interface{})["priority"]; got != 1 {
+		t.Fatalf("expected wildcard catch-all priority 1, got %#v", got)
+	}
+}

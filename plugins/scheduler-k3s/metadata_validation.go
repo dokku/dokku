@@ -116,6 +116,12 @@ func validateMetadataKey(field metadataField, key string, value string, allowSni
 var globalOnlyProperties = map[string]bool{
 	"allow-snippet-annotations":    true,
 	"allow-unrestricted-kustomize": true,
+	"upgrade-concurrency":          true,
+	"upgrade-drain":                true,
+	"upgrade-window-days":          true,
+	"upgrade-window-end-time":      true,
+	"upgrade-window-start-time":    true,
+	"upgrade-window-time-zone":     true,
 }
 
 // validateBooleanProperty checks that a property value is empty, true or false

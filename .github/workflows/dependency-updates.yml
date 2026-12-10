@@ -206,11 +206,11 @@ jobs:
           case "$TYPE" in
             helm)
               subject="${NAME} chart"
-              notes="The chart is installed from ${REPO_URL} as \`${CHART_PATH}\`. Review the upstream release notes for breaking changes to the chart values or CRDs, raise \`kube_version\` in \`plugins/scheduler-k3s/dependencies.json\` to the oldest Kubernetes release the new version is tested on, and add an upgrade hook in \`plugins/scheduler-k3s/chart_hooks.go\` when the upgrade needs one. Check that \`templates/helm-config/${NAME}.yaml\` still renders on the new version and on each fallback version."
+              notes="The chart is installed from ${REPO_URL} as \`${CHART_PATH}\`. Review the upstream release notes for breaking changes to the chart values or CRDs, raise \`kube_version\` in \`plugins/scheduler-k3s/dependencies.json\` to the oldest Kubernetes release the new version is tested on, and add an upgrade hook in \`plugins/scheduler-k3s/chart_hooks.go\` when the upgrade needs one. A minor bump of cert-manager or longhorn fails \`TestChartStepHooksCoverPinnedVersions\` until its one-minor-at-a-time step hook is added in \`plugins/scheduler-k3s/chart_hooks_builtin.go\`. Check that \`templates/helm-config/${NAME}.yaml\` still renders on the new version and on each fallback version."
               ;;
             k3s)
               subject="k3s"
-              notes="New clusters are installed with this k3s release. Release notes: https://github.com/k3s-io/k3s/releases/tag/${NEW/+/%2B}"
+              notes="New clusters are installed with this k3s release, and \`scheduler-k3s:upgrade\` moves existing clusters to it. Release notes: https://github.com/k3s-io/k3s/releases/tag/${NEW/+/%2B}"
               ;;
             github)
               subject="${NAME} manifests"

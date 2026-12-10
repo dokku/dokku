@@ -145,6 +145,7 @@
       "version": "0.16.0",
       "kube_version": ">=1.23.0-0",
       "default_enabled": true,
+      "requires": ["keda"],
       "fallbacks": []
     },
     {
@@ -173,6 +174,7 @@
       "name": "system-upgrade-controller",
       "repo": "rancher/system-upgrade-controller",
       "version": "0.21.1",
+      "k3s_only": true,
       "urls": [
         "https://github.com/rancher/system-upgrade-controller/releases/download/v0.21.1/crd.yaml",
         "https://github.com/rancher/system-upgrade-controller/releases/download/v0.21.1/system-upgrade-controller.yaml"

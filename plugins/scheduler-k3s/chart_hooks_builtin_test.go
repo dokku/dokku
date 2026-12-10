@@ -11,12 +11,16 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/Masterminds/semver/v3"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 )
 
@@ -38,7 +42,7 @@ func TestBuiltinChartHookVersions(t *testing.T) {
 			t.Errorf("longhorn %s must wait for longhorn to finish upgrading", hook.TargetVersion)
 		}
 	}
-	if ChartHooks["longhorn"][4].PreUpgrade == nil {
+	if ChartHooks["longhorn"][4].PreUpgrade == nil || ChartHooks["longhorn"][4].Preflight == nil {
 		t.Errorf("longhorn 1.10.5 must check the stored CRD versions")
 	}
 	if ChartHooks["cert-manager"][0].Values == nil {
@@ -95,19 +99,48 @@ func TestTraefikUpgradeRewritesRoutesAfterTheFinalStep(t *testing.T) {
 }
 
 func TestCertManagerLegacyCRDValues(t *testing.T) {
-	values := map[string]interface{}{
-		"crds":         map[string]interface{}{"enabled": true, "keep": true},
-		"replicaCount": 1,
+	cases := []struct {
+		name   string
+		values map[string]interface{}
+		want   map[string]interface{}
+	}{
+		{
+			name:   "crds.enabled true yields installCRDs true",
+			values: map[string]interface{}{"crds": map[string]interface{}{"enabled": true, "keep": true}, "replicaCount": 1},
+			want:   map[string]interface{}{"installCRDs": true, "replicaCount": 1},
+		},
+		{
+			name:   "crds.enabled false yields installCRDs false",
+			values: map[string]interface{}{"crds": map[string]interface{}{"enabled": false, "keep": true}},
+			want:   map[string]interface{}{"installCRDs": false},
+		},
+		{
+			name:   "crds.enabled as a string is parsed",
+			values: map[string]interface{}{"crds": map[string]interface{}{"enabled": "false"}},
+			want:   map[string]interface{}{"installCRDs": false},
+		},
+		{
+			name:   "an explicit installCRDs is kept",
+			values: map[string]interface{}{"crds": map[string]interface{}{"enabled": true}, "installCRDs": false},
+			want:   map[string]interface{}{"installCRDs": false},
+		},
+		{
+			name:   "installCRDs defaults to true",
+			values: map[string]interface{}{"replicaCount": 1},
+			want:   map[string]interface{}{"installCRDs": true, "replicaCount": 1},
+		},
 	}
 
-	got, err := certManagerLegacyCRDValues(values)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	want := map[string]interface{}{"installCRDs": true, "replicaCount": 1}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("values = %#v, want %#v", got, want)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := certManagerLegacyCRDValues(tc.values)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("values = %#v, want %#v", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -282,6 +315,41 @@ func TestLonghornCRDsPendingMigration(t *testing.T) {
 	}
 }
 
+func TestLonghornStoredVersionsChecks(t *testing.T) {
+	scheme := runtime.NewScheme()
+	listKinds := map[schema.GroupVersionResource]string{customResourceDefinitionGVR: "CustomResourceDefinitionList"}
+	pending := crdWithStoredVersions("engines.longhorn.io", "v1beta1")
+	pending.SetAPIVersion("apiextensions.k8s.io/v1")
+	pending.SetKind("CustomResourceDefinition")
+	clientset := KubernetesClient{DynamicClient: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, listKinds, &pending)}
+	chart := HelmChart{ReleaseName: "longhorn", Namespace: longhornNamespace}
+
+	cases := []struct {
+		name           string
+		installed      Release
+		wantPreflight  bool
+		wantPreUpgrade bool
+	}{
+		{name: "before the 1.9 step the check runs before the upgrade", installed: Release{Name: "longhorn", Version: "1.8.2"}, wantPreUpgrade: true},
+		{name: "at the 1.9 step the check runs in preflight", installed: Release{Name: "longhorn", Version: "1.9.2"}, wantPreflight: true},
+		{name: "past the 1.9 step the check runs in preflight", installed: Release{Name: "longhorn", Version: "1.9.3"}, wantPreflight: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := verifyLonghornStoredVersionsPreflight(context.Background(), clientset, chart, tc.installed)
+			if (err != nil) != tc.wantPreflight {
+				t.Errorf("preflight error = %v, want an error: %t", err, tc.wantPreflight)
+			}
+
+			err = verifyLonghornStoredVersionsPreUpgrade(context.Background(), clientset, chart, tc.installed)
+			if (err != nil) != tc.wantPreUpgrade {
+				t.Errorf("pre-upgrade error = %v, want an error: %t", err, tc.wantPreUpgrade)
+			}
+		})
+	}
+}
+
 func TestReplaceSystemUpgradeClusterRoleBinding(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -387,4 +455,74 @@ func TestRecreateLonghornWebhooksForECCA(t *testing.T) {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	})
+}
+
+// lastMinorOfMajor names, per chart, the last minor version released in each
+// major version that a chart's pin has moved past. A maintainer adds the
+// previous major's last minor here when bumping cert-manager to a new major
+// version, so that TestChartStepHooksCoverPinnedVersions can require the step
+// hook upgrades pass through before crossing into the new major.
+var lastMinorOfMajor = map[string]map[uint64]uint64{}
+
+// TestChartStepHooksCoverPinnedVersions fails a bump of cert-manager or
+// longhorn to a new minor until its step hook is added: cert-manager only
+// supports upgrading one minor at a time, so it needs a step at the minor just
+// below the pinned version, or at the last minor of the previous major version
+// listed in lastMinorOfMajor when pinned at a new major's first minor, and
+// longhorn needs a step in the pinned minor so that upgrades wait for longhorn
+// to finish
+func TestChartStepHooksCoverPinnedVersions(t *testing.T) {
+	cases := map[string]int64{
+		"cert-manager": -1,
+		"longhorn":     0,
+	}
+
+	for releaseName, minorOffset := range cases {
+		var pinned *semver.Version
+		for _, chart := range HelmCharts {
+			if chart.ReleaseName != releaseName {
+				continue
+			}
+			version, err := semver.NewVersion(chart.Version)
+			if err != nil {
+				t.Fatalf("invalid %s version %q: %v", releaseName, chart.Version, err)
+			}
+			pinned = version
+		}
+		if pinned == nil {
+			t.Fatalf("%s is not a bundled chart", releaseName)
+		}
+
+		wantMajor := pinned.Major()
+		wantMinor := int64(pinned.Minor()) + minorOffset
+		if wantMinor < 0 {
+			if wantMajor == 0 {
+				t.Errorf("%s is pinned at %s, which has no earlier minor version to require a step hook for", releaseName, pinned.Original())
+				continue
+			}
+
+			previousMajor := wantMajor - 1
+			lastMinor, ok := lastMinorOfMajor[releaseName][previousMajor]
+			if !ok {
+				t.Errorf("%s is pinned at %s, the first minor of major version %d. Add the last minor of major version %d to lastMinorOfMajor for %s, along with its step hook in chart_hooks_builtin.go", releaseName, pinned.Original(), wantMajor, previousMajor, releaseName)
+				continue
+			}
+			wantMajor = previousMajor
+			wantMinor = int64(lastMinor)
+		}
+
+		found := false
+		for _, hook := range ChartHooks[releaseName] {
+			version, err := semver.NewVersion(hook.TargetVersion)
+			if err != nil {
+				t.Fatalf("invalid %s hook version %q: %v", releaseName, hook.TargetVersion, err)
+			}
+			if version.Major() == wantMajor && int64(version.Minor()) == wantMinor {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s is pinned at %s but has no step hook for %d.%d in chart_hooks_builtin.go", releaseName, pinned.Original(), wantMajor, wantMinor)
+		}
+	}
 }

@@ -3,6 +3,7 @@ package scheduler_k3s
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -20,7 +21,8 @@ type NodeSysctlsValues struct {
 
 // NodeSysctlsGlobalValues contains the global values for the node sysctls chart
 type NodeSysctlsGlobalValues struct {
-	Image       string   `yaml:"image"`
+	Image string `yaml:"image"`
+	// PauseImage is deprecated and ignored by the chart
 	PauseImage  string   `yaml:"pause_image"`
 	ProfileName string   `yaml:"profile_name,omitempty"`
 	ReleaseName string   `yaml:"release_name"`
@@ -201,16 +203,144 @@ func filterNodeSysctlScopes(scopes []nodeSysctlScope, global bool, profileName s
 	return filtered
 }
 
+// clusterChangeGuard holds the checks a command runs before it changes the
+// cluster: whether the cluster can be reached, the cluster lock, and the
+// client used to look for unfinished upgrade Jobs
+type clusterChangeGuard struct {
+	// Available returns an error when the cluster cannot be reached
+	Available func() error
+
+	// Lock takes the cluster lock for the named command
+	Lock func(commandName string) (func(), error)
+
+	// NewClient creates the client used to list the upgrade Jobs
+	NewClient func() (KubernetesClient, error)
+}
+
+// nodeSysctlsChangeGuard is the guard the node-sysctls commands run before
+// they change the stored sysctls
+var nodeSysctlsChangeGuard = clusterChangeGuard{
+	Available: isKubernetesAvailable,
+	Lock:      acquireClusterLock,
+	NewClient: NewKubernetesClient,
+}
+
+// profilesRemoveChangeGuard is the guard scheduler-k3s:profiles:remove runs
+// before it deletes a profile and its node sysctls
+var profilesRemoveChangeGuard = clusterChangeGuard{
+	Available: isKubernetesAvailable,
+	Lock:      acquireClusterLock,
+	NewClient: NewKubernetesClient,
+}
+
+// acquire takes the cluster lock and, when the cluster can be reached,
+// refuses the change while an upgrade Job of scheduler-k3s:upgrade is
+// unfinished. It returns a function that releases the lock and whether the
+// cluster could be reached, which the command then relies on instead of
+// checking again, so that the cluster is never changed without the upgrade
+// Job check having run.
+func (g clusterChangeGuard) acquire(ctx context.Context, commandName string) (func(), bool, error) {
+	release, err := g.Lock(commandName)
+	if err != nil {
+		return nil, false, err
+	}
+
+	reachable, err := g.refuseDuringUpgrade(ctx, commandName)
+	if err != nil {
+		release()
+		return nil, false, err
+	}
+
+	return release, reachable, nil
+}
+
+// refuseDuringUpgrade refuses the change while an upgrade Job of
+// scheduler-k3s:upgrade is unfinished, and returns whether the cluster could
+// be reached. When it cannot be reached nothing is checked, and the command
+// must then leave the cluster unchanged.
+func (g clusterChangeGuard) refuseDuringUpgrade(ctx context.Context, commandName string) (bool, error) {
+	if err := g.Available(); err != nil {
+		common.LogDebug(fmt.Sprintf("kubernetes not available, skipping the upgrade job check: %s", err))
+		return false, nil
+	}
+
+	return true, g.checkUpgradeJobs(ctx, commandName)
+}
+
+// checkUpgradeJobs refuses the change while an upgrade Job of
+// scheduler-k3s:upgrade is unfinished, without checking whether the cluster
+// can be reached
+func (g clusterChangeGuard) checkUpgradeJobs(ctx context.Context, commandName string) error {
+	clientset, err := g.NewClient()
+	if err != nil {
+		return fmt.Errorf("Unable to create kubernetes client: %w", err)
+	}
+
+	return checkClusterChangeBlockedByUpgrade(ctx, clientset, commandName, false)
+}
+
+// warnClusterUnreachable tells the operator that a command only changed the
+// stored properties, as the cluster could not be reached. Nothing is shown
+// when there is no kubeconfig, as there is then no cluster to change.
+func warnClusterUnreachable(commandName string) {
+	if !common.FileExists(getComputedKubeconfigPath()) {
+		common.LogDebug(fmt.Sprintf("kubernetes not available, %s only changed the stored properties", commandName))
+		return
+	}
+
+	common.LogWarn(fmt.Sprintf("Unable to reach the kubernetes cluster, so %s only changed the stored properties. Re-run it, or run scheduler-k3s:ensure-charts, once the cluster can be reached", commandName))
+}
+
+// nodeSysctlsReconcile reconciles the node sysctls DaemonSets once the
+// cluster is known to be reachable
+var nodeSysctlsReconcile = reconcileNodeSysctls
+
+// nodeSysctlsReleaseRemove removes the node sysctls DaemonSet of a release
+// once the cluster is known to be reachable
+var nodeSysctlsReleaseRemove = deleteNodeSysctlsRelease
+
+// applyNodeSysctlsChange runs write, which changes the stored sysctls, and
+// then reconciles the node sysctls DaemonSets, while holding the cluster lock.
+// The change is refused before anything is written when another command holds
+// the lock or an upgrade Job is unfinished. When the cluster cannot be
+// reached only the stored sysctls change.
+func applyNodeSysctlsChange(commandName string, write func() error) error {
+	ctx := context.Background()
+	release, reachable, err := nodeSysctlsChangeGuard.acquire(ctx, commandName)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	if err := write(); err != nil {
+		return err
+	}
+
+	if !reachable {
+		warnClusterUnreachable(commandName)
+		return nil
+	}
+
+	return nodeSysctlsReconcile(ctx)
+}
+
 // CreateOrUpdateNodeSysctls reconciles every node sysctls DaemonSet against the
-// stored properties. All scopes are reconciled on every call rather than only the
-// mutated one, since profile scopes inherit the global sysctls at render time and
-// would otherwise serve a stale value after a global change.
+// stored properties when the cluster can be reached
 func CreateOrUpdateNodeSysctls(ctx context.Context) error {
 	if err := isKubernetesAvailable(); err != nil {
 		common.LogDebug("kubernetes not available, skipping node sysctls sync")
 		return nil
 	}
 
+	return reconcileNodeSysctls(ctx)
+}
+
+// reconcileNodeSysctls reconciles every node sysctls DaemonSet against the
+// stored properties, without checking whether the cluster can be reached. All
+// scopes are reconciled on every call rather than only the mutated one, since
+// profile scopes inherit the global sysctls at render time and would otherwise
+// serve a stale value after a global change.
+func reconcileNodeSysctls(ctx context.Context) error {
 	scopes, err := resolveNodeSysctlScopes()
 	if err != nil {
 		return err
@@ -237,8 +367,105 @@ func CreateOrUpdateNodeSysctls(ctx context.Context) error {
 	return nil
 }
 
+// nodeSysctlsReleasesCheck is the check that the commands which reconcile
+// the node sysctls DaemonSets run before they change the cluster
+var nodeSysctlsReleasesCheck = checkNodeSysctlsReleases
+
+// checkNodeSysctlsReleases returns an error for every node sysctls release
+// that CreateOrUpdateNodeSysctls would install or upgrade while its newest
+// revision is left pending, telling the operator to clear it and re-run
+// command. Nothing is checked when the cluster cannot be reached, as
+// CreateOrUpdateNodeSysctls then changes nothing either.
+func checkNodeSysctlsReleases(command string) error {
+	if err := isKubernetesAvailable(); err != nil {
+		common.LogDebug("kubernetes not available, skipping the node sysctls release check")
+		return nil
+	}
+
+	scopes, err := resolveNodeSysctlScopes()
+	if err != nil {
+		return err
+	}
+
+	helmAgent, err := NewHelmAgent(NodeSysctlsNamespace, DeployLogPrinter)
+	if err != nil {
+		return fmt.Errorf("error creating helm agent: %w", err)
+	}
+
+	return pendingNodeSysctlsReleases(scopes, helmAgent.ReleaseState, command)
+}
+
+// pendingNodeSysctlsReleases returns an error for every scope whose release
+// CreateOrUpdateNodeSysctls would install or upgrade, as its name is a valid
+// release name and it has sysctls, when the release's newest revision is
+// left pending. A scope without sysctls is not checked, as its release is
+// uninstalled, which clears a pending revision.
+func pendingNodeSysctlsReleases(scopes []nodeSysctlScope, releaseState func(releaseName string) (ReleaseState, error), command string) error {
+	errs := []error{}
+	for _, scope := range scopes {
+		if chartutil.ValidateReleaseName(scope.ReleaseName) != nil || len(scope.Sysctls) == 0 {
+			continue
+		}
+
+		state, err := releaseState(scope.ReleaseName)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("Error reading the state of release %s: %w", scope.ReleaseName, err))
+			continue
+		}
+		if state.LatestPending() {
+			errs = append(errs, errors.New(pendingReleaseRerunHint(state.Latest, command)))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// joinedNodeNeedsSysctls reports whether a node joining the cluster with a node
+// profile needs the node sysctls DaemonSets reconciled. A profiled node is
+// excluded from the global DaemonSet, so it only receives sysctls once its
+// profile's DaemonSet exists, which is not the case for a profile created after
+// the last reconcile. A node without a profile is covered by the global
+// DaemonSet already.
+func joinedNodeNeedsSysctls(profileName string, scopes []nodeSysctlScope) bool {
+	if profileName == "" {
+		return false
+	}
+
+	for _, scope := range scopes {
+		if scope.ProfileName == profileName {
+			return len(scope.Sysctls) > 0
+		}
+	}
+	return false
+}
+
+// syncJoinedNodeSysctls reconciles the node sysctls DaemonSets when a node
+// that joined the cluster with a node profile needs them
+func syncJoinedNodeSysctls(ctx context.Context, profileName string) error {
+	scopes, err := resolveNodeSysctlScopes()
+	if err != nil {
+		return err
+	}
+	if !joinedNodeNeedsSysctls(profileName, scopes) {
+		return nil
+	}
+
+	common.LogInfo2Quiet("Applying node sysctls")
+	return CreateOrUpdateNodeSysctls(ctx)
+}
+
 // installNodeSysctlsChart installs or upgrades the DaemonSet backing a single scope
 func installNodeSysctlsChart(ctx context.Context, scope nodeSysctlScope) error {
+	helmAgent, err := NewHelmAgent(NodeSysctlsNamespace, DeployLogPrinter)
+	if err != nil {
+		return fmt.Errorf("error creating helm agent: %w", err)
+	}
+
+	return installNodeSysctlsChartWith(ctx, helmAgent, scope)
+}
+
+// installNodeSysctlsChartWith renders the DaemonSet chart of a single scope and
+// installs or upgrades its release with helmAgent
+func installNodeSysctlsChartWith(ctx context.Context, helmAgent *HelmAgent, scope nodeSysctlScope) error {
 	chartDir, err := os.MkdirTemp("", "dokku-node-sysctls-chart-")
 	if err != nil {
 		return fmt.Errorf("error creating chart directory: %w", err)
@@ -297,18 +524,13 @@ func installNodeSysctlsChart(ctx context.Context, scope nodeSysctlScope) error {
 		return fmt.Errorf("error writing values: %w", err)
 	}
 
-	helmAgent, err := NewHelmAgent(NodeSysctlsNamespace, DeployLogPrinter)
-	if err != nil {
-		return fmt.Errorf("error creating helm agent: %w", err)
-	}
-
 	chartPath, err := filepath.Abs(chartDir)
 	if err != nil {
 		return fmt.Errorf("error getting chart path: %w", err)
 	}
 
 	common.LogVerboseQuiet(fmt.Sprintf("Applying node sysctls for %s", nodeSysctlsScopeLabel(scope.ProfileName)))
-	err = helmAgent.InstallOrUpgradeChart(ctx, ChartInput{
+	err = installOrUpgradeChartUnlessPending(ctx, helmAgent, ChartInput{
 		ChartPath:   chartPath,
 		Namespace:   NodeSysctlsNamespace,
 		ReleaseName: scope.ReleaseName,
@@ -352,18 +574,19 @@ func deleteNodeSysctlsRelease(releaseName string) error {
 	return nil
 }
 
-// DeleteNodeSysctls removes the stored sysctls and DaemonSet for a single node profile
-func DeleteNodeSysctls(ctx context.Context, profileName string) error {
+// deleteNodeSysctls removes the stored sysctls for a single node profile and,
+// when the cluster was reachable as the command's guard found, its DaemonSet
+func deleteNodeSysctls(profileName string, reachable bool, commandName string) error {
 	if err := common.PropertyDelete("scheduler-k3s", "--global", getNodeSysctlsProperty(profileName)); err != nil {
 		return fmt.Errorf("Unable to delete node sysctls: %w", err)
 	}
 
-	if err := isKubernetesAvailable(); err != nil {
-		common.LogDebug("kubernetes not available, skipping node sysctls deletion")
+	if !reachable {
+		warnClusterUnreachable(commandName)
 		return nil
 	}
 
-	return deleteNodeSysctlsRelease(getNodeSysctlsReleaseName(profileName))
+	return nodeSysctlsReleaseRemove(getNodeSysctlsReleaseName(profileName))
 }
 
 // nodeSysctlsScopeKey returns the key a report addresses a node sysctls scope by,

@@ -24,11 +24,26 @@ const (
 
 	// ChartEnabledSourceDefault means the chart uses its default_enabled value
 	ChartEnabledSourceDefault ChartEnabledSource = "default"
+
+	// ChartEnabledSourceIngressClass means the chart is an ingress chart that
+	// the ingress-class property does not select
+	ChartEnabledSourceIngressClass ChartEnabledSource = "ingress-class"
 )
 
 // ingressClassCharts are the charts whose installation is controlled by the
 // ingress-class property rather than the enable/disable toggle
 var ingressClassCharts = []string{"ingress-nginx", "traefik"}
+
+// chartSelectedByIngressClass reports whether the ingress-class property
+// leaves a chart to be installed, which is every chart except the ingress
+// chart that ingressClass does not select
+func chartSelectedByIngressClass(chart HelmChart, ingressClass string) bool {
+	selected, ok := ingressChartPaths[ingressClass]
+	if !ok || !slices.Contains(ingressClassCharts, chart.ChartPath) {
+		return true
+	}
+	return chart.ChartPath == selected
+}
 
 // ChartEnabledState is the resolved enabled state of a chart
 type ChartEnabledState struct {
@@ -65,11 +80,41 @@ func resolveChartEnabled(chart HelmChart, propertyValue string, installed bool) 
 	return ChartEnabledState{Enabled: chart.DefaultEnabled, Source: ChartEnabledSourceDefault}, nil
 }
 
+// chartReportEnabledState resolves the enabled state shown by charts:report.
+// It follows resolveChartEnabled, except that the ingress chart the
+// ingress-class property does not select is reported as disabled, as chart
+// installation skips it.
+func chartReportEnabledState(chart HelmChart, propertyValue string, installed bool, ingressClass string) (ChartEnabledState, error) {
+	state, err := resolveChartEnabled(chart, propertyValue, installed)
+	if err != nil || !state.Enabled {
+		return state, err
+	}
+
+	if !chartSelectedByIngressClass(chart, ingressClass) {
+		return ChartEnabledState{Enabled: false, Source: ChartEnabledSourceIngressClass}, nil
+	}
+
+	return state, nil
+}
+
+// chartDependents returns the release names of the charts that require
+// releaseName, in chart order
+func chartDependents(releaseName string, charts []HelmChart) []string {
+	dependents := []string{}
+	for _, chart := range charts {
+		if slices.Contains(chart.Requires, releaseName) {
+			dependents = append(dependents, chart.ReleaseName)
+		}
+	}
+	return dependents
+}
+
 // chartEnabled resolves the enabled state of a chart from the global property
-// store and the currently installed helm release
-func chartEnabled(chart HelmChart, installedRevision Release) (ChartEnabledState, error) {
+// store and the deployed revision of its helm release. A release with no
+// deployed revision, such as one whose only install failed, is not installed.
+func chartEnabled(chart HelmChart, deployedRevision Release) (ChartEnabledState, error) {
 	propertyValue := common.PropertyGet("scheduler-k3s", "--global", chartEnabledProperty(chart.ReleaseName))
-	return resolveChartEnabled(chart, propertyValue, installedRevision.Name != "")
+	return resolveChartEnabled(chart, propertyValue, deployedRevision.Name != "")
 }
 
 // validateChartToggle returns an error when a chart cannot be enabled or disabled
@@ -120,26 +165,39 @@ func CommandChartsDisable(chartName string) error {
 	}
 
 	common.LogVerbose("An installed release is not removed, and dokku will no longer upgrade it")
+	for _, dependent := range chartDependents(chart.ReleaseName, HelmCharts) {
+		common.LogWarn(fmt.Sprintf("Chart %s requires %s, and ensure-charts will fail to install or upgrade it while %s is disabled. Disable %s as well with 'scheduler-k3s:charts:disable %s'", dependent, chart.ReleaseName, chart.ReleaseName, dependent, dependent))
+	}
 	return nil
 }
 
-// chartInstalledForReport reports whether a chart's release exists, returning
-// false when the cluster cannot be reached so that reports still render
-// without a running cluster
-func chartInstalledForReport(chart HelmChart) bool {
+// chartReleaseStateForReport returns the deployed and newest revisions of a
+// chart's release, returning an empty state when the cluster cannot be
+// reached so that reports still render without a running cluster
+func chartReleaseStateForReport(chart HelmChart) ReleaseState {
 	if !common.FileExists(getComputedKubeconfigPath()) {
-		return false
+		return ReleaseState{}
 	}
 
 	helmAgent, err := NewHelmAgent(chart.Namespace, DevNullPrinter)
 	if err != nil {
-		return false
+		return ReleaseState{}
 	}
 
-	revision, err := helmAgent.InstalledRevision(chart.ReleaseName)
+	state, err := helmAgent.ReleaseState(chart.ReleaseName)
 	if err != nil {
-		return false
+		return ReleaseState{}
 	}
 
-	return revision.Name != ""
+	return state
+}
+
+// chartReleaseStatusForReport returns the status of the newest revision of a
+// chart's release, such as deployed, failed or pending-upgrade, or an empty
+// string when the release does not exist
+func chartReleaseStatusForReport(state ReleaseState) string {
+	if state.Latest.Name == "" {
+		return ""
+	}
+	return string(state.Latest.Status)
 }

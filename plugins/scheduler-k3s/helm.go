@@ -48,6 +48,10 @@ var DeployLogPrinter = func(format string, v ...interface{}) {
 
 // ChartInput is the input for the InstallOrUpgradeChart function
 type ChartInput struct {
+	// Chart is an already loaded chart to install or upgrade, used instead of
+	// locating and loading the chart from ChartPath when set
+	Chart *chart.Chart
+
 	// ChartPath is the path to the chart to install or upgrade
 	ChartPath string
 
@@ -81,11 +85,16 @@ type ChartInput struct {
 
 type Release struct {
 	AppVersion string
-	Name       string
-	Namespace  string
-	Revision   int
-	Status     release.Status
-	Version    string
+
+	// Deployed marks a release that chart path planning carries forward as
+	// deployed at Version, without a real revision behind it
+	Deployed bool
+
+	Name      string
+	Namespace string
+	Revision  int
+	Status    release.Status
+	Version   string
 }
 
 // applyChartPathOptions pins the repository and the version from input onto the
@@ -104,11 +113,21 @@ func applyChartPathOptions(options *action.ChartPathOptions, input ChartInput) {
 // locateChart returns the local path of a chart, downloading it first when the
 // chart options point at a remote repository. Downloads from a remote
 // repository are retried, as chart archives are often served from release
-// hosts that return transient errors.
-func locateChart(ctx context.Context, options *action.ChartPathOptions, chartPath string, settings *cli.EnvSettings) (string, error) {
+// hosts that return transient errors. helm looks for a bare chart name in the
+// working directory before using the repository, so a remote chart is located
+// from within directory, the helm scratch directory, and the previous working
+// directory is restored afterwards. The working directory may not be readable
+// by the dokku user, so failing to read or restore it does not fail the call.
+func locateChart(ctx context.Context, options *action.ChartPathOptions, chartPath string, settings *cli.EnvSettings, directory string) (string, error) {
 	if options.RepoURL == "" {
 		return options.LocateChart(chartPath, settings)
 	}
+
+	previous, _ := os.Getwd()
+	if err := os.Chdir(directory); err != nil {
+		return "", fmt.Errorf("Error changing to the helm scratch directory: %w", err)
+	}
+	defer restoreWorkingDirectory(previous, filepath.Dir(directory))
 
 	var location string
 	err := retryOperation(ctx, RetryInput{
@@ -123,6 +142,47 @@ func locateChart(ctx context.Context, options *action.ChartPathOptions, chartPat
 	return location, err
 }
 
+// restoreWorkingDirectory changes back to previous, or to fallback and then to
+// the root directory when previous is empty or can no longer be entered, so
+// the process never stays inside a scratch directory that is about to be
+// removed.
+func restoreWorkingDirectory(previous string, fallback string) {
+	for _, candidate := range []string{previous, fallback, "/"} {
+		if candidate == "" {
+			continue
+		}
+		if err := os.Chdir(candidate); err == nil {
+			return
+		}
+	}
+}
+
+// requestedChart returns input.Chart when it is set, and otherwise locates and
+// loads the chart named by input
+func requestedChart(ctx context.Context, options *action.ChartPathOptions, input ChartInput) (*chart.Chart, error) {
+	if input.Chart != nil {
+		return input.Chart, nil
+	}
+
+	settings, directory, cleanup, err := newHelmSettings()
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+
+	location, err := locateChart(ctx, options, input.ChartPath, settings, directory)
+	if err != nil {
+		return nil, fmt.Errorf("Error locating chart: %w", err)
+	}
+
+	loaded, err := loader.Load(location)
+	if err != nil {
+		return nil, fmt.Errorf("Error loading chart: %w", err)
+	}
+
+	return loaded, nil
+}
+
 // loadRemoteChart downloads the chart named by input at input.Version and
 // loads it without installing it, so that its metadata and CRDs can be read
 func loadRemoteChart(ctx context.Context, input ChartInput) (*chart.Chart, error) {
@@ -133,13 +193,13 @@ func loadRemoteChart(ctx context.Context, input ChartInput) (*chart.Chart, error
 	options := action.ChartPathOptions{}
 	applyChartPathOptions(&options, input)
 
-	settings, cleanup, err := newHelmSettings()
+	settings, directory, cleanup, err := newHelmSettings()
 	if err != nil {
 		return nil, err
 	}
 	defer cleanup()
 
-	location, err := locateChart(ctx, &options, input.ChartPath, settings)
+	location, err := locateChart(ctx, &options, input.ChartPath, settings, directory)
 	if err != nil {
 		return nil, fmt.Errorf("Error locating chart: %w", err)
 	}
@@ -161,7 +221,9 @@ var helmHomeEnvVars = map[string]string{
 }
 
 // newHelmSettings returns helm settings backed by a private scratch directory,
-// along with a function that removes it and restores the environment.
+// the directory itself, and a function that restores the environment and
+// removes the scratch directory. It never reads the working directory, which
+// the dokku user may not be able to read after dokku drops privileges.
 //
 // helm otherwise resolves its cache, config and data homes from $HOME. Dokku
 // runs scheduler-k3s:initialize as root and every other subcommand as the dokku
@@ -170,10 +232,10 @@ var helmHomeEnvVars = map[string]string{
 // an absent one. Nothing dokku keeps there needs to outlive a command: every
 // chart carries its own repository url, and helm re-fetches both the repository
 // index and the chart archive on every call.
-func newHelmSettings() (*cli.EnvSettings, func(), error) {
+func newHelmSettings() (*cli.EnvSettings, string, func(), error) {
 	directory, err := os.MkdirTemp("", "dokku-helm-")
 	if err != nil {
-		return nil, nil, fmt.Errorf("Error creating helm scratch directory: %w", err)
+		return nil, "", nil, fmt.Errorf("Error creating helm scratch directory: %w", err)
 	}
 
 	restore := map[string]*string{}
@@ -199,11 +261,11 @@ func newHelmSettings() (*cli.EnvSettings, func(), error) {
 
 		if err := os.Setenv(envVar, filepath.Join(directory, subdirectory)); err != nil {
 			cleanup()
-			return nil, nil, fmt.Errorf("Error setting %s: %w", envVar, err)
+			return nil, "", nil, fmt.Errorf("Error setting %s: %w", envVar, err)
 		}
 	}
 
-	return cli.New(), cleanup, nil
+	return cli.New(), directory, cleanup, nil
 }
 
 type HelmAgent struct {
@@ -303,7 +365,7 @@ func (h *HelmAgent) InstallChart(ctx context.Context, input ChartInput) error {
 		namespace = h.Namespace
 	}
 
-	if input.ChartPath == "" {
+	if input.ChartPath == "" && input.Chart == nil {
 		return fmt.Errorf("Chart path is required")
 	}
 	if input.ReleaseName == "" {
@@ -337,20 +399,9 @@ func (h *HelmAgent) InstallChart(ctx context.Context, input ChartInput) error {
 
 	applyChartPathOptions(&client.ChartPathOptions, input)
 
-	settings, cleanup, err := newHelmSettings()
+	chartRequested, err := requestedChart(ctx, &client.ChartPathOptions, input)
 	if err != nil {
 		return err
-	}
-	defer cleanup()
-
-	chart, err := locateChart(ctx, &client.ChartPathOptions, input.ChartPath, settings)
-	if err != nil {
-		return fmt.Errorf("Error locating chart: %w", err)
-	}
-
-	chartRequested, err := loader.Load(chart)
-	if err != nil {
-		return fmt.Errorf("Error loading chart: %w", err)
 	}
 
 	_, err = client.RunWithContext(ctx, chartRequested, input.Values)
@@ -361,20 +412,151 @@ func (h *HelmAgent) InstallChart(ctx context.Context, input ChartInput) error {
 	return nil
 }
 
-func (h *HelmAgent) InstalledRevision(releaseName string) (Release, error) {
+// ReleaseState is the state of a helm release as seen by chart planning
+type ReleaseState struct {
+	// Deployed is the newest revision with status deployed, or the newest
+	// superseded revision when none is deployed and the newest revision
+	// failed, empty when the release has no such revision
+	Deployed Release
+
+	// Latest is the newest revision of any status, empty when the release
+	// does not exist
+	Latest Release
+}
+
+// LatestFailed reports whether the newest revision of the release failed
+func (s ReleaseState) LatestFailed() bool {
+	return s.Latest.Name != "" && s.Latest.Status == release.StatusFailed
+}
+
+// LatestPending reports whether the newest revision of the release is left
+// pending or uninstalling, as an interrupted helm operation leaves it. Helm
+// refuses to upgrade a release in either state.
+func (s ReleaseState) LatestPending() bool {
+	return s.Latest.Name != "" && (s.Latest.Status.IsPending() || s.Latest.Status == release.StatusUninstalling)
+}
+
+// releaseStateFromRevisions builds the state of a release from its revisions,
+// sorted ascending by revision. When no revision is deployed and the newest
+// one failed, such as after a failed helm rollback, which marks the last good
+// revision superseded, the newest superseded revision counts as deployed, as
+// it is what the cluster last ran successfully and helm upgrades the release
+// from there.
+func releaseStateFromRevisions(revisions []Release) ReleaseState {
+	state := ReleaseState{}
+	if len(revisions) == 0 {
+		return state
+	}
+
+	state.Latest = revisions[len(revisions)-1]
+	for i := len(revisions) - 1; i >= 0; i-- {
+		if revisions[i].Status == release.StatusDeployed {
+			state.Deployed = revisions[i]
+			return state
+		}
+	}
+
+	if !state.LatestFailed() {
+		return state
+	}
+
+	for i := len(revisions) - 1; i >= 0; i-- {
+		if revisions[i].Status == release.StatusSuperseded {
+			state.Deployed = revisions[i]
+			break
+		}
+	}
+	return state
+}
+
+// ReleaseState returns the deployed and newest revisions of a release
+func (h *HelmAgent) ReleaseState(releaseName string) (ReleaseState, error) {
 	revisions, err := h.ListRevisions(ListRevisionsInput{
 		ReleaseName: releaseName,
-		Max:         1,
 	})
+	if err != nil {
+		return ReleaseState{}, err
+	}
+
+	return releaseStateFromRevisions(revisions), nil
+}
+
+// DeployedRevision returns the deployed revision of a release as
+// releaseStateFromRevisions decides it, or an empty Release when there is
+// none. A failed or pending revision is not serving, so it does not count as
+// installed.
+func (h *HelmAgent) DeployedRevision(releaseName string) (Release, error) {
+	state, err := h.ReleaseState(releaseName)
 	if err != nil {
 		return Release{}, err
 	}
 
-	if len(revisions) == 0 {
-		return Release{}, nil
+	return state.Deployed, nil
+}
+
+// pendingReleaseHint explains how to clear a release left pending by an
+// interrupted helm operation. A pending install or an interrupted uninstall
+// is uninstalled, as it has no deployed revision to return to, while a
+// pending upgrade or rollback is rolled back.
+func pendingReleaseHint(revision Release) string {
+	return pendingReleaseHintThen(revision, "try again")
+}
+
+// pendingReleaseRerunHint explains, as pendingReleaseHint does, how to clear
+// a release left pending by an interrupted helm operation, and tells the
+// operator to re-run command once it is cleared
+func pendingReleaseRerunHint(revision Release, command string) string {
+	return pendingReleaseHintThen(revision, fmt.Sprintf("re-run 'dokku %s'", command))
+}
+
+// pendingReleaseHintThen explains how to clear a release left pending by an
+// interrupted helm operation, ending with next, what to do once it is cleared
+func pendingReleaseHintThen(revision Release, next string) string {
+	command := fmt.Sprintf("helm -n %s rollback %s", revision.Namespace, revision.Name)
+	if revision.Status == release.StatusPendingInstall || revision.Status == release.StatusUninstalling {
+		command = fmt.Sprintf("helm -n %s uninstall %s", revision.Namespace, revision.Name)
 	}
 
-	return revisions[len(revisions)-1], nil
+	return fmt.Sprintf("Release %s in namespace %s is %s, left by an interrupted helm operation. If no other helm operation is running, clear it with '%s' and %s", revision.Name, revision.Namespace, revision.Status, command, next)
+}
+
+// pendingReleaseError is returned when a release cannot be installed or
+// upgraded as its newest revision is left pending by an interrupted helm
+// operation
+type pendingReleaseError struct {
+	// Revision is the pending revision
+	Revision Release
+}
+
+// Error explains how to clear the pending release
+func (e *pendingReleaseError) Error() string {
+	return pendingReleaseHint(e.Revision)
+}
+
+// rerunPendingReleaseError rewrites err, when it is or wraps a
+// pendingReleaseError, so that it tells the operator to re-run command once
+// the release is cleared, and returns any other error unchanged
+func rerunPendingReleaseError(err error, command string) error {
+	var pending *pendingReleaseError
+	if errors.As(err, &pending) {
+		return errors.New(pendingReleaseRerunHint(pending.Revision, command))
+	}
+	return err
+}
+
+// installOrUpgradeChartUnlessPending installs or upgrades a release, and
+// fails with the command that clears the release when its newest revision is
+// left pending by an interrupted helm operation, as helm refuses to upgrade it
+func installOrUpgradeChartUnlessPending(ctx context.Context, helmAgent *HelmAgent, input ChartInput) error {
+	state, err := helmAgent.ReleaseState(input.ReleaseName)
+	if err != nil {
+		return fmt.Errorf("Error reading the state of release %s: %w", input.ReleaseName, err)
+	}
+	if state.LatestPending() {
+		return &pendingReleaseError{Revision: state.Latest}
+	}
+
+	return helmAgent.InstallOrUpgradeChart(ctx, input)
 }
 
 type ListRevisionsInput struct {
@@ -413,8 +595,10 @@ func (h *HelmAgent) ListRevisions(input ListRevisionsInput) ([]Release, error) {
 
 	for _, release := range response {
 		appVersion := "MISSING"
+		version := ""
 		if release.Chart != nil && release.Chart.Metadata != nil {
 			appVersion = release.Chart.AppVersion()
+			version = release.Chart.Metadata.Version
 		}
 
 		releases = append(releases, Release{
@@ -423,7 +607,7 @@ func (h *HelmAgent) ListRevisions(input ListRevisionsInput) ([]Release, error) {
 			Namespace:  release.Namespace,
 			Revision:   release.Version,
 			Status:     release.Info.Status,
-			Version:    release.Chart.Metadata.Version,
+			Version:    version,
 		})
 	}
 
@@ -436,7 +620,7 @@ func (h *HelmAgent) UpgradeChart(ctx context.Context, input ChartInput) error {
 		namespace = h.Namespace
 	}
 
-	if input.ChartPath == "" {
+	if input.ChartPath == "" && input.Chart == nil {
 		return fmt.Errorf("Chart path is required")
 	}
 	if input.ReleaseName == "" {
@@ -469,20 +653,9 @@ func (h *HelmAgent) UpgradeChart(ctx context.Context, input ChartInput) error {
 
 	applyChartPathOptions(&client.ChartPathOptions, input)
 
-	settings, cleanup, err := newHelmSettings()
+	chartRequested, err := requestedChart(ctx, &client.ChartPathOptions, input)
 	if err != nil {
 		return err
-	}
-	defer cleanup()
-
-	chart, err := locateChart(ctx, &client.ChartPathOptions, input.ChartPath, settings)
-	if err != nil {
-		return fmt.Errorf("Error locating chart: %w", err)
-	}
-
-	chartRequested, err := loader.Load(chart)
-	if err != nil {
-		return fmt.Errorf("Error loading chart: %w", err)
 	}
 
 	_, err = client.RunWithContext(ctx, input.ReleaseName, chartRequested, input.Values)

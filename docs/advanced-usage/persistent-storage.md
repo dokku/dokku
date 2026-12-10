@@ -472,6 +472,14 @@ dokku storage:destroy node-js-data --force
 
 `--destroy-host-dir` is docker-local only. On a k3s entry the underlying volume is already governed by the reclaim policy recorded on the entry, so passing the flag is an error.
 
+### HostPath volumes on k3s
+
+A hostPath-backed entry on the `k3s` scheduler, created by passing a `<path>` without a `--storage-class-name`, stores its data in a directory on a single node. After a successful deploy of an app that mounts such an entry, Dokku pins its PersistentVolume to the node the app's running pods use, not counting pods started by `storage:exec`, by adding a required node affinity on `kubernetes.io/hostname`. Pods that mount the entry later, such as those moved by a node drain, are then only scheduled on that node instead of mounting an empty directory on another one. Only entries with the `ReadWriteOnce` or `ReadWriteOncePod` access mode are pinned. A `ReadWriteMany` or `ReadOnlyMany` entry is expected to use a path shared between nodes, such as a network mount present on every node, and is never pinned.
+
+An entry is pinned on the next deploy of an app that mounts it, so the data of an existing entry should be on the node its pods run on before that deploy. When the pods mounting the entry run on several nodes, or none of them are running, the PersistentVolume is left unpinned with a warning. The node affinity of a PersistentVolume cannot be changed once set: to move the data to another node, or before removing the node holding it with `scheduler-k3s:cluster:remove`, copy the data to the new node and recreate the entry. Unless `--force` is passed, `scheduler-k3s:cluster:remove` refuses to remove a node while a pod on it mounts a hostPath PersistentVolume that is not pinned, as that pod would start on another node with an empty directory, and while a bound hostPath PersistentVolume is pinned to the node alone by its `kubernetes.io/hostname` label or its `metadata.name` field, with the same single value naming the node in every term of its node affinity, as pods using it could not start on another node. A bound hostPath PersistentVolume that is not `ReadWriteMany` or `ReadOnlyMany` and whose node affinity lists the node among others, such as one created outside Dokku, is refused the same way, whether or not a pod mounts it, as its data may be on the node. A pod on the node that mounts a hostPath PersistentVolume whose node affinity does not name a single node, such as one that selects a custom node label, is refused the same way.
+
+`storage:exec` sessions on the `k3s` scheduler are limited to 24 hours, after which Kubernetes stops the temporary pod mounting the entry.
+
 ### Displaying storage reports for an app
 
 > [!IMPORTANT]

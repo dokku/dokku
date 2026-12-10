@@ -25,6 +25,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -39,6 +40,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	"k8s.io/client-go/tools/remotecommand"
+	"k8s.io/kubectl/pkg/drain"
 	"k8s.io/kubectl/pkg/util/term"
 	"k8s.io/utils/ptr"
 )
@@ -162,40 +164,108 @@ func (k KubernetesClient) Ping() error {
 	return err
 }
 
-func (k KubernetesClient) GetLowestNodeVersion(ctx context.Context, input ListNodesInput) (string, error) {
+// NodeVersion contains a node's kubelet version and health
+type NodeVersion struct {
+	// Name is the Kubernetes node name
+	Name string
+	// Version is the kubelet version reported by the node
+	Version string
+	// Ready is whether the node's Ready condition is True
+	Ready bool
+	// Deleting is whether the node has a deletion timestamp
+	Deleting bool
+}
+
+// GetNodeVersions returns the kubelet version, Ready condition and deletion state of every matching node
+func (k KubernetesClient) GetNodeVersions(ctx context.Context, input ListNodesInput) ([]NodeVersion, error) {
 	nodes, err := k.ListNodes(ctx, input)
 	if err != nil {
-		return "", fmt.Errorf("failed to list nodes: %w", err)
+		return nil, fmt.Errorf("failed to list nodes: %w", err)
+	}
+
+	versions := make([]NodeVersion, 0, len(nodes))
+	for _, node := range nodes {
+		ready := false
+		for _, condition := range node.Status.Conditions {
+			if condition.Type == corev1.NodeReady {
+				ready = condition.Status == corev1.ConditionTrue
+				break
+			}
+		}
+
+		versions = append(versions, NodeVersion{
+			Name:     node.Name,
+			Version:  node.Status.NodeInfo.KubeletVersion,
+			Ready:    ready,
+			Deleting: node.DeletionTimestamp != nil,
+		})
+	}
+
+	return versions, nil
+}
+
+// GetLowestNodeVersionInput contains all the information needed to get the lowest node version
+type GetLowestNodeVersionInput struct {
+	// LabelSelector is the Kubernetes label selector
+	LabelSelector string
+	// OnlyReady skips nodes whose Ready condition is not True or that are being deleted
+	OnlyReady bool
+}
+
+// GetLowestNodeVersion returns the lowest kubelet version of the matching
+// nodes, as reported by the kubelet, comparing k3s respins by their k3sN
+// revision and skipping versions that cannot be parsed
+func (k KubernetesClient) GetLowestNodeVersion(ctx context.Context, input GetLowestNodeVersionInput) (string, error) {
+	nodes, err := k.GetNodeVersions(ctx, ListNodesInput{LabelSelector: input.LabelSelector})
+	if err != nil {
+		return "", err
+	}
+
+	if input.OnlyReady {
+		readyNodes := []NodeVersion{}
+		for _, node := range nodes {
+			if node.Ready && !node.Deleting {
+				readyNodes = append(readyNodes, node)
+			}
+		}
+		nodes = readyNodes
 	}
 
 	if len(nodes) == 0 {
 		return "", fmt.Errorf("no nodes found in the cluster")
 	}
 
-	var lowestVersion *semver.Version
+	lowestVersion := ""
 	for _, node := range nodes {
-		kubeletVersion := node.Status.NodeInfo.KubeletVersion
-		if kubeletVersion == "" {
+		if node.Version == "" {
 			continue
 		}
 
-		versionStr := strings.TrimPrefix(kubeletVersion, "v")
-		version, err := semver.NewVersion(versionStr)
+		if _, err := semver.NewVersion(node.Version); err != nil {
+			common.LogWarn(fmt.Sprintf("Failed to parse version %s for node %s: %v", node.Version, node.Name, err))
+			continue
+		}
+
+		if lowestVersion == "" {
+			lowestVersion = node.Version
+			continue
+		}
+
+		result, err := compareK3sVersions(node.Version, lowestVersion)
 		if err != nil {
-			common.LogWarn(fmt.Sprintf("Failed to parse version %s for node %s: %v", kubeletVersion, node.Name, err))
+			common.LogWarn(fmt.Sprintf("Failed to compare version %s for node %s: %v", node.Version, node.Name, err))
 			continue
 		}
-
-		if lowestVersion == nil || version.LessThan(lowestVersion) {
-			lowestVersion = version
+		if result < 0 {
+			lowestVersion = node.Version
 		}
 	}
 
-	if lowestVersion == nil {
+	if lowestVersion == "" {
 		return "", fmt.Errorf("no valid kubelet versions found")
 	}
 
-	return "v" + lowestVersion.String(), nil
+	return lowestVersion, nil
 }
 
 // AnnotateNodeInput contains all the information needed to annotates a Kubernetes node
@@ -234,6 +304,8 @@ type ApplyKubernetesManifestInput struct {
 	Manifest string
 }
 
+// ApplyKubernetesManifest applies a manifest with kubectl, stopping kubectl
+// and returning the context error once ctx is done
 func (k KubernetesClient) ApplyKubernetesManifest(ctx context.Context, input ApplyKubernetesManifestInput) error {
 	args := []string{
 		"apply",
@@ -249,11 +321,14 @@ func (k KubernetesClient) ApplyKubernetesManifest(ctx context.Context, input App
 		args = append([]string{"--kubeconfig", kubeconfigPath}, args...)
 	}
 
-	upgradeCmd, err := common.CallExecCommand(common.ExecCommandInput{
+	upgradeCmd, err := common.CallExecCommandWithContext(ctx, common.ExecCommandInput{
 		Command:     "kubectl",
 		Args:        args,
 		StreamStdio: true,
 	})
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("Unable to call kubectl command: %w", ctxErr)
+	}
 	if err != nil {
 		return fmt.Errorf("Unable to call kubectl command: %w", err)
 	}
@@ -406,6 +481,183 @@ type DeleteNodeInput struct {
 // DeleteNode deletes a Kubernetes node
 func (k KubernetesClient) DeleteNode(ctx context.Context, input DeleteNodeInput) error {
 	return k.Client.CoreV1().Nodes().Delete(ctx, input.Name, metav1.DeleteOptions{})
+}
+
+// DrainNodeInput contains all the information needed to cordon and drain a Kubernetes node
+type DrainNodeInput struct {
+	// DisableEviction deletes pods instead of evicting them, which bypasses
+	// PodDisruptionBudgets
+	DisableEviction bool
+	// Name is the Kubernetes node name
+	Name string
+	// Force also deletes pods that have no controller
+	Force bool
+	// SkipWaitForDeleteTimeoutSeconds skips waiting for pods whose deletion
+	// timestamp is older than this many seconds, such as pods stuck
+	// terminating on a NotReady node; zero waits for every pod
+	SkipWaitForDeleteTimeoutSeconds int
+	// Timeout bounds the drain; a zero value defaults to five minutes
+	Timeout time.Duration
+	// UncordonOnFailure uncordons the node again when the drain fails, unless
+	// the node was already cordoned before the drain
+	UncordonOnFailure bool
+}
+
+// newDrainHelper builds the kubectl drain helper for a drain, ignoring DaemonSet pods and
+// deleting emptyDir data, with a five minute timeout when the input sets none
+func newDrainHelper(ctx context.Context, client kubernetes.Interface, input DrainNodeInput) *drain.Helper {
+	timeout := input.Timeout
+	if timeout == 0 {
+		timeout = 5 * time.Minute
+	}
+
+	return &drain.Helper{
+		Ctx:                             ctx,
+		Client:                          client,
+		Force:                           input.Force,
+		GracePeriodSeconds:              -1,
+		IgnoreAllDaemonSets:             true,
+		DeleteEmptyDirData:              true,
+		DisableEviction:                 input.DisableEviction,
+		SkipWaitForDeleteTimeoutSeconds: input.SkipWaitForDeleteTimeoutSeconds,
+		Timeout:                         timeout,
+		Out:                             os.Stdout,
+		ErrOut:                          os.Stderr,
+	}
+}
+
+// DrainNode cordons a Kubernetes node and evicts its pods, ignoring DaemonSet pods and
+// deleting emptyDir data. A failed drain uncordons the node again when requested,
+// unless the node was already cordoned before the drain.
+func (k KubernetesClient) DrainNode(ctx context.Context, input DrainNodeInput) error {
+	node, err := k.Client.CoreV1().Nodes().Get(ctx, input.Name, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("failed to get node: %w", err)
+	}
+
+	helper := newDrainHelper(ctx, k.Client, input)
+	wasCordoned := node.Spec.Unschedulable
+	if err := drain.RunCordonOrUncordon(helper, node, true); err != nil {
+		return fmt.Errorf("failed to cordon node: %w", err)
+	}
+
+	drainErr := drain.RunNodeDrain(helper, input.Name)
+	if drainErr == nil {
+		return nil
+	}
+
+	if input.UncordonOnFailure && !wasCordoned {
+		if err := k.UncordonNode(context.Background(), UncordonNodeInput{Name: input.Name}); err != nil {
+			return errors.Join(fmt.Errorf("failed to drain node: %w", drainErr), fmt.Errorf("failed to uncordon node: %w", err))
+		}
+	}
+
+	return fmt.Errorf("failed to drain node: %w", drainErr)
+}
+
+// UncordonNodeInput contains all the information needed to uncordon a Kubernetes node
+type UncordonNodeInput struct {
+	// Name is the Kubernetes node name
+	Name string
+	// ClearAnnotation is an optional annotation key removed in the same patch
+	ClearAnnotation string
+}
+
+// UncordonNode marks a Kubernetes node schedulable, optionally removing an annotation in the same patch
+func (k KubernetesClient) UncordonNode(ctx context.Context, input UncordonNodeInput) error {
+	patch := map[string]interface{}{
+		"spec": map[string]interface{}{
+			"unschedulable": nil,
+		},
+	}
+	if input.ClearAnnotation != "" {
+		patch["metadata"] = map[string]interface{}{
+			"annotations": map[string]interface{}{
+				input.ClearAnnotation: nil,
+			},
+		}
+	}
+
+	data, err := json.Marshal(patch)
+	if err != nil {
+		return fmt.Errorf("failed to marshal uncordon patch: %w", err)
+	}
+
+	_, err = k.Client.CoreV1().Nodes().Patch(ctx, input.Name, types.MergePatchType, data, metav1.PatchOptions{})
+	if err != nil {
+		return fmt.Errorf("failed to uncordon node: %w", err)
+	}
+
+	return nil
+}
+
+// GetPersistentVolumeInput contains all the information needed to get a Kubernetes persistent volume
+type GetPersistentVolumeInput struct {
+	// Name is the Kubernetes persistent volume name
+	Name string
+}
+
+// GetPersistentVolume gets a Kubernetes persistent volume
+func (k KubernetesClient) GetPersistentVolume(ctx context.Context, input GetPersistentVolumeInput) (corev1.PersistentVolume, error) {
+	pv, err := k.Client.CoreV1().PersistentVolumes().Get(ctx, input.Name, metav1.GetOptions{})
+	if err != nil {
+		return corev1.PersistentVolume{}, err
+	}
+
+	if pv == nil {
+		return corev1.PersistentVolume{}, &NotFoundError{"persistent volume is nil"}
+	}
+
+	return *pv, nil
+}
+
+// PinPersistentVolumeInput contains all the information needed to pin a persistent volume to a node
+type PinPersistentVolumeInput struct {
+	// Name is the Kubernetes persistent volume name
+	Name string
+	// Hostname is the kubernetes.io/hostname label value of the node
+	Hostname string
+}
+
+// PinPersistentVolume sets a required node affinity on kubernetes.io/hostname on a persistent volume
+// that has none. An existing affinity is immutable, so the API server rejects a change to it.
+func (k KubernetesClient) PinPersistentVolume(ctx context.Context, input PinPersistentVolumeInput) error {
+	patch := map[string]interface{}{
+		"spec": map[string]interface{}{
+			"nodeAffinity": hostnameNodeAffinity(input.Hostname),
+		},
+	}
+
+	data, err := json.Marshal(patch)
+	if err != nil {
+		return fmt.Errorf("failed to marshal persistent volume patch: %w", err)
+	}
+
+	_, err = k.Client.CoreV1().PersistentVolumes().Patch(ctx, input.Name, types.MergePatchType, data, metav1.PatchOptions{})
+	if err != nil {
+		return fmt.Errorf("failed to pin persistent volume: %w", err)
+	}
+
+	return nil
+}
+
+// hostnameNodeAffinity returns a volume node affinity requiring the given kubernetes.io/hostname
+func hostnameNodeAffinity(hostname string) *corev1.VolumeNodeAffinity {
+	return &corev1.VolumeNodeAffinity{
+		Required: &corev1.NodeSelector{
+			NodeSelectorTerms: []corev1.NodeSelectorTerm{
+				{
+					MatchExpressions: []corev1.NodeSelectorRequirement{
+						{
+							Key:      "kubernetes.io/hostname",
+							Operator: corev1.NodeSelectorOpIn,
+							Values:   []string{hostname},
+						},
+					},
+				},
+			},
+		},
+	}
 }
 
 // DeletePodInput contains all the information needed to delete a Kubernetes pod
@@ -940,6 +1192,30 @@ func (k KubernetesClient) ListPods(ctx context.Context, input ListPodsInput) ([]
 	return podList.Items, err
 }
 
+// ListServicesInput contains all the information needed to list Kubernetes services
+type ListServicesInput struct {
+	// Namespace is the Kubernetes namespace
+	Namespace string
+
+	// LabelSelector is the Kubernetes label selector
+	LabelSelector string
+}
+
+// ListServices lists Kubernetes services
+func (k KubernetesClient) ListServices(ctx context.Context, input ListServicesInput) ([]corev1.Service, error) {
+	listOptions := metav1.ListOptions{LabelSelector: input.LabelSelector}
+	services, err := k.Client.CoreV1().Services(input.Namespace).List(ctx, listOptions)
+	if err != nil {
+		return []corev1.Service{}, err
+	}
+
+	if services == nil {
+		return []corev1.Service{}, &NilResponseError{"services list is nil"}
+	}
+
+	return services.Items, nil
+}
+
 // ListTriggerAuthenticationsInput contains all the information needed to list Kubernetes trigger authentications
 type ListTriggerAuthenticationsInput struct {
 	// Namespace is the Kubernetes namespace
@@ -1361,4 +1637,236 @@ func (k KubernetesClient) GetClusterRoleBinding(ctx context.Context, input Clust
 // DeleteClusterRoleBinding deletes a Kubernetes cluster role binding
 func (k KubernetesClient) DeleteClusterRoleBinding(ctx context.Context, input ClusterRoleBindingInput) error {
 	return k.Client.RbacV1().ClusterRoleBindings().Delete(ctx, input.Name, metav1.DeleteOptions{})
+}
+
+// errPlanCRDNotFound is returned when the system-upgrade-controller Plan CRD is not served
+var errPlanCRDNotFound = errors.New("the upgrade.cattle.io Plan CRD is not installed")
+
+// upgradePlanGVR is the resource system-upgrade-controller serves Plans as
+var upgradePlanGVR = schema.GroupVersionResource{
+	Group:    "upgrade.cattle.io",
+	Version:  "v1",
+	Resource: "plans",
+}
+
+// helmChartGVR is the resource the k3s helm controller serves HelmCharts as
+var helmChartGVR = schema.GroupVersionResource{
+	Group:    "helm.cattle.io",
+	Version:  "v1",
+	Resource: "helmcharts",
+}
+
+// UpgradePlan is a system-upgrade-controller Plan as read by the upgrade command
+type UpgradePlan struct {
+	// Name is the Plan name
+	Name string
+
+	// Labels are the Plan labels
+	Labels map[string]string
+
+	// LatestHash is the Plan's status.latestHash
+	LatestHash string
+
+	// Version is the Plan's spec.version
+	Version string
+}
+
+// Managed reports whether the Plan is managed by dokku
+func (p UpgradePlan) Managed() bool {
+	return p.Labels[upgradeManagedByLabel] == upgradeManagedByValue
+}
+
+// ListUpgradePlans lists the system-upgrade-controller Plans in the system-upgrade
+// namespace, returning errPlanCRDNotFound when the Plan CRD is not served
+func (k KubernetesClient) ListUpgradePlans(ctx context.Context) ([]UpgradePlan, error) {
+	response, err := k.DynamicClient.Resource(upgradePlanGVR).Namespace(upgradeNamespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		if k8serrors.IsNotFound(err) {
+			return nil, errPlanCRDNotFound
+		}
+		return nil, err
+	}
+
+	if response == nil {
+		return nil, &NilResponseError{"plans list is nil"}
+	}
+
+	plans := []UpgradePlan{}
+	for _, item := range response.Items {
+		version, _, _ := unstructured.NestedString(item.Object, "spec", "version")
+		latestHash, _, _ := unstructured.NestedString(item.Object, "status", "latestHash")
+		plans = append(plans, UpgradePlan{
+			Name:       item.GetName(),
+			Labels:     item.GetLabels(),
+			LatestHash: latestHash,
+			Version:    version,
+		})
+	}
+	return plans, nil
+}
+
+// ApplyUpgradePlan server-side applies a system-upgrade-controller Plan
+func (k KubernetesClient) ApplyUpgradePlan(ctx context.Context, plan *unstructured.Unstructured) error {
+	_, err := k.DynamicClient.Resource(upgradePlanGVR).Namespace(plan.GetNamespace()).Apply(ctx, plan.GetName(), plan, metav1.ApplyOptions{
+		FieldManager: "dokku",
+		Force:        true,
+	})
+	if err != nil {
+		return fmt.Errorf("Unable to apply upgrade plan %s: %w", plan.GetName(), err)
+	}
+	return nil
+}
+
+// DeleteUpgradePlan deletes a system-upgrade-controller Plan, ignoring a Plan that does not exist
+func (k KubernetesClient) DeleteUpgradePlan(ctx context.Context, name string) error {
+	err := k.DynamicClient.Resource(upgradePlanGVR).Namespace(upgradeNamespace).Delete(ctx, name, metav1.DeleteOptions{})
+	if err != nil && !k8serrors.IsNotFound(err) {
+		return fmt.Errorf("Unable to delete upgrade plan %s: %w", name, err)
+	}
+	return nil
+}
+
+// ListUpgradePlanJobs lists the Jobs system-upgrade-controller created for any Plan
+func (k KubernetesClient) ListUpgradePlanJobs(ctx context.Context) ([]batchv1.Job, error) {
+	jobs, err := k.Client.BatchV1().Jobs(upgradeNamespace).List(ctx, metav1.ListOptions{
+		LabelSelector: upgradeJobPlanLabel,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	if jobs == nil {
+		return nil, &NilResponseError{"jobs list is nil"}
+	}
+
+	return jobs.Items, nil
+}
+
+// GetDeploymentInput contains all the information needed to get a Kubernetes deployment
+type GetDeploymentInput struct {
+	// Name is the Kubernetes deployment name
+	Name string
+
+	// Namespace is the Kubernetes namespace
+	Namespace string
+}
+
+// GetDeployment gets a Kubernetes deployment. A missing deployment returns an
+// error for which k8serrors.IsNotFound is true.
+func (k KubernetesClient) GetDeployment(ctx context.Context, input GetDeploymentInput) (appsv1.Deployment, error) {
+	deployment, err := k.Client.AppsV1().Deployments(input.Namespace).Get(ctx, input.Name, metav1.GetOptions{})
+	if err != nil {
+		return appsv1.Deployment{}, err
+	}
+
+	if deployment == nil {
+		return appsv1.Deployment{}, &NilResponseError{"deployment is nil"}
+	}
+
+	return *deployment, nil
+}
+
+// ListPodDisruptionBudgets lists the PodDisruptionBudgets of every namespace
+func (k KubernetesClient) ListPodDisruptionBudgets(ctx context.Context) ([]policyv1.PodDisruptionBudget, error) {
+	pdbs, err := k.Client.PolicyV1().PodDisruptionBudgets("").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+
+	if pdbs == nil {
+		return nil, &NilResponseError{"pod disruption budgets list is nil"}
+	}
+
+	return pdbs.Items, nil
+}
+
+// ListPersistentVolumes lists every PersistentVolume
+func (k KubernetesClient) ListPersistentVolumes(ctx context.Context) ([]corev1.PersistentVolume, error) {
+	pvs, err := k.Client.CoreV1().PersistentVolumes().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+
+	if pvs == nil {
+		return nil, &NilResponseError{"persistent volumes list is nil"}
+	}
+
+	return pvs.Items, nil
+}
+
+// ListHelmCharts lists the k3s helm controller HelmCharts in a namespace,
+// returning none when the HelmChart CRD is not served
+func (k KubernetesClient) ListHelmCharts(ctx context.Context, namespace string) ([]unstructured.Unstructured, error) {
+	response, err := k.DynamicClient.Resource(helmChartGVR).Namespace(namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		if k8serrors.IsNotFound(err) {
+			return []unstructured.Unstructured{}, nil
+		}
+		return nil, err
+	}
+
+	if response == nil {
+		return nil, &NilResponseError{"helm charts list is nil"}
+	}
+
+	return response.Items, nil
+}
+
+// ListCRDs lists every CustomResourceDefinition
+func (k KubernetesClient) ListCRDs(ctx context.Context) ([]unstructured.Unstructured, error) {
+	response, err := k.DynamicClient.Resource(customResourceDefinitionGVR).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+
+	if response == nil {
+		return nil, &NilResponseError{"custom resource definitions list is nil"}
+	}
+
+	return response.Items, nil
+}
+
+// RemoveNodeMetadataInput contains all the information needed to remove a label or annotation from a node
+type RemoveNodeMetadataInput struct {
+	// Name is the Kubernetes node name
+	Name string
+
+	// Key is the label or annotation key
+	Key string
+}
+
+// removeNodeMetadata sets a node label or annotation to null with a merge patch,
+// which is a no-op on a node without it
+func (k KubernetesClient) removeNodeMetadata(ctx context.Context, field string, input RemoveNodeMetadataInput) error {
+	patch := map[string]interface{}{
+		"metadata": map[string]interface{}{
+			field: map[string]interface{}{
+				input.Key: nil,
+			},
+		},
+	}
+
+	data, err := json.Marshal(patch)
+	if err != nil {
+		return fmt.Errorf("failed to marshal node patch: %w", err)
+	}
+
+	_, err = k.Client.CoreV1().Nodes().Patch(ctx, input.Name, types.MergePatchType, data, metav1.PatchOptions{})
+	return err
+}
+
+// RemoveNodeLabel removes a label from a node, doing nothing when the node does not carry it
+func (k KubernetesClient) RemoveNodeLabel(ctx context.Context, input RemoveNodeMetadataInput) error {
+	if err := k.removeNodeMetadata(ctx, "labels", input); err != nil {
+		return fmt.Errorf("failed to remove node label: %w", err)
+	}
+	return nil
+}
+
+// RemoveNodeAnnotation removes an annotation from a node, doing nothing when the node does not carry it
+func (k KubernetesClient) RemoveNodeAnnotation(ctx context.Context, input RemoveNodeMetadataInput) error {
+	if err := k.removeNodeMetadata(ctx, "annotations", input); err != nil {
+		return fmt.Errorf("failed to remove node annotation: %w", err)
+	}
+	return nil
 }

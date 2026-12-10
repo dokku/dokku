@@ -58,7 +58,8 @@ func systemChartValues(charts []HelmChart, releases map[string]Release) map[stri
 	return out
 }
 
-// getSystemChartValues reads the installed release of every system chart
+// getSystemChartValues reads the deployed release of every system chart, as a
+// failed or pending revision is not serving
 func getSystemChartValues() (map[string]SystemChartValues, error) {
 	helmAgents := map[string]*HelmAgent{}
 	releases := map[string]Release{}
@@ -73,9 +74,9 @@ func getSystemChartValues() (map[string]SystemChartValues, error) {
 			helmAgents[chart.Namespace] = helmAgent
 		}
 
-		release, err := helmAgent.InstalledRevision(chart.ReleaseName)
+		release, err := helmAgent.DeployedRevision(chart.ReleaseName)
 		if err != nil {
-			return nil, fmt.Errorf("Error getting installed revision for %s: %w", chart.ReleaseName, err)
+			return nil, fmt.Errorf("Error getting deployed revision for %s: %w", chart.ReleaseName, err)
 		}
 		releases[chart.ReleaseName] = release
 	}

@@ -129,6 +129,18 @@ func TestIngressRouteWildcardFollowsInstalledTraefikVersion(t *testing.T) {
 	}
 }
 
+func TestIngressRouteWildcardUsesV2SyntaxWhenOnlyV2CRDsAreServed(t *testing.T) {
+	values := testIngressRouteValues(false)
+	webOf(values)["domains"] = []interface{}{map[string]interface{}{"name": "*.example.com"}}
+
+	docs := renderAppTemplate(t, "ingress-route", values, capabilitiesWith("traefik.containo.us/v1alpha1"))
+	routes := findDocByName(t, docs, "myapp-web-http-80-5000")["spec"].(map[string]interface{})["routes"].([]interface{})
+	want := "HostRegexp(`{subdomain:[^.]+}.example.com`)"
+	if got := routes[0].(map[string]interface{})["match"]; got != want {
+		t.Fatalf("match = %#v, want %q", got, want)
+	}
+}
+
 func TestIngressRoutePathRoutesMatchWildcardDomains(t *testing.T) {
 	cases := []struct {
 		appVersion string
@@ -142,14 +154,21 @@ func TestIngressRoutePathRoutesMatchWildcardDomains(t *testing.T) {
 		t.Run(tc.appVersion, func(t *testing.T) {
 			values := withTraefikAppVersion(testIngressRouteValues(false), tc.appVersion)
 			webOf(values)["domains"] = []interface{}{map[string]interface{}{"name": "*.example.com"}}
+			priorities := wildcardRoutePriorities([]GlobalRoute{{Path: "/api"}})
 			values["global"].(map[string]interface{})["network"].(map[string]interface{})["routes"] = []interface{}{
-				map[string]interface{}{"path": "/api", "process": "api", "port": 5000, "slug": "api"},
+				map[string]interface{}{"path": "/api", "process": "api", "port": 5000, "slug": "api", "priority": priorities[0]},
 			}
 
 			docs := renderAppTemplate(t, "ingress-route", values, nil)
 			routes := findDocByName(t, docs, "myapp-web-http-80-5000")["spec"].(map[string]interface{})["routes"].([]interface{})
 			if got := routes[0].(map[string]interface{})["match"]; got != tc.want {
 				t.Fatalf("match = %#v, want %q", got, tc.want)
+			}
+			if got := routes[0].(map[string]interface{})["priority"]; got != priorities[0] {
+				t.Fatalf("priority = %#v, want %d", got, priorities[0])
+			}
+			if priorities[0] >= len("Host(`app.example.com`)") {
+				t.Fatalf("priority %d is not below the exact-host rule length", priorities[0])
 			}
 		})
 	}
@@ -335,5 +354,95 @@ func TestScaledObjectRendersHPANameOverride(t *testing.T) {
 	name := spec["advanced"].(map[string]interface{})["horizontalPodAutoscalerConfig"].(map[string]interface{})["name"]
 	if name != "keda-hpa-short-abcdef12" {
 		t.Errorf("hpa name = %v", name)
+	}
+}
+
+// cronJobValues returns the values for a single cron process
+func cronJobValues() map[string]interface{} {
+	return map[string]interface{}{
+		"global": map[string]interface{}{
+			"app_name":      "demo",
+			"deployment_id": "1",
+			"namespace":     "default",
+			"image": map[string]interface{}{
+				"name": "dokku/demo:latest",
+				"type": "dockerfile",
+			},
+		},
+		"processes": map[string]interface{}{
+			"cron-task": map[string]interface{}{
+				"args": []interface{}{"echo", "hi"},
+				"cron": map[string]interface{}{
+					"concurrency_policy": "Allow",
+					"hash":               "abc",
+					"id":                 "task",
+					"schedule":           "* * * * *",
+					"suffix":             "abc",
+					"suspend":            false,
+				},
+			},
+		},
+	}
+}
+
+func TestCronJobRetriesDisruptedPods(t *testing.T) {
+	docs := renderAppTemplate(t, "cron-job", cronJobValues(), nil)
+	if len(docs) != 1 {
+		t.Fatalf("expected 1 cron job, got %d", len(docs))
+	}
+
+	spec := docs[0]["spec"].(map[string]interface{})
+	if got := spec["startingDeadlineSeconds"]; got != 300 {
+		t.Errorf("startingDeadlineSeconds = %v, want 300", got)
+	}
+
+	jobSpec := spec["jobTemplate"].(map[string]interface{})["spec"].(map[string]interface{})
+	if got := jobSpec["backoffLimit"]; got != 0 {
+		t.Errorf("backoffLimit = %v, want 0", got)
+	}
+	policy, ok := jobSpec["podFailurePolicy"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("expected a podFailurePolicy, got %#v", jobSpec["podFailurePolicy"])
+	}
+	rule := policy["rules"].([]interface{})[0].(map[string]interface{})
+	if rule["action"] != "Ignore" {
+		t.Errorf("podFailurePolicy action = %v, want Ignore", rule["action"])
+	}
+	condition := rule["onPodConditions"].([]interface{})[0].(map[string]interface{})
+	if condition["type"] != "DisruptionTarget" || condition["status"] != "True" {
+		t.Errorf("podFailurePolicy condition = %#v, want DisruptionTarget True", condition)
+	}
+}
+
+func TestRunJobRetriesDisruptedPodsOnlyWhenDetached(t *testing.T) {
+	base := Job{
+		AppName:               "demo",
+		Command:               []string{"echo", "hi"},
+		Image:                 "dokku/demo:latest",
+		Namespace:             "default",
+		ProcessType:           "run",
+		ActiveDeadlineSeconds: 60,
+	}
+
+	attached, err := templateKubernetesJob(base)
+	if err != nil {
+		t.Fatalf("templateKubernetesJob: %v", err)
+	}
+	if attached.Spec.PodFailurePolicy != nil {
+		t.Errorf("attached run job has a podFailurePolicy: %#v", attached.Spec.PodFailurePolicy)
+	}
+
+	detachedInput := base
+	detachedInput.RetryOnDisruption = true
+	detached, err := templateKubernetesJob(detachedInput)
+	if err != nil {
+		t.Fatalf("templateKubernetesJob: %v", err)
+	}
+	if detached.Spec.PodFailurePolicy == nil || len(detached.Spec.PodFailurePolicy.Rules) != 1 {
+		t.Fatalf("detached run job missing podFailurePolicy: %#v", detached.Spec.PodFailurePolicy)
+	}
+	rule := detached.Spec.PodFailurePolicy.Rules[0]
+	if rule.Action != "Ignore" || len(rule.OnPodConditions) != 1 || rule.OnPodConditions[0].Type != "DisruptionTarget" || rule.OnPodConditions[0].Status != "True" {
+		t.Errorf("unexpected podFailurePolicy rule: %#v", rule)
 	}
 }

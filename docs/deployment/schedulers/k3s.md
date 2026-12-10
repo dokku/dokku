@@ -19,9 +19,9 @@ scheduler-k3s:charts:set <chart-name.property> (<value>) # Set or clear a chart-
 scheduler-k3s:charts:set --replace <chart> <property=value> [<property=value> ...] # Replace the entire helm value override map for a chart
 scheduler-k3s:cluster:add [--profile PROFILE] [--role ROLE] [--insecure-allow-unknown-hosts] [--server-ip SERVER_IP] [--taint-scheduling] [--kubelet-args KUBELET_ARGS] <ssh://user@host:port> # Adds a server node to a Dokku-managed cluster
 scheduler-k3s:cluster:list [--format json|stdout] # Lists all nodes in a Dokku-managed cluster
-scheduler-k3s:cluster:remove [node-id] # Removes client node to a Dokku-managed cluster
-scheduler-k3s:ensure-charts [--force] [--charts CHART_NAMES] # Ensures the k3s charts are installed
-scheduler-k3s:initialize [--server-ip SERVER_IP] [--ingress-class INGRESS_CLASS] [--taint-scheduling] [--kubelet-args KUBELET_ARGS] [--k3s-version K3S_VERSION] # Initializes a cluster
+scheduler-k3s:cluster:remove [--force] [--insecure-allow-unknown-hosts] [node-id] # Removes client node to a Dokku-managed cluster
+scheduler-k3s:ensure-charts [--force] [--charts CHART_NAMES] [--allow-downgrade] # Ensures the k3s charts are installed
+scheduler-k3s:initialize [--server-ip SERVER_IP] [--ingress-class INGRESS_CLASS] [--taint-scheduling] [--kubelet-args KUBELET_ARGS] [--k3s-version K3S_VERSION] [--skip-version-check] # Initializes a cluster
 scheduler-k3s:labels:clear <app|--global> [--process-type PROCESS_TYPE] [--resource-type RESOURCE_TYPE] # Clear all labels for an app or a single process-type/resource-type scope
 scheduler-k3s:labels:set <app|--global> <property> (<value>) [--process-type PROCESS_TYPE] <--resource-type RESOURCE_TYPE> # Set or clear a label for a given app/process-type/resource-type combination
 scheduler-k3s:labels:set --replace <app|--global> <key=value> [<key=value> ...] [--process-type PROCESS_TYPE] <--resource-type RESOURCE_TYPE> # Replace the entire label map for a given app/process-type/resource-type combination
@@ -38,6 +38,7 @@ scheduler-k3s:report [<app>|--global] [--format stdout|json] [<flag>] # Displays
 scheduler-k3s:set <app|--global> <property> (<value>) # Set or clear a scheduler-k3s property for an app or globally
 scheduler-k3s:show-kubeconfig # Displays the kubeconfig for remote usage
 scheduler-k3s:uninstall # Uninstalls k3s from the Dokku server
+scheduler-k3s:upgrade [--k3s-version K3S_VERSION] [--no-wait] [--timeout DURATION] [--skip-version-check] # Upgrades k3s on every node of a Dokku-managed cluster
 ```
 
 > [!NOTE]
@@ -77,9 +78,15 @@ Dokku pins the k3s release that is installed, so every new cluster starts from a
 dokku scheduler-k3s:initialize --k3s-version v1.35.11+k3s1
 ```
 
-Nodes added later via `scheduler-k3s:cluster:add` join at the lowest Kubernetes version already running in the cluster, so a cluster stays on a single k3s release until it is upgraded.
+The k3s version must be a k3s release tag, such as `v1.35.11+k3s1`. Before anything is installed, `scheduler-k3s:initialize` checks that the release exists by requesting its `sha256sum-<arch>.txt` file from the k3s GitHub releases, the first file the k3s installer downloads. When GitHub cannot be reached, such as on servers that install k3s from a mirror, pass `--skip-version-check` to skip this check. The format of the version is still checked.
 
-Installing an older k3s release may cause some charts to be installed at an older version that supports it. If a chart has no version that supports the requested release, `scheduler-k3s:initialize` fails before installing any charts. See [Customizing Helm Chart Properties](#customizing-helm-chart-properties) for how chart versions are selected.
+```shell
+dokku scheduler-k3s:initialize --k3s-version v1.35.11+k3s1 --skip-version-check
+```
+
+Nodes added later via `scheduler-k3s:cluster:add` join at the lowest Kubernetes version running on a Ready server node, so a cluster stays on a single k3s release until it is upgraded with `scheduler-k3s:upgrade`. See [Upgrading k3s](#upgrading-k3s) for details.
+
+Installing an older k3s release may cause some charts to be installed at an older version that supports it. If a chart has no version that supports the requested release, `scheduler-k3s:initialize` fails before installing k3s, naming each such chart and the Kubernetes versions it requires. Only the charts that would be installed are checked, so a chart disabled with `scheduler-k3s:charts:disable`, an optional chart that is not enabled, and the ingress chart that `--ingress-class` does not select do not fail the command. The command also fails before installing k3s when a chart that would be installed requires a chart that is disabled, such as `keda-add-ons-http` enabled while `keda` is disabled, or when the chart overrides of a chart that would be installed cannot be applied, such as two overrides where one sets a parent of the other. See [Customizing Helm Chart Properties](#customizing-helm-chart-properties) for how chart versions are selected.
 
 Initializing a cluster downloads and installs a number of components, many of which are served from GitHub releases. To ride out transient download errors, the apt package installs, the k3s installer download and run, the system manifests, the helm chart downloads, and the helper command downloads are each retried up to 5 times with exponential backoff before the command fails.
 
@@ -123,6 +130,10 @@ dokku scheduler-k3s:initialize \
 > The `dokku` user _must_ be able to ssh onto the server in order to connect nodes to the cluster. The remote user must be root or have sudo enabled, or the install will fail.
 
 When adding a node, the remote apt package installs, the k3s installer download, and the k3s installer run are each retried up to 5 times with exponential backoff before the command fails.
+
+The command refuses to add a node while a [k3s upgrade](#upgrading-k3s) is in progress, which is the case while the `dokku-k3s-server` or `dokku-k3s-agent` upgrade Plan exists, as the upgrade would not upgrade the new node. Finish the upgrade by re-running `scheduler-k3s:upgrade` first. It also checks over ssh whether `/usr/local/bin/k3s` already exists on the host, and refuses to install k3s again, as that would register the host a second time under a new node name. Remove the existing node with `scheduler-k3s:cluster:remove`, or uninstall k3s from the host with `/usr/local/bin/k3s-uninstall.sh` or `/usr/local/bin/k3s-agent-uninstall.sh`, before adding it again.
+
+The node joins as a worker unless the `--role` flag or the role of the node profile passed with `--profile` says otherwise. The `--role` flag takes precedence over the profile's role.
 
 #### Adding a worker node
 
@@ -199,6 +210,78 @@ When attaching an worker or server node, the K3s plugin will look at the IP asso
 dokku scheduler-k3s:set --global network-interface eth1
 ```
 
+#### Removing a node
+
+Nodes added via `scheduler-k3s:cluster:add` can be removed with the `scheduler-k3s:cluster:remove` command, which takes the node name shown by `scheduler-k3s:cluster:list`.
+
+```shell
+dokku scheduler-k3s:cluster:remove ip-10-0-0-2-abcdef1234
+```
+
+The command is refused while an upgrade Job of [`scheduler-k3s:upgrade`](#upgrading-k3s) is running. Otherwise, the node is removed in the following order:
+
+1. The command checks over ssh, with the same host key and sudo settings as the uninstall, that `/usr/local/bin/k3s-uninstall.sh` can be run on the node. When the check fails, such as when the host is unreachable, its host key is unknown or sudo asks for a password, the command fails before the node is changed.
+2. The command checks that no pod on the node mounts a hostPath PersistentVolume that is not pinned to a node, as the drain would start such a pod on another node with an empty directory. When one does, the command fails before the node is changed, naming each pod and PersistentVolume. Redeploy the app first, so that its volume is pinned to the node, or pass `--force` to remove the node anyway. The command also fails before the node is changed while a hostPath PersistentVolume bound to a claim is pinned to the node alone, by a required node affinity whose every term has the same single-value `kubernetes.io/hostname` label or `metadata.name` field requirement naming that node, whether or not a pod mounts it, as pods using it could not start on another node and its data would stay on the removed host. A bound hostPath PersistentVolume that is not `ReadWriteMany` or `ReadOnlyMany` and whose node affinity selects the node among others, by listing its `kubernetes.io/hostname` label or its name in any term, fails the command the same way, whether or not a pod mounts it, as its data may be on the removed host. Move the data to another node and recreate the storage entry first, or pass `--force` to remove the node anyway. A pod on the node that mounts a bound hostPath PersistentVolume whose node affinity does not name a single node, such as one selecting a custom node label, fails the command the same way, as the drain could start the pod on another node that the affinity selects, with an empty directory. `ReadWriteMany` and `ReadOnlyMany` volumes are not checked for this, as their path is expected to be shared between nodes. See [persistent storage](/docs/advanced-usage/persistent-storage.md) for how hostPath volumes are pinned.
+3. The node is cordoned, so no new pods are scheduled on it.
+4. The node is drained: its pods are evicted, ignoring DaemonSet pods and deleting `emptyDir` data. The drain gives up after 5 minutes.
+5. The node is deleted from the cluster.
+6. k3s is uninstalled on the node over ssh.
+7. The node is deleted again, as a running k3s re-registers it until it is stopped.
+
+If the drain fails, such as when a PodDisruptionBudget does not allow a pod to be evicted or a pod has no controller, the node is uncordoned and the command fails, leaving the cluster as it was. A node that was already cordoned before the command stays cordoned. If the ssh uninstall fails, the command fails after the node was deleted. Clean up the host by hand, as the node may re-register itself, schedulable, until k3s is stopped there.
+
+The command refuses to remove a node whose `dokku.com/remote-host` annotation is shared with another node, as uninstalling k3s from the host would also remove the other node. It also refuses a node without the annotation, such as one left behind by a `scheduler-k3s:cluster:add` that failed or was interrupted after the node registered itself. With `--force`, both are removed from the cluster without the ssh uninstall, and k3s must be removed from the host by hand. The node of the Dokku host itself is never removed.
+
+A host that is no longer reachable, or whose pods cannot be drained, can be removed with the `--force` flag. This skips the ssh check, only warns about running `scheduler-k3s:upgrade` Jobs, about pods mounting hostPath PersistentVolumes that are not pinned to a node or whose node affinity does not name a single node, and about hostPath PersistentVolumes pinned to the node or whose node affinity selects it among others, deletes pods rather than evicting them, including pods without a controller, so that a PodDisruptionBudget does not hold the drain, does not wait for pods that are already terminating, such as those on a `NotReady` node, continues when the drain fails, and skips the ssh uninstall. Stop k3s on the host if it is still running, as the node may otherwise re-register itself.
+
+```shell
+dokku scheduler-k3s:cluster:remove --force ip-10-0-0-2-abcdef1234
+```
+
+The ssh connection checks the host key of the node in the following order:
+
+1. When the `--insecure-allow-unknown-hosts` flag is passed, host key checking is skipped.
+2. Otherwise, the `dokku.com/insecure-allow-unknown-hosts` annotation that `scheduler-k3s:cluster:add` records on the node decides, based on whether the node was added with `--insecure-allow-unknown-hosts` (directly or via its profile).
+3. Otherwise, host key checking is skipped, as it was for every node before the annotation existed. The node profile of such a node is not consulted, as `scheduler-k3s:cluster:add` may have overridden its setting.
+
+```shell
+dokku scheduler-k3s:cluster:remove --insecure-allow-unknown-hosts ip-10-0-0-2-abcdef1234
+```
+
+A node holding the data of a [hostPath-backed storage entry](#persistent-storage) pinned to it cannot be replaced by another node, and `scheduler-k3s:cluster:remove` refuses to remove it without `--force`. Move the data to another node and recreate the storage entry before removing the node.
+
+#### Removing the bundled traefik from server nodes
+
+Server nodes added via `scheduler-k3s:cluster:add --role server` before Dokku 0.39.0 were joined without disabling the traefik bundled with k3s. Each such server re-applies the bundled `traefik` and `traefik-crd` HelmCharts in the `kube-system` namespace every time k3s starts. When the `ingress-class` is `traefik`, the bundled charts fail to install, and when it is `nginx`, the bundled traefik is installed and contends with ingress-nginx for ports 80 and 443. Check whether the cluster has them with:
+
+```shell
+kubectl -n kube-system get helmcharts.helm.cattle.io traefik traefik-crd
+```
+
+First, check which helm release owns the `traefik.io` CRDs:
+
+```shell
+kubectl get crd ingressroutes.traefik.io -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}'
+```
+
+If the output is `traefik-crd` and IngressRoutes or Middlewares are in use, detach the CRDs from the bundled release first, as deleting that release would otherwise delete the CRDs along with every IngressRoute and Middleware:
+
+```shell
+kubectl -n kube-system annotate helmcharts.helm.cattle.io traefik-crd helmcharts.helm.cattle.io/unmanaged=true
+kubectl -n kube-system delete helmcharts.helm.cattle.io traefik-crd --wait=false
+kubectl -n kube-system patch helmcharts.helm.cattle.io traefik-crd --type=merge -p '{"metadata":{"finalizers":null}}'
+kubectl -n kube-system delete secret -l owner=helm,name=traefik-crd
+```
+
+Then, on each server node added via `scheduler-k3s:cluster:add`, one at a time, add `'--disable' 'traefik'` to the `ExecStart` arguments in `/etc/systemd/system/k3s.service` and restart k3s. k3s deletes the bundled charts once no server applies them.
+
+```shell
+systemctl daemon-reload
+systemctl restart k3s
+```
+
+Server nodes added by this release of Dokku or later are joined with `--disable traefik` and need no cleanup.
+
 ### Node Profiles
 
 Node profiles capture repeatable `scheduler-k3s:cluster:add` options so you can join multiple nodes with identical settings. A profile name can be specified for the `scheduler-k3s:cluster:add` command via the  `--profile <name>` flag. Any flags passed directly to `scheduler-k3s:cluster:add` override the stored values for that run.
@@ -226,7 +309,7 @@ Create or update a profile that defines how new nodes should be prepared before 
 dokku scheduler-k3s:profiles:add edge-workers \
   --role worker \
   --insecure-allow-unknown-hosts \
-  --kubelet-args protect-kernel-defaults=true,eviction-hard=memory.available<200Mi
+  --kubelet-args 'protect-kernel-defaults=true,eviction-hard=memory.available<200Mi'
 ```
 
 Profile names must be lowercase alphanumeric, may include internal dashes, cannot start/end with a dash, and must be ≤26 characters. The limit is not arbitrary: the name becomes part of the helm release backing that profile's [non-namespaced sysctls](#non-namespaced-sysctls), and helm caps a release name at 53 characters. Other than the `--server-ip` flag, all flags used for `scheduler-k3s:cluster:add` are valid for the `scheduler-k3s:profiles:add` command.
@@ -239,7 +322,7 @@ Delete a profile once it’s no longer required.
 dokku scheduler-k3s:profiles:remove edge-workers
 ```
 
-Removal only deletes the stored definition; nodes that already joined the cluster keep their existing configuration.
+Removal deletes the stored definition and the profile's stored [non-namespaced sysctls](#non-namespaced-sysctls), and uninstalls the helm release of the profile's sysctls DaemonSet. The command refuses to remove a profile while any node carries its `dokku.com/node-profile` label, listing those nodes, as they would otherwise be excluded from the global [non-namespaced sysctls](#non-namespaced-sysctls) without being covered by any profile. Remove those nodes with `scheduler-k3s:cluster:remove` first. The command holds the same lock as `scheduler-k3s:cluster:add` while it checks and removes the profile, so a node cannot join with the profile in between, and when the cluster can be reached, it is refused while an [upgrade Job](#upgrading-k3s) is running. The node label check is skipped when no kubeconfig exists, such as before `scheduler-k3s:initialize` runs, and the command fails before anything is removed when a kubeconfig exists but the Kubernetes API cannot be reached.
 
 #### The node profile label
 
@@ -255,6 +338,112 @@ Two limits are worth knowing before relying on this label:
 
 - The server node never carries it. That node is created by `scheduler-k3s:initialize` and never passes through `scheduler-k3s:cluster:add`, so no profile is ever associated with it.
 - Nodes that joined before this label existed are not backfilled. Use `kubectl label node <node> dokku.com/node-profile=<name>` to set it on an existing node.
+
+### Upgrading k3s
+
+The `scheduler-k3s:upgrade` command upgrades k3s on every node of a Dokku-managed k3s cluster to the k3s release pinned by Dokku, the same release `scheduler-k3s:initialize` installs.
+
+```shell
+dokku scheduler-k3s:upgrade
+```
+
+A different release can be selected by passing its release tag to the `--k3s-version` flag. k3s cannot be downgraded, so the command fails when any node already runs a newer release than the selected one.
+
+```shell
+dokku scheduler-k3s:upgrade --k3s-version v1.36.7+k3s1
+```
+
+Nodes are upgraded by the [system-upgrade-controller](https://github.com/rancher/system-upgrade-controller) that Dokku installs on every k3s cluster, through two upgrade Plans in the `system-upgrade` namespace, `dokku-k3s-server` and `dokku-k3s-agent`. Kubernetes only supports upgrading one minor version at a time, so a cluster more than one minor version behind is upgraded in steps, one minor version at a time, through the newest non-prerelease release of each minor version in between that was published no later than the month of the step after it. Each step upgrades the server nodes one at a time, then the agent nodes. Before each step, the helm charts are upgraded to the newest version the running Kubernetes version supports, and after the last step, the upgrade Plans are deleted and the charts are upgraded to the newest version the new Kubernetes version supports, so they come off any fallback versions. The node sysctls DaemonSets are also re-rendered at the end of the upgrade.
+
+The command refuses to run, before anything is changed, when:
+
+- The cluster is not a Dokku-managed k3s cluster, such as when `kubeconfig-path` points at another cluster. Upgrade such clusters with their own tooling.
+- The `system-upgrade` namespace holds upgrade Plans not managed by Dokku, such as Plans created by Rancher or by hand, as two controllers would fight over the node versions.
+- A node is `NotReady` or being deleted. Fix the node, or remove a dead host with `scheduler-k3s:cluster:remove --force`. The only exception is a node restarting because of an upgrade Dokku started earlier.
+- A node runs a newer release than the selected one, or an earlier, interrupted upgrade targeted a newer release. In the latter case, re-run the command with `--k3s-version` set to the release the error names.
+- A step, or a release running on a node, was published in a later month than the release it moves to. The k3s upgrade image refuses to move to a binary built in an earlier month than the running one, so pass a newer release with `--k3s-version`.
+- Any helm chart cannot be carried from its installed version to the selected version. The chart preflight described in [Customizing Helm Chart Properties](#customizing-helm-chart-properties) runs once for every Kubernetes version the upgrade passes through, starting from the chart versions the previous step leaves behind. A chart that is not installed and has no version supporting an intermediate Kubernetes version is installed once a step supports it, and only fails the command when the selected release cannot install it. Every enabled chart whose release is left in a pending state fails the command, even when the chart is only upgraded at a later step. The ingress chart that the `ingress-class` property does not select is not checked.
+- The helm release of a [node sysctls](#non-namespaced-sysctls) scope that still has sysctls is left in a pending state, as the node sysctls DaemonSets are re-rendered at the end of the upgrade. The error names the `helm rollback` or `helm uninstall` command that clears it.
+
+The build month check approximates the build date of each release with the month its GitHub release was published, while the k3s upgrade image compares the build dates of the binaries. A target release built at the end of one month and published early in the next can pass the check and still be refused by the upgrade image when the running release was built in that next month. An upgrade Job then fails, and the error notes that k3s-upgrade refuses a binary built in an earlier month than the running one. Re-run the command with `--k3s-version` set to a release published in a later month.
+
+Before anything is changed, the command also checks that the `rancher/k3s-upgrade` image of every step exists on Docker Hub and reads the GitHub release of every step and running release. GitHub limits unauthenticated API requests to 60 an hour, so set `GITHUB_TOKEN` to a GitHub token when the command hits that limit. As Dokku only forwards some environment variables to the `dokku` user, the variable must be preserved with `DOKKU_PRESERVE_ENV`:
+
+```shell
+DOKKU_PRESERVE_ENV=GITHUB_TOKEN GITHUB_TOKEN=ghp_example dokku scheduler-k3s:upgrade
+```
+
+On servers that cannot reach GitHub or Docker Hub, such as air-gapped clusters using a mirrored registry, pass `--skip-version-check` to skip every check that needs network access. Intermediate minor versions are then taken from the `latest` release of each k3s release channel, so an air-gapped cluster more than one minor version behind should be upgraded one minor version at a time with `--k3s-version`. The version format and ordering checks still run. Every chart and bundled manifest the upgrade needs is downloaded while the upgrade is validated, so a network failure cannot stop the upgrade between two k3s versions, unless the charts to install change during the upgrade, such as after `scheduler-k3s:charts:enable`. Each node still pulls the `rancher/k3s-upgrade` image and the container images of the upgraded charts.
+
+By default, the command waits for every phase of the upgrade to finish, allowing each phase 30 minutes. The time allowed for each phase can be changed with the `--timeout` flag:
+
+```shell
+dokku scheduler-k3s:upgrade --timeout 1h
+```
+
+With the `--no-wait` flag, the command returns once the upgrade Plans are applied, and does not upgrade the helm charts at the end. It is only supported when the cluster is at most one minor version behind the selected release. Re-run `scheduler-k3s:upgrade` once the nodes are upgraded to finish the upgrade. When both server and agent nodes are upgraded, the agent upgrade Jobs wait for the server nodes to finish, so each agent Job is allowed to run for the `--timeout` duration, with a minimum of 15 minutes, the system-upgrade-controller default.
+
+```shell
+dokku scheduler-k3s:upgrade --no-wait
+```
+
+Deploys, `scheduler-k3s:ensure-charts`, `scheduler-k3s:cluster:remove`, `scheduler-k3s:node-sysctls:set`, `scheduler-k3s:node-sysctls:clear` and `scheduler-k3s:profiles:remove` are refused while an upgrade Job is running, as the Kubernetes API server restarts while k3s is upgraded and would interrupt them, such as leaving a helm release in a pending state. Wait for the upgrade Jobs to finish, or re-run `scheduler-k3s:upgrade` to complete the upgrade. `scheduler-k3s:cluster:remove --force` only warns, so that a node whose upgrade Job cannot finish can still be removed. When the upgrade Jobs cannot be listed, a warning is logged and the command continues.
+
+#### Upgrade settings
+
+Nodes are cordoned while they are upgraded, which stops new pods from being scheduled on them without evicting the pods already running. Set the global `upgrade-drain` property to `true` to drain each node before upgrading it instead:
+
+```shell
+dokku scheduler-k3s:set --global upgrade-drain true
+```
+
+The system-upgrade-controller uncordons each node once its upgrade Job succeeds, including a node that was already cordoned before the upgrade, such as one an operator cordoned for maintenance. The command logs a warning naming such nodes while it validates the upgrade, and again right before it starts upgrading them. Cordon them again once the upgrade finishes to keep them unschedulable.
+
+Draining a node evicts its pods, so in drain mode the command refuses to start when a PodDisruptionBudget allows no disruptions of a pod on a node that will be upgraded, other than a DaemonSet pod, which a drain leaves in place, a terminating pod, or a pending pod that cannot start, such as one whose image cannot be pulled or whose init container keeps crashing, which eviction removes regardless of the budget, when such a node runs a pod without a controller, which a drain cannot evict, or when a pod mounts a hostPath-backed storage entry that is not yet pinned to a node, as the evicted pod would mount an empty directory on another node. Redeploy the app to pin its hostPath storage, or keep the default cordon mode. The command also refuses to start in drain mode when a pod on a node that will be upgraded mounts a hostPath-backed storage entry whose node affinity does not name a single node, such as one that selects a custom node label or lists several nodes, as a drain may move the pod to another node that the affinity selects, without its data. Keep the default cordon mode for such a cluster. Storage entries pinned to a single node by its `kubernetes.io/hostname` label or its `metadata.name` field, with the same single value of the same key in every term of the affinity, are not affected, as the evicted pod can only return to its node, and `ReadWriteMany` and `ReadOnlyMany` entries are not checked, as their path is expected to be shared between nodes. The command also logs a warning in drain mode, as draining a node that runs the single-replica ingress controller or the keda HTTP add-on interceptor or scaler interrupts HTTP traffic until the pod is rescheduled. Cordon mode evicts nothing.
+
+Agent nodes are upgraded one at a time by default. The `upgrade-concurrency` property sets how many agent nodes are upgraded at once:
+
+```shell
+dokku scheduler-k3s:set --global upgrade-concurrency 2
+```
+
+Upgrades can be limited to a maintenance window with the `upgrade-window-days`, `upgrade-window-start-time` and `upgrade-window-end-time` properties, which must be set together, and the optional `upgrade-window-time-zone` property, which defaults to UTC and takes an IANA time zone name such as `Europe/Paris`. `Local` is rejected, as the system-upgrade-controller does not run in the host's time zone. Day names are stored lowercased. A node outside the window waits for the window to open, which can push a phase past `--timeout`.
+
+```shell
+dokku scheduler-k3s:set --global upgrade-window-days mon,tue,wed,thu
+dokku scheduler-k3s:set --global upgrade-window-start-time 01:00
+dokku scheduler-k3s:set --global upgrade-window-end-time 04:00
+dokku scheduler-k3s:set --global upgrade-window-time-zone Europe/Paris
+```
+
+#### Resuming and recovering an upgrade
+
+An upgrade that was interrupted, timed out, or stopped because an upgrade Job failed can be resumed by fixing the cause, if any, and re-running `scheduler-k3s:upgrade`, with the same `--k3s-version` if one was given. A dropped interactive ssh session, such as one opened with `ssh -t`, cancels a running `scheduler-k3s:upgrade`, which can be resumed the same way. Running the command inside `tmux` or `screen` avoids that. With `--no-wait`, for single-step upgrades, a dropped session does not affect the nodes once the command has applied the upgrade Plans and returned, but the command itself and the re-run that finishes the upgrade both run attached, so run them inside `tmux` or `screen` as well. A failed Job error names the Job, and its log can be read with `kubectl -n system-upgrade logs job/<name>`. A timeout error lists the nodes that are still unschedulable, and the Plans and Jobs can be inspected with `kubectl -n system-upgrade get plans,jobs`.
+
+A re-run first waits for any upgrade Job that is still running. It then briefly scales the system-upgrade-controller to 0 replicas while it cleans up: it uncordons the nodes a failed or deleted Job left cordoned, deletes the failed Jobs and the old upgrade Plans, and scales the controller back to 1. Waiting for the running upgrade Jobs is bounded by `--timeout`, while each cleanup wait that follows is allowed at least 2 minutes, even when the Jobs used up the rest of the timeout. The nodes that are still below the selected release are then upgraded again. A node labelled for an upgrade and cordoned by an operator before its upgrade Job started is uncordoned by a re-run. When the system-upgrade-controller starts again, it can also uncordon a node that an operator cordoned after its upgrade finished.
+
+If a re-run is interrupted while the system-upgrade-controller is scaled to 0, re-run `scheduler-k3s:upgrade`: the next re-run that gets past validation scales it back to 1. `scheduler-k3s:ensure-charts` only scales it back to 1, once it has installed every chart, when no upgrade Job is unfinished, as it is refused otherwise, and an upgrade Job paused while the controller is stopped stays unfinished until the controller runs again. When the re-run cannot get that far, such as when a release is left pending or a chart upgrade fails, scale it back by hand:
+
+```shell
+kubectl -n system-upgrade scale deploy/system-upgrade-controller --replicas=1
+```
+
+Only one of `scheduler-k3s:initialize`, `scheduler-k3s:upgrade`, `scheduler-k3s:ensure-charts`, `scheduler-k3s:cluster:add`, `scheduler-k3s:cluster:remove`, `scheduler-k3s:profiles:remove`, `scheduler-k3s:node-sysctls:set` and `scheduler-k3s:node-sysctls:clear` runs at a time on a Dokku server. Each holds a lock on the `/var/lib/dokku/data/scheduler-k3s/.cluster.lock` file while it runs, and fails right away, without changing anything, when another of them holds it, such as when two upgrades would otherwise delete each other's upgrade Plans and leave nodes cordoned, or when `scheduler-k3s:ensure-charts` would restart the system-upgrade-controller while an upgrade is cleaning up. Wait for the other command to finish, then re-run the command. The lock is only held while `scheduler-k3s:upgrade` runs, so after `scheduler-k3s:upgrade --no-wait` returns, `scheduler-k3s:ensure-charts`, `scheduler-k3s:cluster:remove` and the `scheduler-k3s:node-sysctls` commands check for running upgrade Jobs instead, as [described above](#upgrading-k3s). The lock is released when the command exits, including when it is interrupted, so a stale lock file does not need to be removed by hand. Commands run on another Dokku server pointed at the same cluster are not serialized.
+
+The upgrade uses the following node metadata:
+
+- The `dokku.com/k3s-upgrade=true` label marks the nodes the upgrade Plans may upgrade. It is only set on nodes below the release of the current step, and is removed from every node when the upgrade finishes or is cleaned up.
+- The `dokku.com/k3s-upgrade-uncordon=true` annotation marks a node that a re-run is about to uncordon, so that an interrupted re-run still uncordons it.
+
+To abandon an upgrade instead of resuming it:
+
+1. Make sure the system-upgrade-controller runs, with `kubectl -n system-upgrade scale deploy/system-upgrade-controller --replicas=1`.
+2. Wait until `kubectl -n system-upgrade get jobs` shows no unfinished `dokku-k3s-*` Job. Deleting a Plan does not stop a running Job, and removing the label while a Job runs makes the controller delete it without uncordoning the node.
+3. Remove the label from every node, with `kubectl label nodes --all dokku.com/k3s-upgrade-`.
+4. Delete the upgrade Plans, with `kubectl -n system-upgrade delete plans dokku-k3s-server dokku-k3s-agent --ignore-not-found`.
+5. Run `kubectl uncordon <node>` for every node that is still unschedulable from the upgrade, not only the nodes an error listed, and remove the annotation with `kubectl annotate nodes --all dokku.com/k3s-upgrade-uncordon-`.
+
+When a cluster still runs k3s's bundled traefik chart on server nodes joined by an earlier Dokku release, the command logs a warning pointing at [Removing the bundled traefik from server nodes](#removing-the-bundled-traefik-from-server-nodes).
 
 ### Changing deployment settings
 
@@ -395,7 +584,7 @@ dokku domains:add node-js-app '*.node-js-app.com'
 
 A wildcard matches exactly one label, matching DNS itself, so `*.node-js-app.com` covers `api.node-js-app.com` but not `node-js-app.com` or `api.staging.node-js-app.com`. Add the apex as a separate domain if it should also be served.
 
-An exact domain always takes precedence over a wildcard, including across apps. If one app serves `*.node-js-app.com` and another serves `api.node-js-app.com`, requests for `api.node-js-app.com` are routed to the second app.
+An exact domain always takes precedence over a wildcard, including across apps. If one app serves `*.node-js-app.com` and another serves `api.node-js-app.com`, requests for `api.node-js-app.com` are routed to the second app. This also holds for routes added via `proxy:route:set` on the `traefik` ingress class: a wildcard app's path routes are given a priority below that of any exact domain, while a longer path still takes precedence over a shorter path that is a prefix of it, for prefix chains up to seven paths deep. The priorities are applied on the wildcard app's next deploy.
 
 Only the leading label may be wildcarded. A domain such as `api.*.node-js-app.com` is treated as a literal hostname and will not match anything.
 
@@ -861,7 +1050,7 @@ Each value in the `metadata` stanza can use the following interpolated strings:
 
 For the `cpu` and `memory` scalers, a `type` key in `metadata` is passed to Keda as the trigger's `metricType`, as Keda 2.18 and later no longer read the metric type from `metadata`.
 
-The maximum replica count passed to Keda is raised to the minimum replica count when it is lower, and to `1` when it is `0`, as newer Keda versions reject a `ScaledObject` with a maximum below its minimum. Keda names the `HorizontalPodAutoscaler` it creates `keda-hpa-<app>-<process-type>`. When that name would exceed the 63 character Kubernetes limit, Dokku sets a shorter name that ends in a hash of the full name.
+The maximum replica count passed to Keda is raised to the minimum replica count when it is lower, as newer Keda versions reject a `ScaledObject` with a maximum below its minimum. A maximum of `0` is not passed to Keda, which then uses its default maximum of `100`, unless the minimum is above `100`, in which case the minimum is passed as the maximum. Keda names the `HorizontalPodAutoscaler` it creates `keda-hpa-<app>-<process-type>`. When that name would exceed the 63 character Kubernetes limit, Dokku sets a shorter name that ends in a hash of the full name.
 
 Dokku configures a Keda `fallback` (with a failure threshold of `3` and the configured replica count) on the generated `ScaledObject` so that scaling falls back to the configured replica count when a scaler's metric source becomes unavailable. Keda only allows `fallback` when at least one trigger is something other than `cpu` or `memory`, so Dokku omits the `fallback` block when every configured trigger is a `cpu` or `memory` scaler.
 
@@ -877,7 +1066,7 @@ dokku scheduler-k3s:ensure-charts
 > Users who wish to use this functionality on a cluster not managed by Dokku will need to manually install the `keda-http-add-on` into the `keda` namespace. Please consult the `keda-http-add-on` [install documentation](https://kedacore.github.io/http-add-on/install.html) for further details.
 
 > [!WARNING]
-> If the `keda-http-add-on` chart is not installed, then this trigger will be ignored.
+> If the cluster does not serve the Keda HTTP add-on's `http.keda.sh/v1alpha1` API, such as when the `keda-add-ons-http` chart is not installed, deploying an app with this trigger fails before anything is installed. See [Compatibility with installed system charts](#compatibility-with-installed-system-charts).
 
 Once the chart is configured, an `http` trigger can be specified like so:
 
@@ -1026,7 +1215,7 @@ Dokku does not enforce the safe list itself, as its membership changes between K
 
 #### Non-namespaced sysctls
 
-Non-namespaced sysctls are a property of the node, not of any app, and are managed with the `node-sysctls:set` command. Dokku applies them via a privileged DaemonSet, so they reach every node without being told which nodes exist, cover nodes joined later, and are reapplied after a node reboots.
+Non-namespaced sysctls are a property of the node, not of any app, and are managed with the `node-sysctls:set` command. Dokku applies them via a privileged DaemonSet, so they reach every node without being told which nodes exist, cover nodes joined later, and are reapplied after a node reboots. The DaemonSet also re-applies them every 60 seconds, as the kubelet and kube-proxy reset some sysctls, such as `vm.overcommit_memory` or the conntrack limits, whenever k3s restarts. `scheduler-k3s:ensure-charts` re-renders the DaemonSets, so existing clusters pick up changes to them.
 
 ```shell
 dokku scheduler-k3s:node-sysctls:set --global vm.max_map_count 262144
@@ -1046,7 +1235,7 @@ Sysctls can also be scoped to a [node profile](#node-profiles) with `--profile`,
 dokku scheduler-k3s:node-sysctls:set --profile edge-workers vm.max_map_count 524288
 ```
 
-A profile scope inherits everything set globally and overrides it on conflict, so each node is covered by exactly one DaemonSet and no two ever write the same value. Note that the server node created by `scheduler-k3s:initialize` never carries a profile label, so only globally-scoped sysctls reach it.
+A profile scope inherits everything set globally and overrides it on conflict, so each node is covered by exactly one DaemonSet and no two ever write the same value. Note that the server node created by `scheduler-k3s:initialize` never carries a profile label, so only globally-scoped sysctls reach it. When `scheduler-k3s:cluster:add` joins a node with a profile, it applies that profile's sysctls, including the ones it inherits, so a node joined with a profile created after the last sysctl change still receives them. If applying them fails, the node is still added and a warning suggests running `scheduler-k3s:ensure-charts`, which applies every scope's sysctls.
 
 A profile created by an older Dokku may carry a name outside the [current rules](#adding-profiles), such as one containing uppercase or longer than 26 characters. Dokku cannot name a helm release after such a profile, so it is skipped with a warning and `node-sysctls:set --profile` refuses it. Recreate the profile under a valid name to give it sysctls; `scheduler-k3s:profiles:remove` still removes the old one.
 
@@ -1064,6 +1253,8 @@ To remove every sysctl for a scope, use `scheduler-k3s:node-sysctls:clear`.
 dokku scheduler-k3s:node-sysctls:clear --global
 dokku scheduler-k3s:node-sysctls:clear --profile edge-workers
 ```
+
+`node-sysctls:set` and `node-sysctls:clear` hold the [cluster lock](#resuming-and-recovering-an-upgrade) and, when the cluster can be reached, are refused while an [upgrade Job](#upgrading-k3s) is running, in both cases before the stored sysctls are changed. When the cluster cannot be reached, such as before `scheduler-k3s:initialize` runs, only the stored sysctls are changed, and the sysctls helm releases are left as they are for the rest of the command even if the cluster becomes reachable. When a kubeconfig exists, the command then logs a warning, and the change is applied by re-running the command or running `scheduler-k3s:ensure-charts` once the cluster can be reached. A sysctls helm release left in a `pending-install`, `pending-upgrade`, `pending-rollback` or `uninstalling` state, such as by an interrupted command, fails the command with the `helm rollback` or `helm uninstall` command that clears it when its scope still has sysctls. A scope left with no sysctls, such as after `node-sysctls:clear` or after `node-sysctls:set` unsets its last sysctl, has its release uninstalled instead, which clears the pending state, so the command succeeds. `scheduler-k3s:ensure-charts` and `scheduler-k3s:upgrade` check the releases of every scope that has sysctls before they change anything, and fail with the same command.
 
 Clearing a scope removes its DaemonSet. As with clearing a single sysctl, the values it last wrote stay in place on affected nodes until they reboot.
 
@@ -1112,15 +1303,13 @@ dokku scheduler-k3s:node-sysctls:report --stored --profile edge-workers --format
 {"edge-workers":{"vm.swappiness":"60"}}
 ```
 
-The DaemonSet pulls `busybox` and `registry.k8s.io/pause` by default. On an air-gapped cluster or one behind a registry mirror, point them elsewhere:
+The DaemonSet pulls `busybox` by default. On an air-gapped cluster or one behind a registry mirror, point it elsewhere:
 
 ```shell
 dokku scheduler-k3s:set --global node-sysctls-image registry.internal/busybox:1.36
 ```
 
-```shell
-dokku scheduler-k3s:set --global node-sysctls-pause-image registry.internal/pause:3.9
-```
+The `node-sysctls-pause-image` property is deprecated and ignored, as the DaemonSet no longer runs a pause container.
 
 ### Integrating Kustomize
 
@@ -1201,6 +1390,15 @@ dokku scheduler-k3s:set --global kubeconfig-path
 
 The default value for the `kubeconfig-path` is the k3s kubeconfig located at `/etc/rancher/k3s/k3s.yaml`.
 
+The system-upgrade-controller manifests are only applied by `scheduler-k3s:initialize`, `scheduler-k3s:ensure-charts` and `scheduler-k3s:upgrade` when every node in the cluster runs k3s, so it is not installed on external clusters such as EKS or GKE. A system-upgrade-controller installed on an external cluster by an earlier Dokku release is left in place. It can be removed by deleting its manifests:
+
+```shell
+kubectl delete -f https://github.com/rancher/system-upgrade-controller/releases/download/v0.21.1/system-upgrade-controller.yaml
+kubectl delete -f https://github.com/rancher/system-upgrade-controller/releases/download/v0.21.1/crd.yaml
+```
+
+`scheduler-k3s:upgrade` refuses to run against an external cluster, whether it runs k3s or not, as Dokku does not manage its nodes. Upgrade external clusters with their own tooling, then run `scheduler-k3s:ensure-charts` to move the charts to the newest versions the cluster supports.
+
 ### Customizing the Kubernetes context
 
 When interacting with a custom Kubeconfig, the `kube-context` property can be set to specify a specific context within the kubeconfig to use. This property is available only at the global leve.
@@ -1226,11 +1424,11 @@ dokku scheduler-k3s:charts:set cert-manager.replicaCount 2
 ```
 
 > [!NOTE]
-> Properties follow dot-notation, and are expanded according to Helm's internal logic. See the [Helm documentation](https://helm.sh/docs/helm/helm_install/#helm-install) for `helm install` for further details.
+> Property names follow dot-notation, as with `helm install --set`: each `.` separates a level of the chart's values, `\.` escapes a dot that is part of a key (such as `podAnnotations.example\.com/key`), and a key may end in a list index such as `tolerations[0].key`. Values are not parsed with Helm's `--set` syntax. The values `true`, `false` and `null` (in any case), `0` and integers that do not start with `0` are typed, a value wrapped entirely in double quotes is unquoted and kept a string (so `"9090"` stays a string), and every other value is kept verbatim as a string, including commas, braces, backslashes, JSON and decimal numbers such as `1.10`. Overrides are applied in sorted order, and setting both a key and one of its children, such as `controller` and `controller.replicas`, fails the command, as does setting the same key as both a map and a list, such as `tolerations.key` and `tolerations[0]`.
 
 Chart overrides are values passed to a chart, not the version of the chart itself. Dokku pins the version of every chart it manages, and those versions are not user-configurable. The pinned versions are tracked in [`plugins/scheduler-k3s/dependencies.json`](https://github.com/dokku/dokku/blob/master/plugins/scheduler-k3s/dependencies.json), along with the Kubernetes versions each one is installed on.
 
-Each chart is installed at the newest version that supports the lowest Kubernetes version running on any node in the cluster. When the pinned version requires a newer Kubernetes release than the cluster runs, Dokku installs an older version of the chart from the list of fallbacks in `dependencies.json` and logs a warning naming the Kubernetes version the pinned version requires. Upgrading k3s on every node and running `scheduler-k3s:ensure-charts` again moves the chart to the pinned version.
+Each chart is installed at the newest version that supports the lowest Kubernetes version running on any node in the cluster. When the pinned version requires a newer Kubernetes release than the cluster runs, Dokku installs an older version of the chart from the list of fallbacks in `dependencies.json` and logs a warning naming the Kubernetes version the pinned version requires. Running [`scheduler-k3s:upgrade`](#upgrading-k3s), which upgrades k3s on every node and then the charts, moves the chart to the pinned version.
 
 When no known version of a chart supports the cluster's Kubernetes version:
 
@@ -1239,9 +1437,21 @@ When no known version of a chart supports the cluster's Kubernetes version:
 
 Some chart upgrades step through intermediate versions (see [Chart upgrade callbacks](#chart-upgrade-callbacks)). Each intermediate version must also support the cluster's Kubernetes version, and the command fails before changing the cluster when one does not.
 
-The `scheduler-k3s:ensure-charts` command upgrades an installed release that is older than the selected version. A release that is newer than the selected version, such as one installed by hand, is left in place unless the chart is forced with `--force` or `--charts`, in which case it is reinstalled at the selected version.
+The `scheduler-k3s:ensure-charts` command upgrades an installed release that is older than the selected version. A release that is newer than the selected version, such as one installed by hand, is left in place unless the chart is forced with `--force` or `--charts`. A forced chart whose installed version is newer than the selected version is reinstalled at its installed version when that version supports the cluster's Kubernetes version, and fails the command before any chart is changed when it does not. Pass `--allow-downgrade` along with `--force` or `--charts` to reinstall such a chart at the selected version instead. Every chart named with `--charts` must be a chart Dokku manages, and an unknown name fails the command before anything is changed:
 
-Property names may contain `/` (e.g. for Kubernetes-style annotation keys such as `service.annotations.prometheus.io/scrape`) and values may span multiple lines; both are preserved verbatim.
+```shell
+dokku scheduler-k3s:ensure-charts --charts traefik --allow-downgrade
+```
+
+A release counts as installed only when it has a deployed revision. When the newest revision of a release failed, such as after a timed out upgrade, the chart is upgraded from its last deployed version and reinstalled even when that version is the selected version, so re-running `scheduler-k3s:ensure-charts` resumes a run that stopped partway through. A failed `helm rollback` leaves no deployed revision, as it marks the last working revision `superseded` and the rollback itself `failed`. When the newest revision failed and none is deployed, the newest `superseded` revision counts as the deployed one, so the chart stays installed and is upgraded from that version.
+
+An enabled chart whose deployed revision has no stored chart metadata, so that its installed chart version is unknown, stops the command before any chart is changed, as the upgrade hooks the chart needs depend on the version it is upgraded from. Passing `--force` or `--charts` does not get past this. The error names the release and namespace. Roll the release back to a revision whose chart version is known with `helm -n <namespace> history <release>` and `helm -n <namespace> rollback <release> <revision>`, or, if no revision has one, uninstall the release with `helm -n <namespace> uninstall <release>`, which removes its resources, and re-run the command.
+
+Before any chart is changed, the command also loads every chart version it will install and checks the merged chart values, including chart overrides, against the schema the chart ships, so a value the chart rejects fails the command before anything is installed.
+
+A release left in a `pending-install`, `pending-upgrade`, `pending-rollback` or `uninstalling` state, for example by a helm operation that was interrupted, stops the command before any chart is changed when the chart is to be installed or upgraded, as helm refuses to upgrade it. The error names the command that clears it: `helm -n <namespace> rollback <release>` for a pending upgrade or rollback, and `helm -n <namespace> uninstall <release>` for a pending install or an interrupted uninstall. Only run it when no other helm operation is running against the release. When an enabled chart left pending is not installed in this run, such as one already at its selected version, the command logs a warning naming the same command and continues. The ingress chart that the `ingress-class` property does not select is not checked, as it is never upgraded. The helm release of a [node sysctls](#non-namespaced-sysctls) scope that still has sysctls, left in one of these states, also stops the command before any chart is changed, as the command applies the node sysctls after the charts. The `scheduler-k3s:charts:report` command shows the status of each chart's newest release revision, which can be used to find a stuck release.
+
+Property names may contain `/` (e.g. for Kubernetes-style annotation keys such as `service.annotations.prometheus\.io/scrape`, where the dot in the annotation key is escaped) and values may span multiple lines; both are preserved verbatim.
 
 To unset a chart property, omit the value from the `scheduler-k3s:charts:set` call:
 
@@ -1289,7 +1499,9 @@ Any other chart that Dokku manages can be disabled with `scheduler-k3s:charts:di
 dokku scheduler-k3s:charts:disable longhorn
 ```
 
-The `traefik` and `ingress-nginx` charts cannot be enabled or disabled, as the [ingress class](#initializing-a-cluster) decides which of the two is installed.
+The `traefik` and `ingress-nginx` charts cannot be enabled or disabled, as the [ingress class](#initializing-a-cluster) decides which of the two is installed. When the `ingress-class` property is changed on an existing cluster, `scheduler-k3s:ensure-charts` uninstalls the controller that is no longer selected right before it installs the selected one, and waits until the old controller's `LoadBalancer` services are gone so the two do not contend for ports 80 and 443. When the selected controller is already installed at its selected version, such as after a run that stopped partway through, the controller that is no longer selected is still uninstalled. Apps must then be redeployed to pick up the new ingress class.
+
+The `keda-add-ons-http` chart requires the `keda` chart. When `keda-add-ons-http` would be installed or upgraded while `keda` is disabled, or while `keda` is neither installed nor being installed in the same run, `scheduler-k3s:ensure-charts` fails before any chart is changed. The error says whether `keda` is disabled or is enabled but not installed in this run, and is left out when `keda` itself fails to be planned, as that error is already shown. Disabling `keda` with `scheduler-k3s:charts:disable` logs a warning naming the charts that require it, which should be disabled as well.
 
 A chart that has not been explicitly enabled or disabled is managed when it is already installed on the cluster. Clusters created before Longhorn became optional therefore continue to receive Longhorn upgrades. A chart that is neither explicitly configured nor installed uses its default, which is enabled for every chart except `longhorn`.
 
@@ -1298,7 +1510,7 @@ Disabling a chart does not uninstall it. Dokku stops upgrading the release and l
 > [!WARNING]
 > Uninstalling Longhorn deletes the volumes it manages, along with any data stored in them.
 
-The `scheduler-k3s:charts:report` command shows whether each chart is enabled and where that state comes from: `property` when it was explicitly set, `installed` when the release already exists, and `default` otherwise. The explicitly set value is also exposed as the `--scheduler-k3s-global-chart-enabled.<chart-name>` key of `scheduler-k3s:report --global`.
+The `scheduler-k3s:charts:report` command shows whether each chart is enabled and where that state comes from: `property` when it was explicitly set, `installed` when the release already exists, and `default` otherwise. The ingress chart that the `ingress-class` property does not select is shown as disabled, with the source `ingress-class`. The `Chart release status` field shows the status of the newest revision of the chart's helm release, such as `deployed`, `failed` or `pending-upgrade`, and is empty when the release does not exist or the cluster cannot be reached. The explicitly set value is also exposed as the `--scheduler-k3s-global-chart-enabled.<chart-name>` key of `scheduler-k3s:report --global`.
 
 #### Replacing the entire chart override set
 
@@ -1350,7 +1562,11 @@ dokku storage:wait demo-data
 git push dokku master
 ```
 
-For a hostPath-backed PV (no StorageClass), pass `<path>` as the second positional argument and omit `--storage-class-name`. The plugin renders both the PV and the PVC into the entry's helm release. The `--reclaim-policy` flag (`Retain` or `Delete`) controls whether the underlying PV survives `storage:destroy`. Annotations and labels set via `storage:annotations:set` and `storage:labels:set` propagate to both the PVC and the PV so backup tools (Velero, Longhorn snapshots) can find them.
+For a hostPath-backed PV (no StorageClass), pass `<path>` as the second positional argument and omit `--storage-class-name`. The plugin renders both the PV and the PVC into the entry's helm release. The `--reclaim-policy` flag (`Retain` or `Delete`) controls whether the underlying PV survives `storage:destroy`. When the entry's helm release is left in a `pending-install`, `pending-upgrade`, `pending-rollback` or `uninstalling` state, such as by an interrupted command, the storage command fails with the `helm rollback` or `helm uninstall` command that clears it. Annotations and labels set via `storage:annotations:set` and `storage:labels:set` propagate to both the PVC and the PV so backup tools (Velero, Longhorn snapshots) can find them.
+
+A hostPath directory only exists on one node, so after a successful deploy Dokku pins each unpinned `ReadWriteOnce` or `ReadWriteOncePod` hostPath PV the app mounts to the node its running pods use, by adding a required node affinity on `kubernetes.io/hostname`. Later pods mounting the PV, such as those moved by a node drain, are then scheduled on that node only. Pods that are terminating, such as those replaced by the deploy, and pods started by `storage:exec` are not counted. When the pods mounting the PV run on several nodes, the data is already split between them, and when no pod mounting it is running, the PV is left unpinned with a warning. The node affinity of a PV cannot be changed once set: to move the data to another node, copy it there and recreate the storage entry. A `ReadWriteMany` or `ReadOnlyMany` hostPath PV is never pinned, as its path is expected to be shared between nodes, such as a network mount present on every node.
+
+`storage:exec` runs its command in a temporary pod that mounts the PVC, and deletes the pod when the command exits or Dokku receives `SIGINT`, `SIGTERM` or `SIGHUP`. Sessions are limited to 24 hours, after which Kubernetes stops the pod, so a pod left behind by a killed Dokku process does not hold the PVC forever. The stopped pod is kept until Kubernetes garbage collects it or the next `storage:exec` of the same entry deletes it.
 
 `storage:mount --process-type <proc>` scopes a volume to a single process type, so only that deployment's pods mount the PVC; a mount left in the default `_default_` scope is mounted by every deployment. Cron jobs are keyed by a generated cron ID rather than a Procfile process type, so they mount default-scoped volumes only. Only deploy-phase attachments are mounted on k3s - `--phase run` has no effect here.
 
@@ -1375,16 +1591,20 @@ Before a deploy installs anything, Dokku checks that the cluster serves every co
 
 These checks look at what the cluster serves rather than at the charts Dokku installed, so components installed by other means also satisfy them.
 
+A deploy also fails before anything is installed when the app's helm release is left in a `pending-install`, `pending-upgrade`, `pending-rollback` or `uninstalling` state, such as by a deploy that was interrupted. The error names the command that clears it: `helm -n <namespace> rollback <app>` for a pending upgrade or rollback, and `helm -n <namespace> uninstall <app>` for a pending install or an interrupted uninstall. Only run it when no other deploy of the app is running.
+
+A deploy also fails while [`scheduler-k3s:upgrade`](#upgrading-k3s) has an upgrade Job that has not finished, as the Kubernetes API server restarts while k3s is upgraded. Deploy after the upgrade finishes.
+
 ### Chart upgrade callbacks
 
 Some chart version transitions require side-effects that a plain `helm upgrade` cannot perform. For example, the upgrade of `keda-add-ons-http` to `0.12.2` introduces breaking changes to deployment selectors, which are immutable in Kubernetes; the chart-managed deployments must be deleted before the upgrade can proceed.
 
-Dokku handles these cases internally by registering version-targeted pre-upgrade and post-upgrade callbacks against affected charts. When `scheduler-k3s:ensure-charts` runs, the installed chart version is compared against the registered callbacks: any whose target version is greater than the currently installed version and at most the configured chart version are executed in ascending semver order, each bracketed around an upgrade to that intermediate version. A final upgrade to the configured chart version then completes the run.
+Dokku handles these cases internally by registering version-targeted pre-upgrade and post-upgrade callbacks against affected charts. When `scheduler-k3s:ensure-charts` runs, the deployed chart version is compared against the registered callbacks: any whose target version is greater than the currently deployed version and at most the selected chart version are executed in ascending semver order, each bracketed around an upgrade to that intermediate version. A final upgrade to the selected chart version then completes the run.
 
 Dokku uses callbacks for the following upgrades:
 
-- `cert-manager` is upgraded one minor release at a time, as cert-manager does not support skipping minor releases. Releases before `v1.15` are installed with the `installCRDs` value in place of `crds.enabled`.
-- `longhorn` is upgraded one minor release at a time, as Longhorn does not support skipping minor releases. After each upgrade, Dokku waits up to 15 minutes for Longhorn to report that it runs the new version. Before the upgrade to `1.10`, which removes the `v1beta1` Longhorn API, Dokku checks that every Longhorn CRD stores `v1beta2` objects only, and stops with a link to the Longhorn migration steps when one does not. After the upgrade to `1.12`, Dokku recreates the Longhorn admission webhooks when their certificate authority uses an elliptic curve key, which Longhorn `1.12` cannot load.
+- `cert-manager` is upgraded one minor release at a time, as cert-manager does not support skipping minor releases. Releases before `v1.15` are installed with the `installCRDs` value in place of `crds.enabled`. The `installCRDs` value follows a `crds.enabled` chart override when one is set, an explicit `installCRDs` chart override is kept, and it otherwise defaults to `true`.
+- `longhorn` is upgraded one minor release at a time, as Longhorn does not support skipping minor releases. After each upgrade, Dokku waits up to 15 minutes for Longhorn to report that it runs the new version. Before the upgrade to `1.10`, which removes the `v1beta1` Longhorn API, Dokku checks that every Longhorn CRD stores `v1beta2` objects only, and stops with a link to the Longhorn migration steps when one does not. When the installed Longhorn is already at `1.9.2` or later, this check runs before any chart is changed. After the upgrade to `1.12`, Dokku recreates the Longhorn admission webhooks when their certificate authority uses an elliptic curve key, which Longhorn `1.12` cannot load.
 - `traefik` is upgraded from Traefik v2 to Traefik v3 in a single step. Its CRDs are applied before every upgrade, and the wildcard rules of existing Dokku-managed `IngressRoute` resources are rewritten to the Traefik v3 syntax after the upgrade.
 - `system-upgrade-controller` releases after `v0.13` no longer grant their service account `cluster-admin`. As the role of a `ClusterRoleBinding` cannot be changed, Dokku deletes the `system-upgrade` binding before applying the new manifest when it still grants `cluster-admin`.
 
@@ -1397,7 +1617,7 @@ Helm creates the CRDs shipped with a chart when the chart is first installed, bu
 
 The manifests applied by `scheduler-k3s:initialize` and `scheduler-k3s:ensure-charts` may also have callbacks that run before they are applied, for changes `kubectl apply` cannot make, such as replacing a resource whose fields are immutable.
 
-These callbacks are not user-configurable. Failures during a callback or its surrounding upgrade abort the run, and a subsequent `scheduler-k3s:ensure-charts` resumes from the current state.
+These callbacks are not user-configurable. Failures during a callback or its surrounding upgrade abort the run, and a subsequent `scheduler-k3s:ensure-charts` resumes from the current state. Post-upgrade callbacks are recorded before the upgrade they follow, and a callback that did not succeed, such as one that failed after its upgrade completed, is retried by the next `scheduler-k3s:ensure-charts` run before any chart is installed. Checks that would otherwise run before any chart is changed, such as the Longhorn CRD check, run right after that retry for a chart that has one, as the retried callback may be what they depend on. The callbacks of a chart that is disabled, or that the `ingress-class` property does not select, are kept without being retried, and a warning names them on every run. They are retried once the chart is enabled again. Pass `--charts <chart>` to `scheduler-k3s:ensure-charts` to drop the recorded callbacks of that chart, such as one that keeps failing, without running them. `--force` drops the recorded callbacks of disabled and unselected charts, and still retries those of every other chart.
 
 ## Scheduler Interface
 
@@ -1417,6 +1637,7 @@ This plugin implements various functionality through `plugn` triggers to integra
         - `--privileged`
         - `--sysctl` (namespaced sysctls only, see [Setting kernel sysctls](#setting-kernel-sysctls))
 - `cron`
+    - A cron task pod evicted or preempted, such as during a node drain, is replaced instead of failing the run. A run that cannot start within 5 minutes of its schedule, such as while the controller manager restarts, is skipped.
 - `enter`
 - `deploy`
 - healthchecks
@@ -1434,6 +1655,7 @@ This plugin implements various functionality through `plugn` triggers to integra
 - `run`
     - The `scheduler-post-run` trigger is not always triggered
 - `run:detached`
+    - A pod evicted or preempted, such as during a node drain, is replaced, running the command again. Attached runs are not retried.
 - `run:list`
 
 ### Unimplemented command functionality
@@ -1519,9 +1741,15 @@ If unspecified for any task, the default reservation will be `.1` CPU and `128Mi
 | `namespace` | app + global | `default` | `--scheduler-k3s-namespace`, `--scheduler-k3s-global-namespace`, `--scheduler-k3s-computed-namespace` | Kubernetes namespace into which the app's resources are installed. See the warning in [Changing deployment settings](#changing-deployment-settings) before changing it |
 | `network-interface` | global only | `eth0` | `--scheduler-k3s-global-network-interface`, `--scheduler-k3s-computed-network-interface` | Host network interface used by k3s |
 | `node-sysctls-image` | global only | `busybox:1.36` | `--scheduler-k3s-global-node-sysctls-image`, `--scheduler-k3s-computed-node-sysctls-image` | Image used to apply node-level sysctls, override for air-gapped clusters |
-| `node-sysctls-pause-image` | global only | `registry.k8s.io/pause:3.9` | `--scheduler-k3s-global-node-sysctls-pause-image`, `--scheduler-k3s-computed-node-sysctls-pause-image` | Image keeping the node sysctls daemonset pods running |
+| `node-sysctls-pause-image` | global only | `registry.k8s.io/pause:3.9` | `--scheduler-k3s-global-node-sysctls-pause-image`, `--scheduler-k3s-computed-node-sysctls-pause-image` | Deprecated and ignored, the node sysctls daemonset no longer runs a pause container |
 | `rollback-on-failure` | app + global | `false` | `--scheduler-k3s-rollback-on-failure`, `--scheduler-k3s-global-rollback-on-failure`, `--scheduler-k3s-computed-rollback-on-failure` | When `true`, helm rolls back the release if a deploy fails |
 | `shm-size` | app + global | none | `--scheduler-k3s-shm-size`, `--scheduler-k3s-global-shm-size`, `--scheduler-k3s-computed-shm-size` | `/dev/shm` size override applied to app containers |
+| `upgrade-concurrency` | global only | `1` | `--scheduler-k3s-global-upgrade-concurrency`, `--scheduler-k3s-computed-upgrade-concurrency` | Number of agent nodes `scheduler-k3s:upgrade` upgrades at once. Server nodes are always upgraded one at a time |
+| `upgrade-drain` | global only | `false` | `--scheduler-k3s-global-upgrade-drain`, `--scheduler-k3s-computed-upgrade-drain` | When `true`, `scheduler-k3s:upgrade` drains each node before upgrading it, rather than only cordoning it |
+| `upgrade-window-days` | global only | none | `--scheduler-k3s-global-upgrade-window-days`, `--scheduler-k3s-computed-upgrade-window-days` | Comma-separated days on which `scheduler-k3s:upgrade` may upgrade nodes, as `0`-`6` or day names such as `mon` or `monday` |
+| `upgrade-window-end-time` | global only | none | `--scheduler-k3s-global-upgrade-window-end-time`, `--scheduler-k3s-computed-upgrade-window-end-time` | End of the upgrade window, in `HH:MM` format |
+| `upgrade-window-start-time` | global only | none | `--scheduler-k3s-global-upgrade-window-start-time`, `--scheduler-k3s-computed-upgrade-window-start-time` | Start of the upgrade window, in `HH:MM` format |
+| `upgrade-window-time-zone` | global only | none (UTC) | `--scheduler-k3s-global-upgrade-window-time-zone`, `--scheduler-k3s-computed-upgrade-window-time-zone` | Time zone of the upgrade window, such as `Europe/Paris` |
 | `token` | global only | none | `--scheduler-k3s-global-token` (masked as `*******` in default stdout output; the raw value is returned when queried via `--format json` or when this flag is requested explicitly) | Cluster join token used by `scheduler-k3s:cluster-add` |
 | `chart-enabled.<chart-name>` | global only | none | `--scheduler-k3s-global-chart-enabled.<chart-name>` (dynamic per chart) | Whether the chart named `<chart-name>` is installed and upgraded. Manage this via the `scheduler-k3s:charts:enable` and `scheduler-k3s:charts:disable` commands. |
 | `chart.<chart-name>.<property>` | global only | none | `--scheduler-k3s-global-chart.<chart-name>.<property>` (dynamic per chart/property) | Override a value injected into the helm chart named `<chart-name>` (one row per chart/property pair). Manage these via the dedicated `scheduler-k3s:charts:set` / `scheduler-k3s:charts:report` commands; the `scheduler-k3s:set`/`scheduler-k3s:report` form is deprecated. |

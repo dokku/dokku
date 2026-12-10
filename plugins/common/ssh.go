@@ -72,10 +72,15 @@ func CallSshCommandWithContext(ctx context.Context, input SshCommandInput) (SshR
 		syscall.SIGINT,
 		syscall.SIGQUIT,
 		syscall.SIGTERM)
+	defer signal.Stop(signals)
 	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	go func() {
-		<-signals
-		cancel()
+		select {
+		case <-signals:
+			cancel()
+		case <-ctx.Done():
+		}
 	}()
 
 	// hack: colors do not work natively with io.MultiWriter
@@ -161,10 +166,10 @@ func CallSshCommandWithContext(ctx context.Context, input SshCommandInput) (SshR
 		cmd.StreamStdio = true
 	}
 	if input.StreamStdout {
-		cmd.StdOutWriter = os.Stdout
+		cmd.StdOutWriter = streamStdout()
 	}
 	if input.StreamStderr {
-		cmd.StdErrWriter = os.Stderr
+		cmd.StdErrWriter = streamStderr()
 	}
 
 	res, err := cmd.Execute(ctx)
@@ -369,8 +374,8 @@ func (task SshTask) Execute(ctx context.Context) (SshResult, error) {
 	}
 
 	if task.StreamStdio {
-		stdoutWriters = append(stdoutWriters, os.Stdout)
-		stderrWriters = append(stderrWriters, os.Stderr)
+		stdoutWriters = append(stdoutWriters, streamStdout())
+		stderrWriters = append(stderrWriters, streamStderr())
 	}
 
 	if task.StdOutWriter != nil {
@@ -388,18 +393,71 @@ func (task SshTask) Execute(ctx context.Context) (SshResult, error) {
 		return SshResult{}, startErr
 	}
 
-	exitCode := 0
-	execErr := cmd.Wait()
-	if execErr != nil {
-		if exitError, ok := execErr.(*exec.ExitError); ok {
-			exitCode = exitError.ExitCode()
-		}
-	}
+	waitErr := waitSshCommand(ctx, cmd.Wait, func() {
+		_ = cmd.Signal(ssh.SIGINT)
+		_ = cmd.Session.Close()
+		_ = client.Close()
+	})
+	exitCode, err := sshExitCode(waitErr, ctx.Err())
 
 	return SshResult{
 		Stdout:    stdoutBuff.String(),
 		Stderr:    stderrBuff.String(),
 		ExitCode:  exitCode,
 		Cancelled: ctx.Err() == context.Canceled,
-	}, ctx.Err()
+	}, err
+}
+
+// waitSshCommand waits for a remote command. goph does not stop a started
+// command when its context is done, so when the context is done first,
+// interrupt is called to signal the command and close its connection, which
+// makes wait return
+func waitSshCommand(ctx context.Context, wait func() error, interrupt func()) error {
+	done := make(chan error, 1)
+	go func() {
+		done <- wait()
+	}()
+
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		interrupt()
+		return <-done
+	}
+}
+
+// sshExitStatus is satisfied by *ssh.ExitError
+type sshExitStatus interface {
+	ExitStatus() int
+}
+
+// sshExitCode maps the error returned when waiting on a remote command to an exit code.
+// A context error always takes precedence over the wait error, a remote exit status
+// becomes the exit code, a session closed without an exit status maps to 255, and any
+// other error is returned as is
+func sshExitCode(waitErr error, ctxErr error) (int, error) {
+	if waitErr == nil {
+		return 0, ctxErr
+	}
+
+	exitCode := 0
+	var statusErr sshExitStatus
+	var missingErr *ssh.ExitMissingError
+	var execErr *exec.ExitError
+	switch {
+	case errors.As(waitErr, &statusErr):
+		exitCode = statusErr.ExitStatus()
+	case errors.As(waitErr, &missingErr):
+		exitCode = 255
+	case errors.As(waitErr, &execErr):
+		exitCode = execErr.ExitCode()
+	default:
+		if ctxErr != nil {
+			return 0, ctxErr
+		}
+		return 0, waitErr
+	}
+
+	return exitCode, ctxErr
 }

@@ -1,13 +1,23 @@
 package scheduler_k3s
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os/exec"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dokku/dokku/plugins/common"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 	utilexec "k8s.io/client-go/util/exec"
 )
 
@@ -173,6 +183,291 @@ func TestInitializeInstallerArgs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func countArgPair(args []string, flag string, value string) int {
+	count := 0
+	for i := 0; i < len(args)-1; i++ {
+		if args[i] == flag && args[i+1] == value {
+			count++
+		}
+	}
+	return count
+}
+
+func TestInstallerArgsDisableBundledComponents(t *testing.T) {
+	cases := map[string][]string{
+		"initialize traefik": initializeInstallerArgs(InitializeInstallerArgsInput{IngressClass: "traefik", NodeName: "n", Token: "t"}),
+		"initialize nginx":   initializeInstallerArgs(InitializeInstallerArgsInput{IngressClass: "nginx", NodeName: "n", Token: "t"}),
+		"join server":        joinInstallerArgs(JoinInstallerArgsInput{Role: "server", NodeName: "n", ServerIP: "10.0.0.1", Token: "t"}),
+		"join worker":        joinInstallerArgs(JoinInstallerArgsInput{Role: "worker", NodeName: "n", ServerIP: "10.0.0.1", Token: "t"}),
+	}
+
+	for name, args := range cases {
+		t.Run(name, func(t *testing.T) {
+			for _, component := range []string{"traefik", "local-storage"} {
+				if got := countArgPair(args, "--disable", component); got != 1 {
+					t.Errorf("--disable %s appears %d times, want 1, got %v", component, got, args)
+				}
+			}
+		})
+	}
+}
+
+// shellWords runs words through sh as one command line, as the remote shell
+// runs an ssh command, and returns the arguments sh passes on
+func shellWords(t *testing.T, words []string) []string {
+	t.Helper()
+	dir := t.TempDir()
+	output, err := exec.Command("sh", "-c", "cd "+dir+" && printf '%s\\0' "+strings.Join(words, " ")).Output()
+	if err != nil {
+		t.Fatalf("sh failed: %v", err)
+	}
+	parts := strings.Split(string(output), "\x00")
+	return parts[:len(parts)-1]
+}
+
+func TestShellQuote(t *testing.T) {
+	values := []string{
+		"plain",
+		"",
+		"eviction-hard=memory.available<200Mi",
+		"a b",
+		"it's",
+		"'''",
+		"$(touch pwned) `id` $HOME",
+		"semi;colon|pipe&amp>out",
+		`back\slash`,
+		"new\nline",
+	}
+	for _, value := range values {
+		got := shellWords(t, []string{shellQuote(value)})
+		if len(got) != 1 || got[0] != value {
+			t.Errorf("shellQuote(%q) is read by sh as %q", value, got)
+		}
+	}
+}
+
+func TestClusterAddInstallerArgs(t *testing.T) {
+	input := JoinInstallerArgsInput{
+		KubeletArgs: []string{"protect-kernel-defaults=true", "eviction-hard=memory.available<200Mi"},
+		NodeName:    "ip-10-0-0-2-abcde",
+		Role:        "worker",
+		ServerIP:    "10.0.0.1",
+		Token:       "token",
+	}
+	want := joinInstallerArgs(input)
+	got := shellWords(t, clusterAddInstallerArgs(input))
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("sh reads the installer arguments as %q, want %q", got, want)
+	}
+}
+
+func TestJoinInstallerArgs(t *testing.T) {
+	t.Run("server", func(t *testing.T) {
+		args := joinInstallerArgs(JoinInstallerArgsInput{
+			KubeletArgs:     []string{"max-pods=150"},
+			NodeName:        "ip-10-0-0-2-abc",
+			Role:            "server",
+			ServerIP:        "10.0.0.1",
+			TaintScheduling: true,
+			Token:           "sometoken",
+		})
+
+		if args[0] != "server" {
+			t.Errorf("first arg = %q, want server, got %v", args[0], args)
+		}
+		for _, pair := range [][2]string{
+			{"--server", "https://10.0.0.1:6443"},
+			{"--node-name", "ip-10-0-0-2-abc"},
+			{"--token", "sometoken"},
+			{"--write-kubeconfig-mode", "0644"},
+			{"--node-taint", "CriticalAddonsOnly=true:NoSchedule"},
+			{"--kubelet-arg", "max-pods=150"},
+		} {
+			if !containsArgPair(args, pair[0], pair[1]) {
+				t.Errorf("missing %q %q, got %v", pair[0], pair[1], args)
+			}
+		}
+		for _, absent := range []string{"--cluster-init", "--disable-apiserver"} {
+			for _, arg := range args {
+				if arg == absent {
+					t.Errorf("unexpectedly contains %q, got %v", absent, args)
+				}
+			}
+		}
+	})
+
+	t.Run("worker", func(t *testing.T) {
+		args := joinInstallerArgs(JoinInstallerArgsInput{
+			NodeName: "ip-10-0-0-3-abc",
+			Role:     "worker",
+			ServerIP: "10.0.0.1",
+			Token:    "sometoken",
+		})
+
+		if args[0] == "server" {
+			t.Errorf("worker args start with server: %v", args)
+		}
+		for _, flag := range []string{"--disable-etcd", "--disable-apiserver", "--disable-controller-manager", "--disable-scheduler"} {
+			found := false
+			for _, arg := range args {
+				if arg == flag {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("missing %q, got %v", flag, args)
+			}
+		}
+		for _, absent := range []string{"--write-kubeconfig-mode", "--node-taint"} {
+			for _, arg := range args {
+				if arg == absent {
+					t.Errorf("unexpectedly contains %q, got %v", absent, args)
+				}
+			}
+		}
+	})
+}
+
+func TestKubernetesNodeToNodeRoles(t *testing.T) {
+	node := corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "worker-0",
+			Labels: map[string]string{
+				"node-role.kubernetes.io/worker": "worker",
+				"node-role.kubernetes.io/etcd":   "",
+				NodeProfileLabel:                 "edge",
+			},
+			Annotations: map[string]string{
+				InsecureAllowUnknownHostsAnnotation: "false",
+			},
+		},
+	}
+
+	got := kubernetesNodeToNode(node)
+	if !reflect.DeepEqual(got.Roles, []string{"worker"}) {
+		t.Errorf("Roles = %v, want [worker]", got.Roles)
+	}
+	if got.Labels[NodeProfileLabel] != "edge" {
+		t.Errorf("Labels not carried over: %v", got.Labels)
+	}
+	if got.Annotations[InsecureAllowUnknownHostsAnnotation] != "false" {
+		t.Errorf("Annotations not carried over: %v", got.Annotations)
+	}
+}
+
+func TestResolveAllowUnknownHosts(t *testing.T) {
+	setupReportTest(t)
+	strict, err := json.Marshal(NodeProfile{Name: "strict", AllowUknownHosts: false})
+	if err != nil {
+		t.Fatalf("json.Marshal: %v", err)
+	}
+	if err := common.PropertyWrite("scheduler-k3s", "--global", "node-profile-strict.json", string(strict)); err != nil {
+		t.Fatalf("PropertyWrite: %v", err)
+	}
+
+	cases := []struct {
+		name string
+		flag bool
+		node Node
+		want bool
+	}{
+		{
+			name: "flag wins over a false annotation",
+			flag: true,
+			node: Node{Annotations: map[string]string{InsecureAllowUnknownHostsAnnotation: "false"}},
+			want: true,
+		},
+		{
+			name: "annotation false",
+			node: Node{Annotations: map[string]string{InsecureAllowUnknownHostsAnnotation: "false"}, Labels: map[string]string{NodeProfileLabel: "relaxed"}},
+			want: false,
+		},
+		{
+			name: "annotation true",
+			node: Node{Annotations: map[string]string{InsecureAllowUnknownHostsAnnotation: "true"}, Labels: map[string]string{NodeProfileLabel: "strict"}},
+			want: true,
+		},
+		{
+			name: "node added before the annotation existed ignores its profile setting",
+			node: Node{Labels: map[string]string{NodeProfileLabel: "strict"}},
+			want: true,
+		},
+		{
+			name: "node added before the annotation existed",
+			node: Node{},
+			want: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := resolveAllowUnknownHosts(tc.flag, tc.node); got != tc.want {
+				t.Errorf("resolveAllowUnknownHosts() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWaitForNodeToExist(t *testing.T) {
+	t.Run("list errors are retried until the node appears", func(t *testing.T) {
+		client := fake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-a"}})
+		failures := 2
+		client.PrependReactor("list", "nodes", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			if failures > 0 {
+				failures--
+				return true, nil, errors.New("connection refused")
+			}
+			return false, nil, nil
+		})
+
+		nodes, err := waitForNodeToExist(context.Background(), WaitForNodeToExistInput{
+			Clientset:     KubernetesClient{Client: client},
+			NodeName:      "node-a",
+			RetryCount:    5,
+			RetryInterval: time.Millisecond,
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(nodes) != 1 || nodes[0].Name != "node-a" {
+			t.Fatalf("expected node-a, got %v", nodes)
+		}
+	})
+
+	t.Run("a persistent list error is returned", func(t *testing.T) {
+		client := fake.NewSimpleClientset()
+		client.PrependReactor("list", "nodes", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, errors.New("connection refused")
+		})
+
+		_, err := waitForNodeToExist(context.Background(), WaitForNodeToExistInput{
+			Clientset:     KubernetesClient{Client: client},
+			NodeName:      "node-a",
+			RetryCount:    3,
+			RetryInterval: time.Millisecond,
+		})
+		if err == nil || !strings.Contains(err.Error(), "connection refused") {
+			t.Fatalf("expected the list error, got %v", err)
+		}
+	})
+
+	t.Run("a cancelled context stops the wait", func(t *testing.T) {
+		client := fake.NewSimpleClientset()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		_, err := waitForNodeToExist(ctx, WaitForNodeToExistInput{
+			Clientset:     KubernetesClient{Client: client},
+			NodeName:      "node-a",
+			RetryCount:    1000,
+			RetryInterval: time.Hour,
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+	})
 }
 
 func containsArgPair(args []string, flag string, value string) bool {
@@ -810,6 +1105,7 @@ func TestChartInstallDecision(t *testing.T) {
 		wantInstall bool
 		wantReason  string
 		wantErr     string
+		wantVersion string
 		wantWarning bool
 	}{
 		{
@@ -893,8 +1189,51 @@ func TestChartInstallDecision(t *testing.T) {
 			wantReason:  "Force installing chart at 26.0.0",
 		},
 		{
-			name: "force downgrades a release ahead of the target",
+			name: "force reinstalls a release ahead of the target at its version when it supports the cluster",
 			input: ChartInstallDecisionInput{
+				Chart:                         traefik,
+				ForceInstall:                  true,
+				IngressClass:                  "traefik",
+				InstalledKubeVersion:          ">=1.22.0-0",
+				InstalledKubeVersionSatisfied: true,
+				InstalledRevision:             Release{Name: "traefik", Version: "41.6.0"},
+				Target:                        pinned,
+			},
+			wantInstall: true,
+			wantReason:  "Force reinstalling chart at installed version 41.6.0, which is newer than target 26.0.0",
+			wantVersion: "41.6.0",
+		},
+		{
+			name: "force refuses a release ahead of the target that does not support the cluster",
+			input: ChartInstallDecisionInput{
+				Chart:                traefik,
+				ForceChartNames:      []string{"traefik"},
+				IngressClass:         "traefik",
+				InstalledKubeVersion: ">=1.40.0-0",
+				InstalledRevision:    Release{Name: "traefik", Version: "41.6.0"},
+				Target:               pinned,
+			},
+			wantInstall: false,
+			wantErr:     "Chart traefik is installed at 41.6.0, which requires Kubernetes >=1.40.0-0, but the cluster runs v1.36.7+k3s1. Run 'dokku scheduler-k3s:upgrade' to upgrade k3s on every node, or pass --allow-downgrade to install 26.0.0",
+		},
+		{
+			name: "force refusal on an external cluster names generic Kubernetes upgrades",
+			input: ChartInstallDecisionInput{
+				Chart:                traefik,
+				ExternalCluster:      true,
+				ForceChartNames:      []string{"traefik"},
+				IngressClass:         "traefik",
+				InstalledKubeVersion: ">=1.40.0-0",
+				InstalledRevision:    Release{Name: "traefik", Version: "41.6.0"},
+				Target:               pinned,
+			},
+			wantInstall: false,
+			wantErr:     "Chart traefik is installed at 41.6.0, which requires Kubernetes >=1.40.0-0, but the cluster runs v1.36.7+k3s1. Upgrade Kubernetes on every node, or pass --allow-downgrade to install 26.0.0",
+		},
+		{
+			name: "force with allow downgrade moves a release ahead of the target down",
+			input: ChartInstallDecisionInput{
+				AllowDowngrade:    true,
 				Chart:             traefik,
 				ForceInstall:      true,
 				IngressClass:      "traefik",
@@ -902,7 +1241,19 @@ func TestChartInstallDecision(t *testing.T) {
 				Target:            pinned,
 			},
 			wantInstall: true,
-			wantReason:  "Force installing chart at 26.0.0",
+			wantReason:  "Force downgrading chart from 41.6.0 to 26.0.0",
+		},
+		{
+			name: "a release whose newest revision failed is reinstalled at the target",
+			input: ChartInstallDecisionInput{
+				Chart:             traefik,
+				IngressClass:      "traefik",
+				InstalledRevision: installed,
+				LatestFailed:      true,
+				Target:            pinned,
+			},
+			wantInstall: true,
+			wantReason:  "Reinstalling chart at 26.0.0 after a failed helm operation",
 		},
 		{
 			name: "a chart named in the force list is installed",
@@ -1002,6 +1353,54 @@ func TestChartInstallDecision(t *testing.T) {
 			wantInstall: false,
 			wantReason:  "Skipping chart: already installed",
 		},
+		{
+			name: "a release with an unknown chart version is refused",
+			input: ChartInstallDecisionInput{
+				Chart:             traefik,
+				IngressClass:      "traefik",
+				InstalledRevision: Release{Name: "traefik", Namespace: "traefik", Version: ""},
+				Target:            pinned,
+			},
+			wantInstall: false,
+			wantErr:     "Chart traefik is deployed as release traefik in namespace traefik, but its installed chart version is unknown",
+		},
+		{
+			name: "a release with an unknown chart version is refused when every chart is forced",
+			input: ChartInstallDecisionInput{
+				Chart:             traefik,
+				ForceInstall:      true,
+				IngressClass:      "traefik",
+				InstalledRevision: Release{Name: "traefik", Namespace: "traefik", Version: ""},
+				Target:            pinned,
+			},
+			wantInstall: false,
+			wantErr:     "Passing --force or --charts does not get past this",
+		},
+		{
+			name: "a release with an unknown chart version is refused when named with --charts",
+			input: ChartInstallDecisionInput{
+				AllowDowngrade:    true,
+				Chart:             traefik,
+				ForceChartNames:   []string{"traefik"},
+				IngressClass:      "traefik",
+				InstalledRevision: Release{Name: "traefik", Namespace: "traefik", Version: ""},
+				Target:            pinned,
+			},
+			wantInstall: false,
+			wantErr:     "helm -n traefik rollback traefik <revision>",
+		},
+		{
+			name: "a disabled release with an unknown chart version is skipped",
+			input: ChartInstallDecisionInput{
+				Chart:             traefik,
+				Disabled:          true,
+				IngressClass:      "traefik",
+				InstalledRevision: Release{Name: "traefik", Namespace: "traefik", Version: ""},
+				Target:            pinned,
+			},
+			wantInstall: false,
+			wantReason:  "Skipping chart: disabled",
+		},
 	}
 
 	for _, tc := range cases {
@@ -1025,6 +1424,322 @@ func TestChartInstallDecision(t *testing.T) {
 			if got.Warning != tc.wantWarning {
 				t.Errorf("Warning = %t, want %t", got.Warning, tc.wantWarning)
 			}
+			if got.Version != tc.wantVersion {
+				t.Errorf("Version = %q, want %q", got.Version, tc.wantVersion)
+			}
 		})
 	}
+}
+
+func TestParseOverrideKey(t *testing.T) {
+	cases := []struct {
+		key     string
+		want    []overridePathElement
+		wantErr bool
+	}{
+		{key: "a", want: []overridePathElement{{Key: "a"}}},
+		{key: "a.b.c", want: []overridePathElement{{Key: "a"}, {Key: "b"}, {Key: "c"}}},
+		{
+			key:  `podAnnotations.example\.com/key`,
+			want: []overridePathElement{{Key: "podAnnotations"}, {Key: "example.com/key"}},
+		},
+		{
+			key:  "tolerations[1].key",
+			want: []overridePathElement{{Key: "tolerations"}, {Index: 1, IsIndex: true}, {Key: "key"}},
+		},
+		{
+			key:  "matrix[0][2]",
+			want: []overridePathElement{{Key: "matrix"}, {Index: 0, IsIndex: true}, {Index: 2, IsIndex: true}},
+		},
+		{key: "", wantErr: true},
+		{key: "a..b", wantErr: true},
+		{key: "a.", wantErr: true},
+		{key: "[0]", wantErr: true},
+		{key: "a[x]", wantErr: true},
+		{key: "a[-1]", wantErr: true},
+		{key: "a[0", wantErr: true},
+		{key: "a[0]b", wantErr: true},
+		{key: "a[999999]", wantErr: true},
+		{key: `a\`, wantErr: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.key, func(t *testing.T) {
+			got, err := parseOverrideKey(tc.key)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected an error, got %+v", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("parseOverrideKey(%q) = %+v, want %+v", tc.key, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTypedOverrideValue(t *testing.T) {
+	cases := []struct {
+		value string
+		want  interface{}
+	}{
+		{value: "true", want: true},
+		{value: "FALSE", want: false},
+		{value: "Null", want: nil},
+		{value: "0", want: int64(0)},
+		{value: "42", want: int64(42)},
+		{value: "-3", want: int64(-3)},
+		{value: "007", want: "007"},
+		{value: "1.10", want: "1.10"},
+		{value: "1e3", want: "1e3"},
+		{value: `"9090"`, want: "9090"},
+		{value: `"true"`, want: "true"},
+		{value: `"a" "b"`, want: `"a" "b"`},
+		{value: "a,b,c", want: "a,b,c"},
+		{value: "{a,b}", want: "{a,b}"},
+		{value: `{"key": "value"}`, want: `{"key": "value"}`},
+		{value: `^/api\,v[0-9]+$`, want: `^/api\,v[0-9]+$`},
+		{value: "line one\nline two", want: "line one\nline two"},
+		{value: "", want: ""},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.value, func(t *testing.T) {
+			if got := typedOverrideValue(tc.value); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("typedOverrideValue(%q) = %#v, want %#v", tc.value, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSetOverride(t *testing.T) {
+	values := map[string]interface{}{
+		"controller": map[string]interface{}{"replicas": 1, "kind": "Deployment"},
+		"tolerations": []interface{}{
+			map[string]interface{}{"key": "first"},
+		},
+	}
+
+	if err := setOverride(values, "controller.replicas", "3"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if err := setOverride(values, `podAnnotations.example\.com/key`, "a,b"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if err := setOverride(values, "tolerations[1].key", "second"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if err := setOverride(values, "config", "line one\nline two"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if err := setOverride(values, "[0]", "x"); err == nil {
+		t.Errorf("expected an error for a key starting with a list index")
+	}
+
+	want := map[string]interface{}{
+		"controller":     map[string]interface{}{"replicas": int64(3), "kind": "Deployment"},
+		"podAnnotations": map[string]interface{}{"example.com/key": "a,b"},
+		"tolerations": []interface{}{
+			map[string]interface{}{"key": "first"},
+			map[string]interface{}{"key": "second"},
+		},
+		"config": "line one\nline two",
+	}
+	if !reflect.DeepEqual(values, want) {
+		t.Errorf("values = %#v, want %#v", values, want)
+	}
+}
+
+func TestChartTargetCapped(t *testing.T) {
+	chart := HelmChart{ReleaseName: "traefik", Version: "2.0.0"}
+	cases := []struct {
+		target string
+		want   bool
+	}{
+		{target: "2.0.0", want: false},
+		{target: "1.0.0", want: true},
+		{target: "3.0.0", want: false},
+		{target: "not-a-version", want: false},
+	}
+
+	for _, tc := range cases {
+		if got := chartTargetCapped(chart, ChartTarget{Version: tc.target}); got != tc.want {
+			t.Errorf("chartTargetCapped(%q) = %v, want %v", tc.target, got, tc.want)
+		}
+	}
+}
+
+func TestApplyChartOverrides(t *testing.T) {
+	t.Run("applies keys in sorted order", func(t *testing.T) {
+		values := map[string]interface{}{}
+		err := applyChartOverrides(values, map[string]string{
+			"b.c":      "2",
+			"a":        "x",
+			"list[1]":  "second",
+			"list[0]":  "first",
+			"b.d":      `"007"`,
+			"b.regexp": `^(a|b),c$`,
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		want := map[string]interface{}{
+			"a":    "x",
+			"b":    map[string]interface{}{"c": int64(2), "d": "007", "regexp": `^(a|b),c$`},
+			"list": []interface{}{"first", "second"},
+		}
+		if !reflect.DeepEqual(values, want) {
+			t.Errorf("values = %#v, want %#v", values, want)
+		}
+	})
+
+	t.Run("a parent and child key conflict", func(t *testing.T) {
+		values := map[string]interface{}{}
+		err := applyChartOverrides(values, map[string]string{
+			"controller":          "x",
+			"controller.replicas": "2",
+		})
+		if err == nil {
+			t.Fatalf("expected an error, got %#v", values)
+		}
+		if !strings.Contains(err.Error(), `"controller"`) || !strings.Contains(err.Error(), `"controller.replicas"`) {
+			t.Errorf("expected the error to name both keys, got %v", err)
+		}
+	})
+
+	t.Run("a map key and a list index at the same path conflict", func(t *testing.T) {
+		cases := []map[string]string{
+			{"tolerations.key": "x", "tolerations[0]": "y"},
+			{"a[0].x": "1", "a[0][1]": "2"},
+		}
+		for _, overrides := range cases {
+			values := map[string]interface{}{}
+			err := applyChartOverrides(values, overrides)
+			if err == nil {
+				t.Fatalf("expected an error for %v, got %#v", overrides, values)
+			}
+			for key := range overrides {
+				if !strings.Contains(err.Error(), fmt.Sprintf("%q", key)) {
+					t.Errorf("expected the error to name %q, got %v", key, err)
+				}
+			}
+		}
+	})
+
+	t.Run("sibling keys and sibling indexes do not conflict", func(t *testing.T) {
+		values := map[string]interface{}{}
+		err := applyChartOverrides(values, map[string]string{
+			"a[0].x": "1",
+			"a[1].y": "2",
+			"b.x":    "3",
+			"b.y":    "4",
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("an escaped dot is not a parent", func(t *testing.T) {
+		values := map[string]interface{}{}
+		err := applyChartOverrides(values, map[string]string{
+			"a":    "x",
+			`a\.b`: "y",
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		want := map[string]interface{}{"a": "x", "a.b": "y"}
+		if !reflect.DeepEqual(values, want) {
+			t.Errorf("values = %#v, want %#v", values, want)
+		}
+	})
+
+	t.Run("an invalid key is an error", func(t *testing.T) {
+		if err := applyChartOverrides(map[string]interface{}{}, map[string]string{"a..b": "x"}); err == nil {
+			t.Errorf("expected an error")
+		}
+	})
+}
+
+func TestWaitForLoadBalancersGone(t *testing.T) {
+	loadBalancer := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "traefik", Namespace: "traefik"},
+		Spec:       corev1.ServiceSpec{Type: corev1.ServiceTypeLoadBalancer},
+	}
+	clusterIP := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "metrics", Namespace: "traefik"},
+		Spec:       corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP},
+	}
+
+	t.Run("waits until the LoadBalancer Service is gone", func(t *testing.T) {
+		client := fake.NewSimpleClientset(clusterIP)
+		lists := 0
+		client.PrependReactor("list", "services", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			lists++
+			if lists > 2 {
+				return false, nil, nil
+			}
+			return true, &corev1.ServiceList{Items: []corev1.Service{*loadBalancer, *clusterIP}}, nil
+		})
+
+		err := waitForLoadBalancersGone(context.Background(), KubernetesClient{Client: client}, "traefik", time.Millisecond, time.Second)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if lists != 3 {
+			t.Errorf("services listed %d times, want 3", lists)
+		}
+	})
+
+	t.Run("times out naming the remaining Service", func(t *testing.T) {
+		client := fake.NewSimpleClientset(loadBalancer)
+		err := waitForLoadBalancersGone(context.Background(), KubernetesClient{Client: client}, "traefik", time.Millisecond, 20*time.Millisecond)
+		if err == nil || !strings.Contains(err.Error(), "traefik") {
+			t.Fatalf("expected a timeout naming the Service, got %v", err)
+		}
+	})
+}
+
+func TestWaitForDeploymentsGone(t *testing.T) {
+	deployment := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "keda-add-ons-http-interceptor",
+			Namespace: "keda",
+			Labels:    map[string]string{"app.kubernetes.io/instance": "keda-add-ons-http"},
+		},
+	}
+	selector := "app.kubernetes.io/instance=keda-add-ons-http"
+
+	t.Run("waits until the deleted Deployments are gone", func(t *testing.T) {
+		client := fake.NewSimpleClientset()
+		lists := 0
+		client.PrependReactor("list", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			lists++
+			if lists > 2 {
+				return false, nil, nil
+			}
+			return true, &appsv1.DeploymentList{Items: []appsv1.Deployment{*deployment}}, nil
+		})
+
+		err := waitForDeploymentsGone(context.Background(), KubernetesClient{Client: client}, "keda", selector, time.Millisecond, time.Second)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if lists != 3 {
+			t.Errorf("deployments listed %d times, want 3", lists)
+		}
+	})
+
+	t.Run("times out while a Deployment remains", func(t *testing.T) {
+		client := fake.NewSimpleClientset(deployment)
+		err := waitForDeploymentsGone(context.Background(), KubernetesClient{Client: client}, "keda", selector, time.Millisecond, 20*time.Millisecond)
+		if err == nil {
+			t.Fatal("expected a timeout error")
+		}
+	})
 }
