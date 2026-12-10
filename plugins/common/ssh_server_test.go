@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"net"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -111,9 +112,22 @@ func (s *hangingSshServer) serve(conn net.Conn, config *ssh.ServerConfig) {
 	}
 }
 
-// writeTestSshKey writes a client key and empty known_hosts files under dir
+// writeTestSshKey writes a client key and empty known_hosts files under dir,
+// and pins DOKKU_SYSTEM_USER/GROUP to the running test user so the chown of
+// known_hosts in SshTask.Execute works on hosts without a dokku user
 func writeTestSshKey(t *testing.T, dir string) string {
 	t.Helper()
+	current, err := user.Current()
+	if err != nil {
+		t.Fatalf("current user: %v", err)
+	}
+	group, err := user.LookupGroupId(current.Gid)
+	if err != nil {
+		t.Fatalf("current group: %v", err)
+	}
+	t.Setenv("DOKKU_SYSTEM_USER", current.Username)
+	t.Setenv("DOKKU_SYSTEM_GROUP", group.Name)
+
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("generate client key: %v", err)
