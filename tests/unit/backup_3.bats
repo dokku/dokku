@@ -237,7 +237,7 @@ teardown() {
   run /bin/bash -c "tar xzf '$backup_file' -O global/config/git.yml"
   echo "output: $output"
   assert_success
-  assert_output_contains "global: true"
+  assert_output_contains "global: true" 2
   assert_output_contains "property: build-dir-allowed-paths"
   assert_output_contains "property: fsck-objects"
 
