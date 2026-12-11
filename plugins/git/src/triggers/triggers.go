@@ -22,6 +22,10 @@ func main() {
 		err = git.TriggerBackupAppExport(flag.Arg(0), flag.Arg(1))
 	case "backup-app-import":
 		err = git.TriggerBackupAppImport(flag.Arg(0), flag.Arg(1))
+	case "backup-global-export":
+		err = git.TriggerBackupGlobalExport(flag.Arg(0))
+	case "backup-global-import":
+		err = git.TriggerBackupGlobalImport(flag.Arg(0))
 	case "report":
 		appName := flag.Arg(0)
 		err = git.ReportSingleApp(appName, "", "")

@@ -166,25 +166,29 @@ func BackupPropertyExport(pluginName string, appName string, scopeDir string, ta
 // keys excluded from the slice. Use it to drop transient/derived properties
 // that must not be restored (for example ps "scale.old" or ports "map-detected").
 func BackupPropertyExportFiltered(pluginName string, appName string, scopeDir string, taskType string, exclude []string) error {
-	if taskType == "" {
-		taskType = fmt.Sprintf("dokku_%s_property", pluginName)
-	}
-
 	properties, err := PropertyGetAll(pluginName, appName)
 	if err != nil {
 		return err
 	}
 
-	excluded := map[string]bool{}
 	for _, key := range exclude {
-		excluded[key] = true
+		delete(properties, key)
+	}
+
+	return BackupPropertyExportValues(pluginName, appName, scopeDir, taskType, properties)
+}
+
+// BackupPropertyExportValues writes the given property values, rather than
+// those read from the property store, into a docket recipe slice at
+// <scopeDir>/config/<pluginName>.yml. Use it when a plugin must drop or add
+// properties before export. An empty map writes nothing.
+func BackupPropertyExportValues(pluginName string, appName string, scopeDir string, taskType string, properties map[string]string) error {
+	if taskType == "" {
+		taskType = fmt.Sprintf("dokku_%s_property", pluginName)
 	}
 
 	keys := make([]string, 0, len(properties))
 	for key := range properties {
-		if excluded[key] {
-			continue
-		}
 		keys = append(keys, key)
 	}
 	if len(keys) == 0 {

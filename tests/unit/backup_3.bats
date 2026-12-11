@@ -10,6 +10,8 @@ setup() {
 
 teardown() {
   restore_global_vhost
+  dokku git:set --global build-dir-allowed-paths 2>/dev/null || true
+  dokku git:set --global fsck-objects 2>/dev/null || true
   dokku storage:destroy --force backup-mode-data 2>/dev/null || true
   rm -rf /var/lib/dokku/data/storage/backup-mode-data 2>/dev/null || true
   destroy_app
@@ -221,6 +223,39 @@ teardown() {
   run /bin/bash -c "dokku domains:report --global --domains-global-vhosts"
   echo "output: $output"
   assert_output "backup-global.example.com"
+}
+
+@test "(backup) git global properties round-trip" {
+  dokku git:set --global build-dir-allowed-paths /srv,/opt
+  dokku git:set --global fsck-objects false
+
+  run /bin/bash -c "dokku backup:export --backup-dir /tmp 2>/dev/null"
+  echo "output: $output"
+  assert_success
+  local backup_file="$output"
+
+  run /bin/bash -c "tar xzf '$backup_file' -O global/config/git.yml"
+  echo "output: $output"
+  assert_success
+  assert_output_contains "global: true" 2
+  assert_output_contains "property: build-dir-allowed-paths"
+  assert_output_contains "property: fsck-objects"
+
+  dokku git:set --global build-dir-allowed-paths
+  dokku git:set --global fsck-objects
+
+  run /bin/bash -c "dokku backup:import --force '$backup_file'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku git:report --global --git-global-build-dir-allowed-paths"
+  echo "output: $output"
+  assert_output "/srv,/opt"
+
+  run /bin/bash -c "dokku git:report --global --git-global-fsck-objects"
+  echo "output: $output"
+  assert_output "false"
 }
 
 @test "(backup) nginx http2 property round-trip" {
