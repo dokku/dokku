@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -316,6 +317,9 @@ func listAppPortMaps(appName string) error {
 	return nil
 }
 
+// portMapSchemeRegex matches the schemes accepted in a port map
+var portMapSchemeRegex = regexp.MustCompile(`^[a-z][a-z0-9+.-]*$`)
+
 // parsePortMapString parses a port map string into a slice of PortMap structs
 func parsePortMapString(stringPortMap string) ([]PortMap, error) {
 	var portMaps []PortMap
@@ -341,6 +345,10 @@ func parsePortMapString(stringPortMap string) ([]PortMap, error) {
 
 		if len(parts) != 3 {
 			return portMaps, fmt.Errorf("Invalid port map %s [len=%d]", v, len(parts))
+		}
+
+		if !portMapSchemeRegex.MatchString(parts[0]) {
+			return portMaps, fmt.Errorf("Invalid port map %s [scheme=%s]", v, parts[0])
 		}
 
 		hostPort, err := strconv.Atoi(parts[1])

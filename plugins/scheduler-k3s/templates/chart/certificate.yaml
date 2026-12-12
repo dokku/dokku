@@ -17,32 +17,32 @@ metadata:
   labels:
     {{ include "print.labels" (dict "config" $.Values.global "key" "certificate") | indent 4 }}
     {{ include "print.labels" (dict "config" $config "key" "certificate") | indent 4 }}
-    app.kubernetes.io/name: {{ $.Values.global.app_name }}-{{ $processName }}
-    app.kubernetes.io/part-of: {{ $.Values.global.app_name }}
-  name: {{ $.Values.global.app_name }}-{{ $processName }}
-  namespace: {{ $.Values.global.namespace }}
+    app.kubernetes.io/name: {{ printf "%s-%s" $.Values.global.app_name $processName | quote }}
+    app.kubernetes.io/part-of: {{ $.Values.global.app_name | quote }}
+  name: {{ printf "%s-%s" $.Values.global.app_name $processName | quote }}
+  namespace: {{ $.Values.global.namespace | quote }}
 spec:
   issuerRef:
-    kind: {{ $config.web.tls.issuer_kind | default "ClusterIssuer" }}
-    name: {{ $config.web.tls.issuer_name }}
+    kind: {{ $config.web.tls.issuer_kind | default "ClusterIssuer" | quote }}
+    name: {{ $config.web.tls.issuer_name | quote }}
   privateKey:
     rotationPolicy: Always
   revisionHistoryLimit: 1
-  secretName: tls-{{ $.Values.global.app_name }}-{{ $processName }}
+  secretName: {{ printf "tls-%s-%s" $.Values.global.app_name $processName | quote }}
   secretTemplate:
     annotations:
       dokku.com/managed: "true"
     labels:
       {{ include "print.labels" (dict "config" $.Values.global "key" "secret") | indent 6 }}
       {{ include "print.labels" (dict "config" $config "key" "secret") | indent 6 }}
-      app.kubernetes.io/name: {{ $.Values.global.app_name }}-{{ $processName }}
-      app.kubernetes.io/part-of: {{ $.Values.global.app_name }}
+      app.kubernetes.io/name: {{ printf "%s-%s" $.Values.global.app_name $processName | quote }}
+      app.kubernetes.io/part-of: {{ $.Values.global.app_name | quote }}
   dnsNames:
     {{- range $idx, $domain := $config.web.domains }}
-    - {{ $domain.name }}
+    - {{ $domain.name | quote }}
     {{- end }}
     {{- range $idx, $redirect := $config.web.redirects }}
-    - {{ $redirect.source }}
+    - {{ $redirect.source | quote }}
     {{- end }}
 {{- end }}
 {{- end }}

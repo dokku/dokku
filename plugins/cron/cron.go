@@ -1,8 +1,11 @@
 package cron
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
+	"strings"
+	"unicode"
 
 	appjson "github.com/dokku/dokku/plugins/app-json"
 	"github.com/dokku/dokku/plugins/common"
@@ -167,10 +170,8 @@ func FetchCronTasks(input FetchCronTasksInput) ([]CronTask, error) {
 			continue
 		}
 
-		parser := cronparser.NewParser(cronparser.Minute | cronparser.Hour | cronparser.Dom | cronparser.Month | cronparser.Dow | cronparser.Descriptor)
-		_, err := parser.Parse(c.Schedule)
-		if err != nil {
-			return tasks, fmt.Errorf("Invalid cron schedule for app %s (schedule %s): %s", appName, c.Schedule, err.Error())
+		if err := ValidateCronSchedule(c.Schedule); err != nil {
+			return tasks, fmt.Errorf("Invalid cron schedule for app %s (schedule %q): %s", appName, c.Schedule, err.Error())
 		}
 
 		if err := ValidateCronCommand(c.Command); err != nil {
@@ -234,4 +235,25 @@ func FetchGlobalCronTasks() ([]CronTask, error) {
 // GenerateCommandID creates a unique ID for a given app/command/schedule combination
 func GenerateCommandID(appName string, c appjson.CronTask) string {
 	return base36.EncodeToStringLc([]byte(appName + "===" + c.Command + "===" + c.Schedule))
+}
+
+// ValidateCronSchedule ensures a cron schedule is a single line that the
+// cron parser accepts
+func ValidateCronSchedule(schedule string) error {
+	if strings.IndexFunc(schedule, isScheduleControlCharacter) != -1 {
+		return errors.New("schedule must be a single line")
+	}
+
+	parser := cronparser.NewParser(cronparser.Minute | cronparser.Hour | cronparser.Dom | cronparser.Month | cronparser.Dow | cronparser.Descriptor)
+	if _, err := parser.Parse(schedule); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// isScheduleControlCharacter reports whether a rune is a control character
+// other than a tab, which a cron schedule may not contain
+func isScheduleControlCharacter(r rune) bool {
+	return r != '\t' && unicode.IsControl(r)
 }

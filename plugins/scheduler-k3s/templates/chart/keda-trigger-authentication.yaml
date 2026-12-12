@@ -13,17 +13,17 @@ metadata:
     {{- end }}
     {{- end }}
   labels:
-    app.kubernetes.io/instance: {{ $.Values.global.app_name }}-{{ $config.type }}
-    app.kubernetes.io/name: {{ $config.type }}
-    app.kubernetes.io/part-of: {{ $.Values.global.app_name }}
-  name: {{ $.Values.global.app_name }}-{{ $config.type }}
-  namespace: {{ $.Values.global.namespace }}
+    app.kubernetes.io/instance: {{ printf "%s-%s" $.Values.global.app_name $config.type | quote }}
+    app.kubernetes.io/name: {{ $config.type | quote }}
+    app.kubernetes.io/part-of: {{ $.Values.global.app_name | quote }}
+  name: {{ printf "%s-%s" $.Values.global.app_name $config.type | quote }}
+  namespace: {{ $.Values.global.namespace | quote }}
 spec:
   secretTargetRef:
   {{- range $k, $v := $config.secrets }}
-  - key: {{ $k }}
-    name: kta-{{ $.Values.global.app_name }}-{{ $config.type }}
-    parameter: {{ $k }}
+  - key: {{ $k | quote }}
+    name: {{ printf "kta-%s-%s" $.Values.global.app_name $config.type | quote }}
+    parameter: {{ $k | quote }}
   {{- end }}
 {{- end }}
 {{- end }}

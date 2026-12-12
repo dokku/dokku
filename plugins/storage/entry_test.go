@@ -200,6 +200,30 @@ func TestEntryValidateK3s(t *testing.T) {
 	Expect(err.Error()).To(ContainSubstring("--mode"))
 }
 
+func TestEntryValidateK3sSize(t *testing.T) {
+	RegisterTestingT(t)
+
+	for _, size := range []string{"1Gi", "500Mi", "10G", "1.5Gi", "1e3", "100"} {
+		entry := &Entry{Name: "foo", Scheduler: SchedulerK3s, Size: size, StorageClass: "longhorn"}
+		Expect(entry.Validate()).To(Succeed(), size)
+	}
+
+	for _, size := range []string{"big", "1 Gi", "1Gi\nother: value", "-1Gi", "1Gb"} {
+		entry := &Entry{Name: "foo", Scheduler: SchedulerK3s, Size: size, StorageClass: "longhorn"}
+		Expect(entry.Validate()).To(HaveOccurred(), size)
+	}
+}
+
+func TestEntryValidateHostPathControlCharacters(t *testing.T) {
+	RegisterTestingT(t)
+
+	k3s := &Entry{Name: "foo", Scheduler: SchedulerK3s, Size: "2Gi", HostPath: "/data/foo\nother: value"}
+	Expect(k3s.Validate()).To(HaveOccurred())
+
+	dockerLocal := &Entry{Name: "foo", Scheduler: SchedulerDockerLocal, HostPath: "/data/foo\tbar"}
+	Expect(dockerLocal.Validate()).To(HaveOccurred())
+}
+
 func TestEntryValidateScheduler(t *testing.T) {
 	RegisterTestingT(t)
 

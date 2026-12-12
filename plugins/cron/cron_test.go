@@ -87,6 +87,35 @@ func TestValidateCronCommandRejectsShellOperators(t *testing.T) {
 	}
 }
 
+func TestValidateCronScheduleAcceptsValidSchedules(t *testing.T) {
+	cases := []string{
+		"* * * * *",
+		"5 5 5 5 5",
+		"*/15 0\t* * *",
+		"@daily",
+		"@every 1h",
+	}
+	for _, schedule := range cases {
+		if err := ValidateCronSchedule(schedule); err != nil {
+			t.Errorf("ValidateCronSchedule(%q) returned error: %v", schedule, err)
+		}
+	}
+}
+
+func TestValidateCronScheduleRejectsMultipleLines(t *testing.T) {
+	cases := []string{
+		"0\n0 * * *",
+		"0 0 * *\r\n*",
+		"* * * * *\n",
+		"not a schedule",
+	}
+	for _, schedule := range cases {
+		if err := ValidateCronSchedule(schedule); err == nil {
+			t.Errorf("ValidateCronSchedule(%q) accepted an invalid schedule", schedule)
+		}
+	}
+}
+
 func TestDokkuRunCommandAltCommandWithLogFile(t *testing.T) {
 	task := CronTask{
 		ID:         "abc123",

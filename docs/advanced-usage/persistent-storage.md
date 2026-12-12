@@ -25,7 +25,7 @@ storage:unmount [--all] <app> [<host-dir:container-dir>...] [flags]  # Remove on
 storage:wait <name>                                                  # Wait for a storage entry's PVC to be bound (k3s)
 ```
 
-A storage entry is the source of truth for the underlying volume - a host directory on docker-local, or a PersistentVolumeClaim on k3s. Multiple apps can mount the same entry, and an attachment carries the per-app details (container path, phases, subpath, readonly, process type). Names are globally unique across the install and must be DNS-1123 labels (lowercase letters, digits, dashes) of 45 characters or less so they can be used verbatim as Helm release and PVC names.
+A storage entry is the source of truth for the underlying volume - a host directory on docker-local, or a PersistentVolumeClaim on k3s. Multiple apps can mount the same entry, and an attachment carries the per-app details (container path, phases, subpath, readonly, process type). Names are globally unique across the install and must be DNS-1123 labels (lowercase letters, digits, dashes) of 45 characters or less so they can be used verbatim as Helm release and PVC names. Host paths, container paths and subpaths must not contain control characters such as newlines or tabs.
 
 The legacy `storage:mount <app> <host>:<container>` form continues to work on docker-local. On a k3s app it is rejected; create a named entry with `storage:create --scheduler k3s` and mount it instead. Existing colon-form mounts are migrated automatically the first time the new code runs - they show up as `legacy-<hash>` entries in `storage:list-entries`.
 
@@ -177,7 +177,7 @@ The following properties can be set:
 | `mode` | Octal permissions for the host directory | permissions are left alone |
 | `namespace` | Namespace holding the PVC (k3s) | the `default` namespace |
 | `reclaim-policy` | Whether the underlying volume survives `storage:destroy` | `Retain` |
-| `size` | PVC size (k3s) | rejected, since k3s entries require a size |
+| `size` | PVC size (k3s), as a Kubernetes quantity such as `10Gi` | rejected, since k3s entries require a size |
 | `access-mode` | PVC access mode (k3s) | rejected, see below |
 | `storage-class-name` | PVC storage class (k3s) | rejected, see below |
 

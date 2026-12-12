@@ -18,17 +18,17 @@ metadata:
   labels:
     {{ include "print.labels" (dict "config" $.Values.global "key" "keda_scaled_object") | indent 4 }}
     {{ include "print.labels" (dict "config" $config "key" "keda_scaled_object") | indent 4 }}
-    app.kubernetes.io/instance: {{ $.Values.global.app_name }}-{{ $processName }}
-    app.kubernetes.io/name: {{ $processName }}
-    app.kubernetes.io/part-of: {{ $.Values.global.app_name }}
-  name: {{ $.Values.global.app_name}}-{{ $processName }}
-  namespace: {{ $.Values.global.namespace }}
+    app.kubernetes.io/instance: {{ printf "%s-%s" $.Values.global.app_name $processName | quote }}
+    app.kubernetes.io/name: {{ $processName | quote }}
+    app.kubernetes.io/part-of: {{ $.Values.global.app_name | quote }}
+  name: {{ printf "%s-%s" $.Values.global.app_name $processName | quote }}
+  namespace: {{ $.Values.global.namespace | quote }}
 spec:
   scaleTargetRef:
     apiVersion: apps/v1
     kind: Deployment
-    name: {{ $.Values.global.app_name }}-{{ $processName }}
-    envSourceContainerName: {{ $.Values.global.app_name }}-{{ $processName }}
+    name: {{ printf "%s-%s" $.Values.global.app_name $processName | quote }}
+    envSourceContainerName: {{ printf "%s-%s" $.Values.global.app_name $processName | quote }}
   cooldownPeriod: {{ $config.autoscaling.cooldown_period_seconds }}
   pollingInterval: {{ $config.autoscaling.polling_interval_seconds }}
   minReplicaCount: {{ $config.autoscaling.min_replicas }}
@@ -42,7 +42,7 @@ spec:
   {{- if $config.autoscaling.hpa_name }}
   advanced:
     horizontalPodAutoscalerConfig:
-      name: {{ $config.autoscaling.hpa_name }}
+      name: {{ $config.autoscaling.hpa_name | quote }}
   {{- end }}
   {{- if $hasFallbackTrigger }}
   fallback:

@@ -28,19 +28,19 @@ metadata:
   labels:
     {{ include "print.labels" (dict "config" $.Values.global "key" "traefik_ingressroute") | indent 4 }}
     {{ include "print.labels" (dict "config" $config "key" "traefik_ingressroute") | indent 4 }}
-    app.kubernetes.io/instance: {{ $.Values.global.app_name }}-{{ $processName }}
-    app.kubernetes.io/name: {{ $processName }}
-    app.kubernetes.io/part-of: {{ $.Values.global.app_name }}
-  name: {{ $.Values.global.app_name }}-{{ $processName }}-{{ $port_map.name }}{{- if eq $entryPoint "websecure" }}-{{ $entryPoint }}{{- end }}
-  namespace: {{ $.Values.global.namespace }}
+    app.kubernetes.io/instance: {{ printf "%s-%s" $.Values.global.app_name $processName | quote }}
+    app.kubernetes.io/name: {{ $processName | quote }}
+    app.kubernetes.io/part-of: {{ $.Values.global.app_name | quote }}
+  name: {{ printf "%s-%s-%s%s" $.Values.global.app_name $processName $port_map.name (ternary "-websecure" "" (eq $entryPoint "websecure")) | quote }}
+  namespace: {{ $.Values.global.namespace | quote }}
 spec:
   entryPoints:
-  - {{ $entryPoint }}
+  - {{ $entryPoint | quote }}
   routes:
     {{- range $ddx, $domain := $config.web.domains }}
     {{- range $rdx, $route := $.Values.global.network.routes }}
     - kind: Rule
-      match: {{ include "traefik.host.match" (dict "root" $ "domain" $domain.name) }} && PathPrefix(`{{ $route.path }}`)
+      match: {{ printf "%s && PathPrefix(`%s`)" (include "traefik.host.match" (dict "root" $ "domain" $domain.name)) $route.path | quote }}
       # Exact hosts use traefik's default priority (rule length), which gives
       # longest-prefix-wins because Host(...) && PathPrefix(...) is always
       # longer than web's bare Host(...) rule below. Wildcard hosts get an
@@ -50,48 +50,48 @@ spec:
       priority: {{ $route.priority }}
       {{- end }}
       middlewares:
-        - name: {{ $.Values.global.app_name}}-{{ $processName }}-compression
-          namespace: {{ $.Values.global.namespace }}
+        - name: {{ printf "%s-%s-compression" $.Values.global.app_name $processName | quote }}
+          namespace: {{ $.Values.global.namespace | quote }}
         {{- if and (eq $entryPoint "web") $config.web.tls.enabled }}
-        - name: {{ $.Values.global.app_name}}-{{ $processName }}-redirect-to-https
-          namespace: {{ $.Values.global.namespace }}
+        - name: {{ printf "%s-%s-redirect-to-https" $.Values.global.app_name $processName | quote }}
+          namespace: {{ $.Values.global.namespace | quote }}
         {{- end }}
         {{- if $route.strip_prefix }}
-        - name: {{ $.Values.global.app_name }}-{{ $route.process }}-{{ $route.slug }}-strip
-          namespace: {{ $.Values.global.namespace }}
+        - name: {{ printf "%s-%s-%s-strip" $.Values.global.app_name $route.process $route.slug | quote }}
+          namespace: {{ $.Values.global.namespace | quote }}
         {{- end }}
       services:
-      - name: {{ $.Values.global.app_name }}-{{ $route.process }}
-        namespace: {{ $.Values.global.namespace }}
+      - name: {{ printf "%s-%s" $.Values.global.app_name $route.process | quote }}
+        namespace: {{ $.Values.global.namespace | quote }}
         passHostHeader: true
         port: {{ $route.port }}
         scheme: http
     {{- end }}
     - kind: Rule
-      match: {{ include "traefik.host.match" (dict "root" $ "domain" $domain.name) }}
+      match: {{ include "traefik.host.match" (dict "root" $ "domain" $domain.name) | quote }}
       {{- if hasPrefix "*." $domain.name }}
       priority: 1
       {{- end }}
       middlewares:
-        - name: {{ $.Values.global.app_name}}-{{ $processName }}-compression
-          namespace: {{ $.Values.global.namespace }}
+        - name: {{ printf "%s-%s-compression" $.Values.global.app_name $processName | quote }}
+          namespace: {{ $.Values.global.namespace | quote }}
         {{- if and (eq $entryPoint "web") $config.web.tls.enabled }}
-        - name: {{ $.Values.global.app_name}}-{{ $processName }}-redirect-to-https
-          namespace: {{ $.Values.global.namespace }}
+        - name: {{ printf "%s-%s-redirect-to-https" $.Values.global.app_name $processName | quote }}
+          namespace: {{ $.Values.global.namespace | quote }}
         {{- end }}
       services:
-      - name: {{ $.Values.global.app_name }}-{{ $processName }}
-        namespace: {{ $.Values.global.namespace }}
+      - name: {{ printf "%s-%s" $.Values.global.app_name $processName | quote }}
+        namespace: {{ $.Values.global.namespace | quote }}
         passHostHeader: true
-        port: {{ $port_map.name }}
+        port: {{ $port_map.name | quote }}
         scheme: http
     {{- end }}
   {{- if eq $entryPoint "websecure" }}
   tls:
     {{- if $config.web.tls.use_imported_cert }}
-    secretName: tls-{{ $.Values.global.app_name }}
+    secretName: {{ printf "tls-%s" $.Values.global.app_name | quote }}
     {{- else }}
-    secretName: tls-{{ $.Values.global.app_name }}-{{ $processName }}
+    secretName: {{ printf "tls-%s-%s" $.Values.global.app_name $processName | quote }}
     {{- end }}
   {{- end }}
 {{- end }}

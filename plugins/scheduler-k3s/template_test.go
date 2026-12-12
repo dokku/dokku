@@ -159,7 +159,7 @@ func TestDeploymentSysctlsRendering(t *testing.T) {
 			},
 		})
 
-		if !strings.Contains(manifest, "- name: net.core.somaxconn") {
+		if !strings.Contains(manifest, `- name: "net.core.somaxconn"`) {
 			t.Errorf("rendered deployment missing sysctl name:\n%s", manifest)
 		}
 		if !strings.Contains(manifest, `value: "1024"`) {

@@ -1062,6 +1062,12 @@ func UcFirst(str string) string {
 	return ""
 }
 
+// ContainsControlCharacter reports whether a value contains a control
+// character, such as a newline, carriage return or tab
+func ContainsControlCharacter(value string) bool {
+	return strings.IndexFunc(value, unicode.IsControl) != -1
+}
+
 // IsValidAppName verifies that the app name matches naming restrictions
 func IsValidAppName(appName string) error {
 	if appName == "" {

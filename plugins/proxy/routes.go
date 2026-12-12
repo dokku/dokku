@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -57,6 +58,12 @@ func DecodeRoute(path string, value string) (Route, error) {
 	if err != nil {
 		return Route{}, fmt.Errorf("invalid port %q for path %s: %v", parts[1], path, err)
 	}
+	if err := ValidatePath(path); err != nil {
+		return Route{}, fmt.Errorf("invalid route path %q, remove it with proxy:route:remove: %w", path, err)
+	}
+	if !processNameRE.MatchString(parts[0]) {
+		return Route{}, fmt.Errorf("invalid process %q for path %s", parts[0], path)
+	}
 	strip := false
 	if len(parts) == 3 && parts[2] == "1" {
 		strip = true
@@ -71,10 +78,15 @@ func DecodeRoute(path string, value string) (Route, error) {
 
 var processNameRE = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
+// pathSegmentRE matches a single route path segment made of unreserved and
+// percent-encoded characters
+var pathSegmentRE = regexp.MustCompile(`^[A-Za-z0-9._~%-]+$`)
+
 // ValidatePath enforces the path constraints documented in the proposal:
 // - must start with "/"
 // - cannot be "/" (reserved for web)
 // - cannot end with "/" (other than root, already rejected above)
+// - every segment is non-empty and only holds letters, digits, '-', '.', '_', '~' and '%'
 func ValidatePath(path string) error {
 	if !strings.HasPrefix(path, "/") {
 		return fmt.Errorf("path must start with /")
@@ -84,6 +96,14 @@ func ValidatePath(path string) error {
 	}
 	if strings.HasSuffix(path, "/") {
 		return fmt.Errorf("path must not end with /")
+	}
+	for _, segment := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
+		if segment == "" {
+			return fmt.Errorf("path must not contain empty segments")
+		}
+		if !pathSegmentRE.MatchString(segment) {
+			return errors.New("path segments may only contain letters, digits, '-', '.', '_', '~' and '%'")
+		}
 	}
 	return nil
 }

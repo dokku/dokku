@@ -58,6 +58,15 @@ func TestAttachmentValidate(t *testing.T) {
 
 	badPhase := &Attachment{EntryName: "demo-data", ContainerPath: "/data", Phases: []string{"build"}}
 	Expect(badPhase.Validate()).To(HaveOccurred())
+
+	multiLinePath := &Attachment{EntryName: "demo-data", ContainerPath: "/data\nother: value", Phases: []string{PhaseDeploy}}
+	Expect(multiLinePath.Validate()).To(HaveOccurred())
+
+	subpath := &Attachment{EntryName: "demo-data", ContainerPath: "/data", Subpath: "nested/dir", Phases: []string{PhaseDeploy}}
+	Expect(subpath.Validate()).To(Succeed())
+
+	multiLineSubpath := &Attachment{EntryName: "demo-data", ContainerPath: "/data", Subpath: "sub\rpath", Phases: []string{PhaseDeploy}}
+	Expect(multiLineSubpath.Validate()).To(HaveOccurred())
 }
 
 func TestListAppMountEntriesDockerLocal(t *testing.T) {

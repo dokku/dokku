@@ -20,15 +20,15 @@ metadata:
   labels:
     {{ include "print.labels" (dict "config" $.Values.global "key" "traefik_middleware") | indent 4 }}
     {{ include "print.labels" (dict "config" $config "key" "traefik_middleware") | indent 4 }}
-    app.kubernetes.io/instance: {{ $.Values.global.app_name }}-{{ $route.process }}-{{ $route.slug }}-strip
-    app.kubernetes.io/name: {{ $route.process }}
-    app.kubernetes.io/part-of: {{ $.Values.global.app_name }}
-  name: {{ $.Values.global.app_name }}-{{ $route.process }}-{{ $route.slug }}-strip
-  namespace: {{ $.Values.global.namespace }}
+    app.kubernetes.io/instance: {{ printf "%s-%s-%s-strip" $.Values.global.app_name $route.process $route.slug | quote }}
+    app.kubernetes.io/name: {{ $route.process | quote }}
+    app.kubernetes.io/part-of: {{ $.Values.global.app_name | quote }}
+  name: {{ printf "%s-%s-%s-strip" $.Values.global.app_name $route.process $route.slug | quote }}
+  namespace: {{ $.Values.global.namespace | quote }}
 spec:
   stripPrefix:
     prefixes:
-      - {{ $route.path }}
+      - {{ $route.path | quote }}
 {{- end }}
 {{- end }}
 {{- end }}
