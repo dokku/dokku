@@ -19,6 +19,9 @@ cmd-traefik-set() {
   local is_dns_provider_env_var=false
   if [[ "$KEY" == dns-provider-* ]]; then
     is_dns_provider_env_var=true
+    if ! [[ "${KEY#dns-provider-}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+      dokku_log_fail "Invalid key specified: dns-provider-<ENV_VAR> must use an environment variable name made of letters, digits and underscores"
+    fi
   fi
 
   if ! fn-in-array "$KEY" "${VALID_KEYS[@]}" && [[ "$is_dns_provider_env_var" != "true" ]]; then
