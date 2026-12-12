@@ -1045,23 +1045,6 @@ func TriggerSchedulerRun(scheduler string, appName string, envCount int, args []
 
 	dokkuRmContainer := os.Getenv("DOKKU_RM_CONTAINER")
 	if dokkuRmContainer == "" {
-		resp, err := common.CallPlugnTrigger(common.PlugnTriggerInput{
-			Trigger: "config-get",
-			Args:    []string{appName, "DOKKU_RM_CONTAINER"},
-		})
-		if err != nil {
-			resp, err := common.CallPlugnTrigger(common.PlugnTriggerInput{
-				Trigger: "config-get-global",
-				Args:    []string{"DOKKU_RM_CONTAINER"},
-			})
-			if err == nil {
-				dokkuRmContainer = strings.TrimSpace(resp.Stdout)
-			}
-		} else {
-			dokkuRmContainer = strings.TrimSpace(resp.Stdout)
-		}
-	}
-	if dokkuRmContainer == "" {
 		dokkuRmContainer = "true"
 	}
 
