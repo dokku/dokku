@@ -88,6 +88,18 @@ teardown() {
   assert_output "true"
 }
 
+@test "(git) [fn-git-clone] keeps the caller's cleanup trap when the clone fails" {
+  run /bin/bash -c "$(declare -f fn_git_clone_with_cleanup_trap); fn_git_clone_with_cleanup_trap '$TEST_APP' '$SRC_DIR/missing' '$TARGET_DIR/caller'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run test -e "$TARGET_DIR/caller"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+}
+
 @test "(git) [fsck-objects] enabled on new app repos" {
   run /bin/bash -c "git config --file $DOKKU_ROOT/$TEST_APP/config transfer.fsckObjects"
   echo "output: $output"
@@ -178,4 +190,18 @@ tree_entry() {
   declare MODE="$1" NAME="$2" SHA="$3"
   printf '%s %s\0' "$MODE" "$NAME"
   printf '%s' "$SHA" | sed 's/../\\x&/g' | xargs -0 printf
+}
+
+fn_git_clone_with_cleanup_trap() {
+  declare desc="clones a remote into an app from a function whose cleanup trap must still remove its directory"
+  declare APP="$1" REMOTE="$2" CALLER_DIR="$3"
+  export DOKKU_ROOT="${DOKKU_ROOT:-/home/dokku}" DOKKU_LIB_ROOT="${DOKKU_LIB_ROOT:-/var/lib/dokku}"
+  export PLUGIN_PATH="${PLUGIN_PATH:-$DOKKU_LIB_ROOT/plugins}"
+  export PLUGIN_AVAILABLE_PATH="$PLUGIN_PATH/available" PLUGIN_ENABLED_PATH="$PLUGIN_PATH/enabled"
+  export PLUGIN_CORE_AVAILABLE_PATH="$DOKKU_LIB_ROOT/core-plugins/available"
+  source "$PLUGIN_AVAILABLE_PATH/git/internal-functions"
+
+  mkdir "$CALLER_DIR"
+  trap "rm -rf '$CALLER_DIR'" RETURN INT TERM EXIT
+  fn-git-clone "$APP" "$REMOTE" "main"
 }

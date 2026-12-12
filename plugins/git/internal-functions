@@ -429,8 +429,8 @@ EOF
   chmod +x "$PRERECEIVE_HOOK"
 }
 
-fn-git-clone() {
-  declare desc="creates an app from remote git repo"
+fn-git-clone() (
+  declare desc="creates an app from remote git repo, in a subshell so its cleanup trap does not replace the caller's"
   declare APP="$1" GIT_REMOTE="$2" GIT_REF="$3" SKIP_DEPLOY_BRANCH="$4"
   local APP_ROOT="$DOKKU_ROOT/$APP"
   [[ -z "$APP" ]] && dokku_log_fail "Please specify an app to run the command on"
@@ -448,16 +448,14 @@ fn-git-clone() {
   fn-git-validate-value "git ref" "$GIT_REF"
 
   local TMP_IS_REF_DIR=$(mktemp -d "/tmp/dokku-ref-${DOKKU_PID}-${FUNCNAME[0]}.XXXXXX")
-  trap "rm -rf '$TMP_IS_REF_DIR' >/dev/null" RETURN INT TERM EXIT
+  local TMP_CLONE_DIR=$(mktemp -d "/tmp/dokku-${DOKKU_PID}-${FUNCNAME[0]}.XXXXXX")
+  trap "rm -rf '$TMP_IS_REF_DIR' '$TMP_CLONE_DIR' >/dev/null" INT TERM EXIT
 
-  is_ref=true
+  local is_ref=true
   if GIT_TERMINAL_PROMPT=0 git clone --depth 1 -n --branch "$GIT_REF" -- "$GIT_REMOTE" "$TMP_IS_REF_DIR" 2>/dev/null; then
     is_ref=false
   fi
   rm -rf "$TMP_IS_REF_DIR"
-
-  local TMP_CLONE_DIR=$(mktemp -d "/tmp/dokku-${DOKKU_PID}-${FUNCNAME[0]}.XXXXXX")
-  trap "rm -rf '$TMP_CLONE_DIR' >/dev/null" RETURN INT TERM EXIT
 
   local FSCK_OBJECTS="$(fn-git-computed-fsck-objects "$APP")"
   if [[ "$is_ref" == "true" ]]; then
@@ -487,7 +485,7 @@ fn-git-clone() {
   rsync -a "$TMP_CLONE_DIR/.git/" "$APP_ROOT"
   fn-git-create-hook "$APP"
   fn-git-cmd "$APP_ROOT" config --add core.bare true
-}
+)
 
 fn-git-cmd() {
   declare GIT_DIR="$1"
@@ -655,15 +653,9 @@ fn-git-setup-build-dir-new() {
   # See this issue for more information: https://github.com/dokku/dokku/issues/2796
   unset GIT_QUARANTINE_PATH
 
-  local ARCHIVE_TMP
-  ARCHIVE_TMP="$(mktemp "/tmp/dokku-${DOKKU_PID}-git-archive.XXXXXX")"
-  trap "rm -f '$ARCHIVE_TMP' >/dev/null 2>&1 || true" RETURN
-
   # repo workaround from https://gitlab.com/gitlab-org/gitlab-foss/-/issues/52249
   # and https://docs.gitlab.com/ee/user/project/repository/repository_mirroring.html#preventing-conflicts-using-a-pre-receive-hook
-  fn-git-cmd "$APP_ROOT" archive --format=tar -o "$ARCHIVE_TMP" "$REV"
-  fn-archive-extract-tar "$ARCHIVE_TMP" "$GIT_WORKDIR" "tar" 0 "git"
-  rm -f "$ARCHIVE_TMP" >/dev/null 2>&1 || true
+  fn-git-extract-rev "$APP_ROOT" "$GIT_WORKDIR" "$REV"
   suppress_output fn-git-cmd "$GIT_WORKDIR" clone --bare "$DOKKU_ROOT/$APP" .git
   suppress_output fn-git-cmd "$GIT_WORKDIR" config --local gc.auto 0
   suppress_output fn-git-cmd "$GIT_WORKDIR" config --local --bool core.bare false
@@ -674,6 +666,17 @@ fn-git-setup-build-dir-new() {
 
   fn-git-setup-build-dir-submodules "$APP" "$GIT_WORKDIR"
 }
+
+fn-git-extract-rev() (
+  declare desc="extracts a revision of a git repository into a directory, in a subshell so its cleanup trap does not replace the caller's"
+  declare REPO_DIR="$1" DEST_DIR="$2" REV="$3"
+  local ARCHIVE_TMP
+  ARCHIVE_TMP="$(mktemp "/tmp/dokku-${DOKKU_PID}-git-archive.XXXXXX")"
+  trap "rm -f '$ARCHIVE_TMP' >/dev/null 2>&1 || true" INT TERM EXIT
+
+  fn-git-cmd "$REPO_DIR" archive --format=tar -o "$ARCHIVE_TMP" "$REV"
+  fn-archive-extract-tar "$ARCHIVE_TMP" "$DEST_DIR" "tar" 0 "git"
+)
 
 fn-git-setup-build-dir-worktree() {
   declare APP="$1" GIT_WORKDIR="$2" REV="$3"

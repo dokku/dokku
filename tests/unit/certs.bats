@@ -306,10 +306,22 @@ teardown() {
 }
 
 @test "(certs) certs:add tar:in" {
+  run /bin/bash -c "find /tmp -maxdepth 1 \( -name 'dokku-*-cmd-certs-set.*' -o -name 'dokku-*-archive.*' \) | wc -l"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  local leftover_count="$output"
+
   run /bin/bash -c "dokku certs:add $TEST_APP < $BATS_TEST_DIRNAME/server_ssl.tar"
   echo "output: $output"
   echo "status: $status"
   assert_success
+
+  run /bin/bash -c "find /tmp -maxdepth 1 \( -name 'dokku-*-cmd-certs-set.*' -o -name 'dokku-*-archive.*' \) | wc -l"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "$leftover_count"
 }
 
 @test "(certs) certs:add tar:in should ignore OSX hidden files" {

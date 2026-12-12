@@ -62,6 +62,8 @@ When deploying a monorepo, it may be desirable to specify the specific build dir
 
 Symlinks that point to a path outside of the build directory are removed from the build, as only the build directory is used as the source code of the app.
 
+The build directory is staged in a temporary directory while the source code is rewritten, and that temporary directory is removed when the rewrite finishes, whether or not it succeeds.
+
 ```shell
 dokku builder:set node-js-app build-dir app2
 ```

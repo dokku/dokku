@@ -86,9 +86,11 @@ func TriggerCorePostExtract(appName string, sourceWorkDir string) error {
 		return fmt.Errorf("Unable to create temporary working directory: %v", err.Error())
 	}
 
-	if err := removeAllContents(tmpWorkDir); err != nil {
-		return fmt.Errorf("Unable to clear out temporary working directory for rewrite: %v", err.Error())
-	}
+	defer func() {
+		if err := os.RemoveAll(tmpWorkDir); err != nil {
+			common.LogWarn(fmt.Sprintf("Unable to remove temporary working directory: %v", err))
+		}
+	}()
 
 	if err := common.Copy(newSourceWorkDir, tmpWorkDir); err != nil {
 		return fmt.Errorf("Unable to move build-dir to temporary working directory: %v", err.Error())
