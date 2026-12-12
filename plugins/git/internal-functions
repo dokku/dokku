@@ -307,7 +307,10 @@ cmd-git-sync() {
   # build record before the build starts
   acquire_app_advisory_lock "$APP" "exclusive"
 
-  DOKKU_DEPLOY_BRANCH="$(fn-git-computed-deploy-branch "$APP")"
+  if ! DOKKU_DEPLOY_BRANCH="$(fn-git-computed-deploy-branch "$APP")"; then
+    release_advisory_lock "$APP_DEPLOY_LOCK_FILE"
+    return 1
+  fi
   CURRENT_REF="$(fn-git-cmd "$APP_ROOT" rev-parse "$DOKKU_DEPLOY_BRANCH" 2>/dev/null || true)"
 
   # the subshell keeps set -e active and ensures the lock is released on failure
@@ -435,13 +438,14 @@ fn-git-clone() {
   local APP_ROOT="$DOKKU_ROOT/$APP"
   [[ -z "$APP" ]] && dokku_log_fail "Please specify an app to run the command on"
 
-  local DOKKU_DEPLOY_BRANCH="$(fn-git-computed-deploy-branch "$APP")"
+  local DOKKU_DEPLOY_BRANCH
+  DOKKU_DEPLOY_BRANCH="$(fn-git-computed-deploy-branch "$APP")" || return 1
   if fn-git-cmd "$APP_ROOT" rev-parse "$DOKKU_DEPLOY_BRANCH" &>/dev/null; then
     dokku_log_fail "The clone subcommand can only be executed for new applications"
   fi
 
   if [[ -z "$GIT_REF" ]]; then
-    GIT_REF="$(fn-git-computed-deploy-branch "$APP")"
+    GIT_REF="$DOKKU_DEPLOY_BRANCH"
   fi
 
   fn-git-validate-value "git remote" "$GIT_REMOTE"
@@ -475,7 +479,7 @@ fn-git-clone() {
     fi
   fi
 
-  DOKKU_DEPLOY_BRANCH="$(fn-git-computed-deploy-branch "$APP")"
+  DOKKU_DEPLOY_BRANCH="$(fn-git-computed-deploy-branch "$APP")" || return 1
   if [[ "$GIT_REF" != "$DOKKU_DEPLOY_BRANCH" ]]; then
     if [[ "$is_ref" == "true" ]]; then
       fn-git-cmd "$TMP_CLONE_DIR" branch -qq -D "$DOKKU_DEPLOY_BRANCH" 2>/dev/null || true
@@ -509,16 +513,9 @@ fn-git-fetch() {
   fn-git-validate-value "git remote" "$GIT_REMOTE"
   fn-git-validate-value "git ref" "$GIT_REF"
 
-  local DOKKU_DEPLOY_BRANCH="$(fn-git-computed-deploy-branch "$APP")"
+  DOKKU_DEPLOY_BRANCH="$(fn-git-computed-deploy-branch "$APP")" || return 1
   if ! fn-git-cmd "$APP_ROOT" rev-parse "$DOKKU_DEPLOY_BRANCH" &>/dev/null; then
     dokku_log_fail "The fetch subcommand can only be executed for existing applications"
-  fi
-
-  DOKKU_DEPLOY_BRANCH="$(fn-git-computed-deploy-branch "$APP")"
-  if ! fn-git-cmd "$APP_ROOT" check-ref-format --branch "$DOKKU_DEPLOY_BRANCH" &>/dev/null; then
-    dokku_log_warn "Invalid branch name '$DOKKU_DEPLOY_BRANCH' specified via deploy-branch setting."
-    dokku_log_warn "For more details, please see the man page for 'git-check-ref-format.'"
-    return
   fi
 
   fn-git-apply-fsck-config "$APP"
@@ -537,44 +534,69 @@ fn-git-fetch() {
 fn-git-has-code() {
   declare desc="checks if there is code at a specific branch"
   declare APP="$1" DOKKU_DEPLOY_BRANCH="$2"
+  local APP_ROOT="$DOKKU_ROOT/$APP"
 
   if [[ -z "$DOKKU_DEPLOY_BRANCH" ]]; then
-    DOKKU_DEPLOY_BRANCH="$(fn-git-computed-deploy-branch "$APP")"
+    DOKKU_DEPLOY_BRANCH="$(fn-git-computed-deploy-branch "$APP")" || return 1
   fi
+  fn-git-validate-deploy-branch "$DOKKU_DEPLOY_BRANCH" || return 1
 
-  local HEAD_FILE="$DOKKU_ROOT/$APP/refs/heads/$DOKKU_DEPLOY_BRANCH"
-  if [[ -f "$HEAD_FILE" ]]; then
-    return 0
-  fi
-
-  return 1
+  [[ -d "$APP_ROOT/refs" ]] || return 1
+  fn-git-cmd "$APP_ROOT" show-ref --verify --quiet "refs/heads/$DOKKU_DEPLOY_BRANCH"
 }
 
 fn-git-last-updated-at() {
   declare desc="retrieve the deploy branch for a given application"
   declare APP="$1"
-  local DOKKU_DEPLOY_BRANCH="$(fn-git-computed-deploy-branch "$APP")"
-  local HEAD_FILE="$DOKKU_ROOT/$APP/refs/heads/$DOKKU_DEPLOY_BRANCH"
+  local DOKKU_DEPLOY_BRANCH HEAD_FILE
+
+  DOKKU_DEPLOY_BRANCH="$(fn-git-computed-deploy-branch "$APP")" || return 1
+  HEAD_FILE="$DOKKU_ROOT/$APP/refs/heads/$DOKKU_DEPLOY_BRANCH"
 
   if [[ -f "$HEAD_FILE" ]]; then
     stat -c %Y "$HEAD_FILE"
   fi
 }
 
+fn-git-is-valid-deploy-branch() {
+  declare desc="returns whether a value is a valid git branch name"
+  declare VALUE="$1"
+
+  [[ -n "$VALUE" ]] || return 1
+  [[ "$VALUE" != -* ]] || return 1
+  git check-ref-format "refs/heads/$VALUE" &>/dev/null
+}
+
+fn-git-validate-deploy-branch() {
+  declare desc="fails if a value is not a valid git branch name"
+  declare VALUE="$1"
+
+  if ! fn-git-is-valid-deploy-branch "$VALUE"; then
+    dokku_log_fail "Invalid deploy-branch specified: $VALUE"
+  fi
+}
+
 fn-git-computed-deploy-branch() {
-  declare desc="retrieve the deploy branch for a given application"
+  declare desc="retrieve the deploy branch for a given application, failing when it is not a valid git branch name"
   local APP="$1"
   local DEFAULT_BRANCH="${2-master}"
+  local DOKKU_DEPLOY_BRANCH DOKKU_GLOBAL_DEPLOY_BRANCH COMPUTED_BRANCH
 
-  local DOKKU_DEPLOY_BRANCH="$(fn-plugin-property-get "git" "$APP" "deploy-branch" "")"
-  local DOKKU_GLOBAL_DEPLOY_BRANCH="$(fn-plugin-property-get "git" "--global" "deploy-branch" "")"
+  DOKKU_DEPLOY_BRANCH="$(fn-plugin-property-get "git" "$APP" "deploy-branch" "")"
+  DOKKU_GLOBAL_DEPLOY_BRANCH="$(fn-plugin-property-get "git" "--global" "deploy-branch" "")"
   if [[ -n "$DOKKU_DEPLOY_BRANCH" ]]; then
-    echo "$DOKKU_DEPLOY_BRANCH"
+    COMPUTED_BRANCH="$DOKKU_DEPLOY_BRANCH"
   elif [[ -n "$DOKKU_GLOBAL_DEPLOY_BRANCH" ]]; then
-    echo "$DOKKU_GLOBAL_DEPLOY_BRANCH"
+    COMPUTED_BRANCH="$DOKKU_GLOBAL_DEPLOY_BRANCH"
   else
-    echo "$DEFAULT_BRANCH"
+    COMPUTED_BRANCH="$DEFAULT_BRANCH"
   fi
+
+  if [[ -n "$COMPUTED_BRANCH" ]]; then
+    fn-git-validate-deploy-branch "$COMPUTED_BRANCH"
+  fi
+
+  echo "$COMPUTED_BRANCH"
 }
 
 fn-git-computed-keep-git-dir() {
@@ -649,7 +671,13 @@ fn-git-setup-build-dir() {
 fn-git-setup-build-dir-new() {
   declare APP="$1" GIT_WORKDIR="$2" REV="$3"
   local APP_ROOT="$DOKKU_ROOT/$APP"
-  local DOKKU_DEPLOY_BRANCH="$(fn-git-computed-deploy-branch "$APP")"
+  local DOKKU_DEPLOY_BRANCH
+  DOKKU_DEPLOY_BRANCH="$(fn-git-computed-deploy-branch "$APP")" || return 1
+
+  if [[ -z "$REV" ]] || [[ "$REV" == -* ]]; then
+    dokku_log_warn "Invalid revision specified: $REV"
+    return 1
+  fi
 
   # unset the git quarantine path to allow us to use 2.13.0+
   # See this issue for more information: https://github.com/dokku/dokku/issues/2796
@@ -661,16 +689,16 @@ fn-git-setup-build-dir-new() {
 
   # repo workaround from https://gitlab.com/gitlab-org/gitlab-foss/-/issues/52249
   # and https://docs.gitlab.com/ee/user/project/repository/repository_mirroring.html#preventing-conflicts-using-a-pre-receive-hook
-  fn-git-cmd "$APP_ROOT" archive --format=tar -o "$ARCHIVE_TMP" "$REV"
-  fn-archive-extract-tar "$ARCHIVE_TMP" "$GIT_WORKDIR" "tar" 0 "git"
+  fn-git-cmd "$APP_ROOT" archive --format=tar -o "$ARCHIVE_TMP" "$REV" || return 1
+  fn-archive-extract-tar "$ARCHIVE_TMP" "$GIT_WORKDIR" "tar" 0 "git" || return 1
   rm -f "$ARCHIVE_TMP" >/dev/null 2>&1 || true
-  suppress_output fn-git-cmd "$GIT_WORKDIR" clone --bare "$DOKKU_ROOT/$APP" .git
-  suppress_output fn-git-cmd "$GIT_WORKDIR" config --local gc.auto 0
-  suppress_output fn-git-cmd "$GIT_WORKDIR" config --local --bool core.bare false
-  suppress_output fn-git-cmd "$GIT_WORKDIR" config --local receive.denyCurrentBranch ignore
-  suppress_output fn-git-cmd "$GIT_WORKDIR" symbolic-ref HEAD "refs/heads/$DOKKU_DEPLOY_BRANCH"
-  suppress_output fn-git-cmd "$GIT_WORKDIR" reset "$REV" -- .
-  suppress_output fn-git-cmd "$GIT_WORKDIR" push $GIT_WORKDIR $REV:refs/heads/$DOKKU_DEPLOY_BRANCH
+  suppress_output fn-git-cmd "$GIT_WORKDIR" clone --bare -- "$DOKKU_ROOT/$APP" .git || return 1
+  suppress_output fn-git-cmd "$GIT_WORKDIR" config --local gc.auto 0 || return 1
+  suppress_output fn-git-cmd "$GIT_WORKDIR" config --local --bool core.bare false || return 1
+  suppress_output fn-git-cmd "$GIT_WORKDIR" config --local receive.denyCurrentBranch ignore || return 1
+  suppress_output fn-git-cmd "$GIT_WORKDIR" symbolic-ref HEAD "refs/heads/$DOKKU_DEPLOY_BRANCH" || return 1
+  suppress_output fn-git-cmd "$GIT_WORKDIR" reset "$REV" -- . || return 1
+  suppress_output fn-git-cmd "$GIT_WORKDIR" push -- "$GIT_WORKDIR" "$REV:refs/heads/$DOKKU_DEPLOY_BRANCH" || return 1
 
   fn-git-setup-build-dir-submodules "$APP" "$GIT_WORKDIR"
 }

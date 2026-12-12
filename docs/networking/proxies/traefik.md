@@ -265,7 +265,7 @@ By default, Traefik uses TLS-ALPN-01 challenge for obtaining certificates. To sw
     dokku traefik:set --global dns-provider-cf_api_key your-api-key
     ```
 
-The `dns-provider-` prefix will be stripped and the variable name will be uppercased when passed to the Traefik container. For example, `dns-provider-cf_api_email` becomes `CF_API_EMAIL`.
+The `dns-provider-` prefix will be stripped and the variable name will be uppercased when passed to the Traefik container. For example, `dns-provider-cf_api_email` becomes `CF_API_EMAIL`. The part after the prefix must be an environment variable name: it may contain only letters, digits and underscores, and may not start with a digit.
 
 Each configured variable is surfaced by `traefik:report` as `--traefik-global-dns-provider-<env_var>`. As these values are provider credentials, they are masked as `*******` in the default report output, including the aggregate `dokku report`. The raw value is returned when the flag is requested explicitly or when the report is rendered as json:
 
