@@ -40,3 +40,15 @@ func TestFilterHostReservedEnv(t *testing.T) {
 	Expect(FilterHostReservedEnv(env)).To(Equal(map[string]string{"DATABASE_URL": "postgres://"}))
 	Expect(env).To(HaveLen(4))
 }
+
+func TestIsValidAppUser(t *testing.T) {
+	RegisterTestingT(t)
+
+	for _, value := range []string{"herokuishuser", "postgres", "_apt", "www-data", "app_1", "1000", "0"} {
+		Expect(IsValidAppUser(value)).To(BeTrue(), value)
+	}
+
+	for _, value := range []string{"", "x --privileged", "Root", "1user", "user\"", "a/b", "user name", "-user", "abcdefghijklmnopqrstuvwxyz0123456", "12345678901"} {
+		Expect(IsValidAppUser(value)).To(BeFalse(), value)
+	}
+}

@@ -1,6 +1,7 @@
 package common
 
 import (
+	"regexp"
 	"strings"
 )
 
@@ -34,6 +35,12 @@ var hostReservedEnvPrefixes = []string{
 	"SIGIL_",
 }
 
+// appUserPattern matches a POSIX-style user name of at most 32 characters
+var appUserPattern = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
+
+// appUIDPattern matches a numeric user id
+var appUIDPattern = regexp.MustCompile(`^[0-9]{1,10}$`)
+
 // IsHostReservedEnvKey reports whether an app or global config key names an
 // environment variable that a host process started by dokku interprets: bash
 // (BASH_ENV, SHELLOPTS, PS4), the dynamic loader (LD_PRELOAD), the docker CLI
@@ -66,4 +73,12 @@ func FilterHostReservedEnv(env map[string]string) map[string]string {
 	}
 
 	return filtered
+}
+
+// IsValidAppUser reports whether value is usable as the DOKKU_APP_USER of a
+// herokuish app: a user name of at most 32 characters, starting with a
+// lowercase letter or underscore and containing only lowercase letters,
+// digits, underscores and hyphens, or a numeric user id.
+func IsValidAppUser(value string) bool {
+	return appUserPattern.MatchString(value) || appUIDPattern.MatchString(value)
 }
