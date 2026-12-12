@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/dokku/dokku/plugins/common"
 )
@@ -184,6 +185,10 @@ func reportSha(appName string) string {
 
 func reportLastUpdatedAt(appName string) string {
 	branch := reportComputedDeployBranch(appName)
+	if !isValidDeployBranch(branch) {
+		return ""
+	}
+
 	headFile := filepath.Join(common.MustGetEnv("DOKKU_ROOT"), appName, "refs", "heads", branch)
 	info, err := os.Stat(headFile)
 	if err != nil {
@@ -191,4 +196,21 @@ func reportLastUpdatedAt(appName string) string {
 	}
 
 	return strconv.FormatInt(info.ModTime().Unix(), 10)
+}
+
+// isValidDeployBranch returns whether a value is a valid git branch name
+func isValidDeployBranch(branch string) bool {
+	if branch == "" || strings.HasPrefix(branch, "-") {
+		return false
+	}
+
+	result, err := common.CallExecCommand(common.ExecCommandInput{
+		Command: "git",
+		Args:    []string{"check-ref-format", "refs/heads/" + branch},
+	})
+	if err != nil {
+		return false
+	}
+
+	return result.ExitCode == 0
 }

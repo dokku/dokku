@@ -51,6 +51,28 @@ teardown() {
   assert_output_contains "global traefik information"
 }
 
+@test "(traefik:set) dns-provider key names are validated" {
+  run /bin/bash -c "dokku traefik:set --global dns-provider-test_key value"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  for key in "dns-provider-x/../y" "dns-provider-a-b" "dns-provider-" "dns-provider-1abc" "dns-provider-a.b"; do
+    run /bin/bash -c "dokku traefik:set --global '$key' value"
+    echo "key: $key"
+    echo "output: $output"
+    echo "status: $status"
+    assert_failure
+    assert_output_contains "Invalid key specified"
+  done
+
+  run /bin/bash -c "dokku traefik:set --global dns-provider-x/../y"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid key specified"
+}
+
 @test "(traefik:report) dns-provider values are masked unless queried" {
   run /bin/bash -c "dokku traefik:set --global dns-provider-test_key secretvalue"
   assert_success

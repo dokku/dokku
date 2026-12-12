@@ -8,6 +8,7 @@ setup() {
 }
 
 teardown() {
+  dokku git:set --global deploy-branch >/dev/null 2>&1 || true
   destroy_app
   global_teardown
 }
@@ -185,6 +186,91 @@ teardown() {
   assert_output_not_exists
 }
 
+@test "(git:set) deploy-branch accepts valid branch names" {
+  run /bin/bash -c "dokku git:set $TEST_APP deploy-branch feature/new-thing"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku git:report $TEST_APP --git-deploy-branch"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "feature/new-thing"
+
+  run /bin/bash -c "dokku git:set --global deploy-branch main"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku git:set --global deploy-branch"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+}
+
+@test "(git:set) deploy-branch rejects invalid branch names" {
+  for value in "../x" "-x" "a b" "a..b" "x.lock" "@{-1}"; do
+    run /bin/bash -c "dokku git:set $TEST_APP deploy-branch '$value'"
+    echo "value: $value"
+    echo "output: $output"
+    echo "status: $status"
+    assert_failure
+    assert_output_contains "Invalid value for deploy-branch"
+
+    run /bin/bash -c "dokku git:set --global deploy-branch '$value'"
+    echo "value: $value"
+    echo "output: $output"
+    echo "status: $status"
+    assert_failure
+    assert_output_contains "Invalid value for deploy-branch"
+  done
+
+  run /bin/bash -c "dokku git:report $TEST_APP --git-computed-deploy-branch"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "master"
+}
+
+@test "(git) [deploy-branch] invalid stored value fails" {
+  run /bin/bash -c "dokku git:initialize $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  write_invalid_deploy_branch "$TEST_APP" "../../x"
+
+  run_plugn_trigger git-deploy-branch "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid deploy-branch specified"
+
+  run_plugn_trigger git-has-code "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid deploy-branch specified"
+
+  run_plugn_trigger receive-app "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid deploy-branch specified"
+
+  run /bin/bash -c "dokku git:set $TEST_APP deploy-branch"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run_plugn_trigger git-deploy-branch "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "master"
+}
+
 @test "(git:report) raw and computed keys in --format json" {
   run /bin/bash -c "dokku git:report $TEST_APP --format json | jq -r '.\"deploy-branch\"'"
   echo "output: $output"
@@ -359,4 +445,14 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
+}
+
+write_invalid_deploy_branch() {
+  declare desc="writes a deploy-branch property value directly, bypassing git:set"
+  declare APP="$1" VALUE="$2"
+  local PROPERTY_DIR="$DOKKU_LIB_ROOT/config/git/$APP"
+
+  mkdir -p "$PROPERTY_DIR"
+  echo -n "$VALUE" >"$PROPERTY_DIR/deploy-branch"
+  chown -R dokku:dokku "$PROPERTY_DIR"
 }

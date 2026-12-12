@@ -81,11 +81,6 @@ cmd-git-hook() {
   fn-git-verify-app "$APP"
 
   DOKKU_DEPLOY_BRANCH="$(fn-git-computed-deploy-branch "$APP")"
-  if ! git check-ref-format --branch "$DOKKU_DEPLOY_BRANCH" &>/dev/null; then
-    echo $'\e[1G\e[K'"-----> WARNING: Invalid branch name '$DOKKU_DEPLOY_BRANCH' specified via deploy-branch setting."
-    echo $'\e[1G\e[K'"-----> For more details, please see the man page for 'git-check-ref-format.'"
-    return
-  fi
 
   local oldrev newrev refname
   while read -r oldrev newrev refname; do
@@ -102,6 +97,10 @@ cmd-git-hook() {
       elif [[ -z "$(fn-git-computed-deploy-branch "$APP" "")" ]]; then
         local deploy_branch="${refname/refs\/heads\//}"
         deploy_branch="${deploy_branch/refs\/tags\//}"
+        if ! fn-git-is-valid-deploy-branch "$deploy_branch"; then
+          echo $'\e[1G\e[K'"-----> WARNING: deploy did not complete, '${deploy_branch}' is not a valid deploy-branch."
+          continue
+        fi
 
         echo $'\e[1G\e[K'"-----> Set ${deploy_branch} as deploy-branch"
         fn-plugin-property-write "git" "$APP" "deploy-branch" "${deploy_branch}"
@@ -120,17 +119,19 @@ git_build() {
   local APP="$1" REV="$2"
   local DOKKU_DEPLOY_BRANCH ENV_VAR_NAME REF
   if [[ -n "$REV" ]]; then
+    if [[ "$REV" == -* ]] || ! REF="$(fn-git-cmd "$DOKKU_ROOT/$APP" rev-parse --verify --quiet "${REV}^{commit}")"; then
+      echo $'\e[1G\e[K'"-----> WARNING: Cannot build from '$REV' as it is not a commit."
+      return 1
+    fi
     ENV_VAR_NAME="$(fn-git-rev-env-var "$APP")"
     if [[ -n "$ENV_VAR_NAME" ]]; then
       DOKKU_QUIET_OUTPUT=1 config_set --no-restart "$APP" "${ENV_VAR_NAME}=${REV}"
     fi
-    local REF="$REV"
   else
-    DOKKU_DEPLOY_BRANCH="$(fn-git-computed-deploy-branch "$APP")"
-    if [[ -f "$DOKKU_ROOT/$APP/refs/heads/$DOKKU_DEPLOY_BRANCH" ]]; then
-      REF=$(<"$DOKKU_ROOT/$APP/refs/heads/$DOKKU_DEPLOY_BRANCH")
-    else
+    DOKKU_DEPLOY_BRANCH="$(fn-git-computed-deploy-branch "$APP")" || return 1
+    if ! REF="$(fn-git-cmd "$DOKKU_ROOT/$APP" rev-parse --verify --quiet "refs/heads/${DOKKU_DEPLOY_BRANCH}^{commit}")"; then
       echo $'\e[1G\e[K'"-----> WARNING: Cannot build from '$DOKKU_DEPLOY_BRANCH' as there are no commits stored at that branch."
+      REF=""
     fi
   fi
 
