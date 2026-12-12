@@ -192,6 +192,17 @@ func main() {
 			fmt.Fprintln(os.Stderr, err.Error())
 			os.Exit(1)
 		}
+	case "migration-mark":
+		name := flag.Arg(2)
+		if err := common.MarkConfigMigrationRan(pluginName, name); err != nil {
+			fmt.Fprintln(os.Stderr, err.Error())
+			os.Exit(1)
+		}
+	case "migration-ran":
+		name := flag.Arg(2)
+		if !common.ConfigMigrationRan(pluginName, name) {
+			os.Exit(1)
+		}
 	case "migrate-config-to-property":
 		property := flag.Arg(2)
 		configVar := flag.Arg(3)

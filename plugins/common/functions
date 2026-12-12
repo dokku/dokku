@@ -1381,8 +1381,12 @@ fn-migrate-config-to-property() {
     source "$PLUGIN_AVAILABLE_PATH/config/functions"
   fi
 
-  if ! declare -f -F fn-plugin-property-write >/dev/null; then
+  if ! declare -f -F fn-plugin-config-migration-ran >/dev/null; then
     source "$PLUGIN_CORE_AVAILABLE_PATH/common/property-functions"
+  fi
+
+  if fn-plugin-config-migration-ran "$PLUGIN" "$CONFIG_VAR"; then
+    return
   fi
 
   if [[ -n "$GLOBAL_CONFIG_VAR" ]]; then
@@ -1402,6 +1406,8 @@ fn-migrate-config-to-property() {
       DOKKU_QUIET_OUTPUT=1 config_unset --no-restart "$app" "$CONFIG_VAR" || true
     fi
   done
+
+  fn-plugin-config-migration-mark "$PLUGIN" "$CONFIG_VAR"
 }
 
 fn-registry-docker-config-dir() {

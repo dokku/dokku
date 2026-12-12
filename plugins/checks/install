@@ -65,8 +65,15 @@ trigger-checks-install() {
   # files have to be drained before any deprecated config var is read
   plugn trigger config-migrate-env
 
-  migrate_checks_vars_0_5_0 "$@"
-  migrate_checks_vars_0_6_0 "$@"
+  if ! fn-plugin-config-migration-ran "checks" "migrate_checks_vars_0_5_0"; then
+    migrate_checks_vars_0_5_0 "$@"
+    fn-plugin-config-migration-mark "checks" "migrate_checks_vars_0_5_0"
+  fi
+
+  if ! fn-plugin-config-migration-ran "checks" "migrate_checks_vars_0_6_0"; then
+    migrate_checks_vars_0_6_0 "$@"
+    fn-plugin-config-migration-mark "checks" "migrate_checks_vars_0_6_0"
+  fi
 
   "$PLUGIN_CORE_AVAILABLE_PATH/common/prop" migrate-config-to-property checks wait-to-retire DOKKU_WAIT_TO_RETIRE --global-config-var DOKKU_WAIT_TO_RETIRE
   "$PLUGIN_CORE_AVAILABLE_PATH/common/prop" migrate-config-to-property checks disabled DOKKU_CHECKS_DISABLED

@@ -364,3 +364,18 @@ func runConcurrently(n int, fn func(i int) error) error {
 	wg.Wait()
 	return errors.Join(errs...)
 }
+
+func TestConfigMigrationMarkers(t *testing.T) {
+	setupPropertyMapTest(t)
+
+	Expect(ConfigMigrationRan(propertyTestPlugin, "DOKKU_APP_PROXY_TYPE")).To(BeFalse())
+	Expect(MarkConfigMigrationRan(propertyTestPlugin, "DOKKU_APP_PROXY_TYPE")).To(Succeed())
+	Expect(ConfigMigrationRan(propertyTestPlugin, "DOKKU_APP_PROXY_TYPE")).To(BeTrue())
+	Expect(ConfigMigrationRan(propertyTestPlugin, "DOKKU_PROXY_TYPE")).To(BeFalse())
+
+	Expect(MarkConfigMigrationRan(propertyTestPlugin, "DOKKU_APP_PROXY_TYPE")).To(Succeed())
+	Expect(MarkConfigMigrationRan(propertyTestPlugin, "DOKKU_PROXY_TYPE")).To(Succeed())
+	lines, err := PropertyListGet(propertyTestPlugin, "--global", ConfigMigrationsProperty)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(lines).To(Equal([]string{"DOKKU_APP_PROXY_TYPE", "DOKKU_PROXY_TYPE"}))
+}

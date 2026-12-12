@@ -172,3 +172,15 @@ fn-plugin-property-lock-held() {
   done <<<"$DOKKU_LOCKED_DIRECTORIES"
   return 1
 }
+
+fn-plugin-config-migration-ran() {
+  declare desc="returns whether a plugin's named config migration has completed"
+  declare PLUGIN="$1" NAME="$2"
+  "$PLUGIN_CORE_AVAILABLE_PATH/common/prop" "migration-ran" "$PLUGIN" "$NAME"
+}
+
+fn-plugin-config-migration-mark() {
+  declare desc="records that a plugin's named config migration has completed, so it never runs again"
+  declare PLUGIN="$1" NAME="$2"
+  "$PLUGIN_CORE_AVAILABLE_PATH/common/prop" "migration-mark" "$PLUGIN" "$NAME"
+}
