@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 source "$PLUGIN_CORE_AVAILABLE_PATH/common/functions"
 source "$PLUGIN_CORE_AVAILABLE_PATH/common/property-functions"
+source "$PLUGIN_AVAILABLE_PATH/git/internal-functions"
 set -eo pipefail
 [[ $DOKKU_TRACE ]] && set -x
 
@@ -24,6 +25,10 @@ cmd-git-set() {
 
   if [[ "$KEY" == "build-dir-allowed-paths" ]] && [[ "$APP" != "--global" ]]; then
     dokku_log_fail "The build-dir-allowed-paths property can only be set globally"
+  fi
+
+  if [[ "$KEY" == "deploy-branch" ]] && [[ -n "$VALUE" ]] && ! fn-git-is-valid-deploy-branch "$VALUE"; then
+    dokku_log_fail "Invalid value for deploy-branch: must be a valid git branch name"
   fi
 
   if [[ "$KEY" == "archive-max-files" ]] || [[ "$KEY" == "archive-max-size" ]]; then
