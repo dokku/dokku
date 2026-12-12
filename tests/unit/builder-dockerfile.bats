@@ -12,6 +12,15 @@ teardown() {
   destroy_app
 }
 
+@test "(builder-dockerfile) [build-args] normalizes supported options" {
+  export PLUGIN_CORE_AVAILABLE_PATH
+  run /bin/bash -c 'source "$PLUGIN_CORE_AVAILABLE_PATH/builder-dockerfile/internal-functions"; fn-builder-dockerfile-build-args --not-supported x -m=1g --build-arg A=B -D --check --memory-swap 2g --target=prod | tr "\0" "\n"'
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "$(printf '%s\n' '--memory=1g' '--build-arg=A=B' '-D' '--check' '--memory-swap=2g' '--target=prod')"
+}
+
 @test "(builder-dockerfile:report) info-flag works before deploy" {
   run /bin/bash -c "dokku builder-dockerfile:report $TEST_APP --builder-dockerfile-dockerfile-path"
   echo "output: $output"

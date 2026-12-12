@@ -25,6 +25,15 @@ teardown() {
   global_teardown
 }
 
+@test "(builder-railpack) [build-args] normalizes supported options" {
+  export PLUGIN_CORE_AVAILABLE_PATH
+  run /bin/bash -c 'source "$PLUGIN_CORE_AVAILABLE_PATH/builder-railpack/internal-functions"; fn-builder-railpack-build-args --not-supported x -e=K=V --env A=B --show-plan --platform linux/amd64 --no-cache --start-cmd=run | tr "\0" "\n"'
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "$(printf '%s\n' '--env=K=V' '--env=A=B' '--show-plan' '--platform=linux/amd64' '--no-cache' '--start-cmd=run')"
+}
+
 @test "(builder-railpack:report) info-flag works before deploy" {
   run /bin/bash -c "dokku builder-railpack:report $TEST_APP --builder-railpack-railpackjson-path"
   echo "output: $output"

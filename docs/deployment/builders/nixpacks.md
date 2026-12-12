@@ -45,6 +45,8 @@ Alternatively, a full value may be provided in the form of `--env KEY=VALUE`:
 dokku docker-options:add node-js-app build '--env NODE_ENV=production'
 ```
 
+The following `nixpacks build` options are passed through from the `build` phase: `--add-host`, `--apt` (`-a`), `--build-cmd` (`-b`), `--cache-from`, `--cache-key`, `--docker-host`, `--docker-tls-verify`, `--env` (`-e`), `--incremental-cache-image`, `--install-cmd` (`-i`), `--label` (`-l`), `--libs`, `--pkgs` (`-p`), `--platform` and `--start-cmd` (`-s`), along with the `--inline-cache`, `--no-cache` and `--no-error-without-start` flags. Values may be given as `--option value` or `--option=value`, flags must be given without a value, and any other option is ignored.
+
 ### Changing the `nixpacks.toml` location
 
 The `nixpacks.toml` is expected to be found in a specific directory, depending on the deploy approach:

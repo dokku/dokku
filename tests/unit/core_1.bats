@@ -121,6 +121,38 @@ teardown() {
   assert_line 1 "a b"
 }
 
+@test "(common) [docker-args] fn-docker-args-filter normalizes supported options" {
+  export PLUGIN_CORE_AVAILABLE_PATH
+  run /bin/bash -c 'source "$PLUGIN_CORE_AVAILABLE_PATH/common/functions"; fn-docker-args-filter "-l:--label --label:--label -e:--env --env:--env" "--no-cache" --not-supported x --label a=b -e K=V --no-cache "" --unknown=1 --env=X=Y -l=c=d --label= | tr "\0" "\n"'
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "$(printf '%s\n' '--label=a=b' '--env=K=V' '--no-cache' '--env=X=Y' '--label=c=d' '--label=')"
+}
+
+@test "(common) [docker-args] fn-docker-args-filter keeps space-form values as given" {
+  export PLUGIN_CORE_AVAILABLE_PATH
+  run /bin/bash -c 'source "$PLUGIN_CORE_AVAILABLE_PATH/common/functions"; fn-docker-args-filter "-l:--label --label:--label -e:--env --env:--env" "--no-cache" -- --label -x --env "" --no-cache=true --label | tr "\0" "\n"'
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "$(printf '%s\n' '--label=-x' '--env=')"
+}
+
+@test "(common) [docker-args] fn-docker-args-filter ignores option names that are not plain names" {
+  export PLUGIN_CORE_AVAILABLE_PATH
+  export DOKKU_TEST_MARKER="$BATS_TEST_TMPDIR/marker"
+  export DOKKU_TEST_P1='--x$(touch $DOKKU_TEST_MARKER)=1'
+  export DOKKU_TEST_P2='--a[$(touch $DOKKU_TEST_MARKER)]=1'
+  run /bin/bash -c 'source "$PLUGIN_CORE_AVAILABLE_PATH/common/functions"; fn-docker-args-filter "-l:--label --label:--label -e:--env --env:--env" "--no-cache" --label a "$DOKKU_TEST_P1" "$DOKKU_TEST_P2" --env=K=V | tr "\0" "\n"'
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "$(printf '%s\n' '--label=a' '--env=K=V')"
+  [[ ! -e "$DOKKU_TEST_MARKER" ]] || flunk "option name was evaluated"
+  unset DOKKU_TEST_MARKER DOKKU_TEST_P1 DOKKU_TEST_P2
+}
+
 @test "(common) [preserve-env] fn-sudo-preserve-env-flag emits only the requested names" {
   run /bin/bash -c "source '$PLUGIN_CORE_AVAILABLE_PATH/common/functions'; fn-sudo-preserve-env-flag DOKKU_TRACE DOKKU_APP_NAME"
   echo "output: $output"

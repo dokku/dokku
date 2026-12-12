@@ -16,6 +16,15 @@ teardown() {
   global_teardown
 }
 
+@test "(builder-pack) [build-args] normalizes supported options" {
+  export PLUGIN_CORE_AVAILABLE_PATH
+  run /bin/bash -c 'source "$PLUGIN_CORE_AVAILABLE_PATH/builder-pack/internal-functions"; fn-builder-pack-build-args --not-supported x --buildpack-registry=r -b bp --env=TRACE=true -v /a:/b --clear-cache --publish --pull-policy=never -e K=V | tr "\0" "\n"'
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "$(printf '%s\n' '--buildpack-registry=r' '--buildpack=bp' '--env=TRACE=true' '--volume=/a:/b' '--clear-cache' '--publish' '--pull-policy=never' '--env=K=V')"
+}
+
 @test "(builder-pack:report) info-flag works before deploy" {
   run /bin/bash -c "dokku builder-pack:report $TEST_APP --builder-pack-projecttoml-path"
   echo "output: $output"

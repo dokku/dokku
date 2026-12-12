@@ -29,3 +29,28 @@ fn-builder-nixpacks-nixpackstoml-path() {
 
   fn-plugin-property-get "builder-nixpacks" "$APP" "nixpackstoml-path" ""
 }
+
+fn-builder-nixpacks-build-args() {
+  declare desc="outputs the build args supported by nixpacks as NUL-delimited fields"
+  local -a VALUE_OPTIONS=(
+    -i:--install-cmd --install-cmd:--install-cmd
+    -l:--label --label:--label
+    -b:--build-cmd --build-cmd:--build-cmd
+    -s:--start-cmd --start-cmd:--start-cmd
+    -p:--pkgs --pkgs:--pkgs
+    -a:--apt --apt:--apt
+    -e:--env --env:--env
+    --platform:--platform
+    --cache-key:--cache-key
+    --incremental-cache-image:--incremental-cache-image
+    --libs:--libs
+    --cache-from:--cache-from
+    --docker-host:--docker-host
+    --add-host:--add-host
+    --docker-tls-verify:--docker-tls-verify
+  )
+  local -a FLAG_OPTIONS=(--no-cache --inline-cache --no-error-without-start)
+
+  fn-docker-args-filter "${VALUE_OPTIONS[*]}" "${FLAG_OPTIONS[*]}" "$@"
+  return 0
+}

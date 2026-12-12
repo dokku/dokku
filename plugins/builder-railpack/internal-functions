@@ -29,3 +29,20 @@ fn-builder-railpack-railpackjson-path() {
 
   fn-plugin-property-get "builder-railpack" "$APP" "railpackjson-path" ""
 }
+
+fn-builder-railpack-build-args() {
+  declare desc="outputs the build args supported by railpack as NUL-delimited fields"
+  local -a VALUE_OPTIONS=(
+    --platform:--platform
+    --progress:--progress
+    --cache-key:--cache-key
+    -e:--env --env:--env
+    --previous:--previous
+    --build-cmd:--build-cmd
+    --start-cmd:--start-cmd
+  )
+  local -a FLAG_OPTIONS=(--show-plan --error-missing-start --no-cache)
+
+  fn-docker-args-filter "${VALUE_OPTIONS[*]}" "${FLAG_OPTIONS[*]}" "$@"
+  return 0
+}
