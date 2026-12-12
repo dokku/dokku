@@ -369,12 +369,44 @@ func (e *Env) DockerArgsString() string {
 	return e.stringWithPrefixAndSeparator("--env=", " ")
 }
 
-// DockerArgsKeysString gets the contents of this Env in the form -env=KEY --env...
+// DockerArgsKeysString gets the contents of this Env in the form --env=KEY --env...
+// so that docker reads each value from its own environment. Keys reserved for
+// host processes are never placed in that environment, so they are emitted
+// with their value inline instead.
 func (e *Env) DockerArgsKeysString() string {
+	return e.keysWithReservedInline("--env=", "--env=")
+}
+
+// WithoutHostReservedKeys returns a copy of this Env without the keys that
+// common.IsHostReservedEnvKey reports as reserved for host processes
+func (e *Env) WithoutHostReservedKeys() *Env {
+	return &Env{
+		name:     e.name,
+		filename: "",
+		env:      common.FilterHostReservedEnv(e.env),
+	}
+}
+
+// keysWithReservedInline renders every key as keyPrefix+KEY, except keys
+// reserved for host processes, which are rendered single-quoted with their
+// value as inlinePrefix'KEY=value'. A reserved key whose value spans several
+// lines cannot be passed through the docker args tokenizer and is skipped
+// with a warning.
+func (e *Env) keysWithReservedInline(keyPrefix string, inlinePrefix string) string {
 	keys := e.Keys()
-	entries := make([]string, len(keys))
-	for i, k := range keys {
-		entries[i] = fmt.Sprintf("%s%s", "--env=", k)
+	entries := make([]string, 0, len(keys))
+	for _, k := range keys {
+		if !common.IsHostReservedEnvKey(k) {
+			entries = append(entries, keyPrefix+k)
+			continue
+		}
+
+		v := e.env[k]
+		if strings.ContainsAny(v, "\r\n") {
+			common.LogWarn(fmt.Sprintf("Skipping %s: config values for names reserved for host processes cannot span multiple lines", k))
+			continue
+		}
+		entries = append(entries, fmt.Sprintf("%s'%s=%s'", inlinePrefix, k, SingleQuoteEscape(v)))
 	}
 	return strings.Join(entries, " ")
 }
@@ -408,14 +440,11 @@ func (e *Env) JSONListString() string {
 	return string(data)
 }
 
-// PackArgKeysAsString gets the contents of this Env in the form -env KEY --env...
+// PackArgKeysAsString gets the contents of this Env in the form --env KEY --env...
+// so that pack reads each value from its own environment. Keys reserved for
+// host processes are emitted with their value inline instead.
 func (e *Env) PackArgKeysAsString() string {
-	keys := e.Keys()
-	entries := make([]string, len(keys))
-	for i, k := range keys {
-		entries[i] = fmt.Sprintf("%s%s", "--env ", k)
-	}
-	return strings.Join(entries, " ")
+	return e.keysWithReservedInline("--env ", "--env ")
 }
 
 // ShellString gets the contents of this Env in the form "KEY='value' KEY2='value'"

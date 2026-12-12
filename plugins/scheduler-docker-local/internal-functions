@@ -347,7 +347,5 @@ fn-scheduler-docker-local-start-app-container() {
   done
   set -- "${DOCKER_ARGS[@]}"
 
-  eval "$(config_export app "$APP" --merged)"
-  # shellcheck disable=SC2124
-  "$DOCKER_BIN" container create "$@"
+  fn-config-run-with-app-env "$APP" true "$DOCKER_BIN" container create "$@"
 }

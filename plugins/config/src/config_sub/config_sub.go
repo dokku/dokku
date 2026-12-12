@@ -48,11 +48,12 @@ func main() {
 		global := args.Bool("global", false, "--global: use the global environment")
 		merged := args.Bool("merged", false, "--merged: merge app environment with group and global environments")
 		format := args.String("format", "exports", "--format: [ docker-args | docker-args-keys | exports | envfile | json | json-list | pack-keys | pretty | shell ] which format to export as)")
+		excludeHostReserved := args.Bool("exclude-host-reserved", false, "--exclude-host-reserved: leave out keys reserved for host processes, such as PATH, BASH_ENV and DOCKER_*")
 		args.Parse(os.Args[2:])
 		if !*global {
 			appName = args.Arg(0)
 		}
-		err = config.SubExport(appName, *merged, *format)
+		err = config.SubExport(appName, *merged, *format, *excludeHostReserved)
 	case "get":
 		args := flag.NewFlagSet("get", flag.ExitOnError)
 		global := args.Bool("global", false, "--global: use the global environment")

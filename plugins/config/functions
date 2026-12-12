@@ -24,6 +24,24 @@ config_export() {
   return 0
 }
 
+fn-config-run-with-app-env() {
+  declare desc="runs a command in a subshell with the app config exported, leaving out names reserved for host processes"
+  declare APP="$1" MERGED="$2"
+  shift 2
+  local EXPORTS
+  local -a EXPORT_ARGS=(--format exports --exclude-host-reserved)
+
+  if [[ "$MERGED" == "true" ]]; then
+    EXPORT_ARGS+=(--merged)
+  fi
+
+  EXPORTS="$(config_export app "$APP" "${EXPORT_ARGS[@]}")" || return 1
+  (
+    eval "$EXPORTS"
+    "$@"
+  )
+}
+
 config_all() {
   declare desc="Backwards compatible function for plugin use"
   [[ "$1" == "config" ]] || set -- "config" "$@"

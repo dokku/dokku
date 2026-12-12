@@ -10,11 +10,15 @@ import (
 	"github.com/dokku/dokku/plugins/common"
 )
 
-func export(appName string, merged bool, format string) error {
+func export(appName string, merged bool, format string, excludeHostReserved bool) error {
 	env := getEnvironment(appName, merged)
 	exportType, err := ParseExportFormat(format)
 	if err != nil {
 		return err
+	}
+
+	if excludeHostReserved {
+		env = env.WithoutHostReservedKeys()
 	}
 
 	suffix := "\n"
@@ -38,9 +42,12 @@ func SubClear(appName string, noRestart bool) error {
 	return UnsetAll(appName, !noRestart)
 }
 
-// SubExport implements the logic for config:export without app name validation
-func SubExport(appName string, merged bool, format string) error {
-	return export(appName, merged, format)
+// SubExport implements the logic for config:export without app name validation.
+// When excludeHostReserved is true, keys that common.IsHostReservedEnvKey
+// reports as reserved are left out, so the output can be loaded into the
+// environment of a host process.
+func SubExport(appName string, merged bool, format string, excludeHostReserved bool) error {
+	return export(appName, merged, format, excludeHostReserved)
 }
 
 // SubGet implements the logic for config:get without app name validation

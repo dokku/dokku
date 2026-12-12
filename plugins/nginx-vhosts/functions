@@ -428,11 +428,6 @@ fn-nginx-vhosts-render-template() {
     IS_DEPLOYED_WITH_LISTENERS=true
   fi
 
-  if [[ "$IS_DEPLOYED_WITH_LISTENERS" == "true" ]]; then
-    eval "$(config_export app "$APP")"
-    APP="$1" NGINX_TEMPLATE="$2" OUTPUT_PATH="$3" NGINX_TEMPLATE_SOURCE="$7" NGINX_INCLUDES_DIR="$8"
-  fi
-
   local SIGIL_PARAMS=(APP="$APP" DOKKU_ROOT="$DOKKU_ROOT"
     NOSSL_SERVER_NAME="$NOSSL_SERVER_NAME"
     # Deprecated: Remove this after a few versions
@@ -512,12 +507,17 @@ fn-nginx-vhosts-render-template() {
     SIGIL_PARAMS+=(DOKKU_APP_WEB_LISTENER_HOST="")
   fi
 
+  local -a RENDER_ENV=()
+  if [[ "$IS_DEPLOYED_WITH_LISTENERS" == "true" ]]; then
+    RENDER_ENV=(fn-config-run-with-app-env "$APP" false)
+  fi
+
   if [[ "$NGINX_TEMPLATE_SOURCE" == "plugin-supplied" ]]; then
-    sigil -f "$NGINX_TEMPLATE" "${SIGIL_PARAMS[@]}" | cat -s >"$OUTPUT_PATH"
+    "${RENDER_ENV[@]}" env -u SIGIL_DELIMS sigil -f "$NGINX_TEMPLATE" "${SIGIL_PARAMS[@]}" | cat -s >"$OUTPUT_PATH"
     return $?
   fi
 
-  fn-render-app-template "$NGINX_INCLUDES_DIR" "$NGINX_TEMPLATE" "${SIGIL_PARAMS[@]}" | cat -s >"$OUTPUT_PATH"
+  "${RENDER_ENV[@]}" fn-render-app-template "$NGINX_INCLUDES_DIR" "$NGINX_TEMPLATE" "${SIGIL_PARAMS[@]}" | cat -s >"$OUTPUT_PATH"
   return $?
 }
 

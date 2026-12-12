@@ -738,7 +738,7 @@ fn-render-app-template() {
     ROOT_DIR="$EMPTY_DIR"
   fi
 
-  sigil --allow-functions "$ALLOWED_FUNCTIONS" --root "$ROOT_DIR" -f "$TEMPLATE" "$@" </dev/null || EXIT_CODE="$?"
+  env -u SIGIL_DELIMS sigil --allow-functions "$ALLOWED_FUNCTIONS" --root "$ROOT_DIR" -f "$TEMPLATE" "$@" </dev/null || EXIT_CODE="$?"
   if [[ -n "$EMPTY_DIR" ]]; then
     rmdir "$EMPTY_DIR"
   fi
