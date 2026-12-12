@@ -159,6 +159,30 @@ teardown() {
   assert_failure
 }
 
+@test "(ssh-keys) ssh-keys:add removes its temporary key file" {
+  run /bin/bash -c "find /tmp -maxdepth 1 -name 'dokku-*-cmd-ssh-keys-add.*' | wc -l"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  local leftover_count="$output"
+
+  run /bin/bash -c "cat /tmp/testkey.pub | dokku ssh-keys:add name"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku ssh-keys:add other-name /tmp/testkey-double.pub"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "find /tmp -maxdepth 1 -name 'dokku-*-cmd-ssh-keys-add.*' | wc -l"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "$leftover_count"
+}
+
 @test "(ssh-keys) ssh-keys:add invalid" {
   run /bin/bash -c 'echo invalid >> "${DOKKU_ROOT:-/home/dokku}/.ssh/authorized_keys"'
   echo "output: $output"
