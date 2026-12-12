@@ -276,18 +276,17 @@ fn-archive-extract-tar() {
   fi
 }
 
-fn-archive-extract-tar-stdin() {
-  declare desc="safely extracts a tar archive from stdin into the current directory"
+fn-archive-extract-tar-stdin() (
+  declare desc="safely extracts a tar archive from stdin into the current directory, in a subshell so its cleanup trap does not replace the caller's"
   declare DEST_DIR="$1" SOURCE_LABEL="${2:-stdin}"
 
   local STDIN_TMP
   STDIN_TMP="$(mktemp "/tmp/dokku-${DOKKU_PID}-archive.XXXXXX")"
-  trap "rm -f '$STDIN_TMP' >/dev/null 2>&1 || true" RETURN
+  trap "rm -f '$STDIN_TMP' >/dev/null 2>&1 || true" INT TERM EXIT
 
   cat <&0 >"$STDIN_TMP"
   fn-archive-extract-tar "$STDIN_TMP" "$DEST_DIR" "tar" 0
-  rm -f "$STDIN_TMP" >/dev/null 2>&1 || true
-}
+)
 
 fn-archive-extract-zip() {
   declare desc="safely extracts a zip archive with post-extraction symlink validation"

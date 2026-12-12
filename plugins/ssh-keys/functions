@@ -3,13 +3,13 @@ set -eo pipefail
 [[ $DOKKU_TRACE ]] && set -x
 source "$PLUGIN_CORE_AVAILABLE_PATH/common/functions"
 
-verify_ssh_key_file() {
-  declare desc="Test that public key is valid"
+verify_ssh_key_file() (
+  declare desc="Test that public key is valid, in a subshell so its cleanup trap does not replace the caller's"
   [[ -s ${DOKKU_ROOT}/.ssh/authorized_keys ]] || dokku_log_fail "No public keys found."
   local key line=0
   local TMP_KEY_FILE
   TMP_KEY_FILE=$(mktemp "/tmp/dokku-${DOKKU_PID}-${FUNCNAME[0]}.XXXXXX")
-  trap "rm -rf '$TMP_KEY_FILE' >/dev/null" RETURN INT TERM EXIT
+  trap "rm -rf '$TMP_KEY_FILE' >/dev/null" INT TERM EXIT
 
   while read -r key; do
     line=$((line + 1))
@@ -17,7 +17,7 @@ verify_ssh_key_file() {
     echo "$key" >"$TMP_KEY_FILE"
     ssh-keygen -lf "$TMP_KEY_FILE" &>/dev/null || dokku_log_fail "${DOKKU_ROOT}/.ssh/authorized_keys line $line failed ssh-keygen check."
   done <"${DOKKU_ROOT}/.ssh/authorized_keys"
-}
+)
 
 verify_ssh_key_exists() {
   declare desc="Test that public key exists"
