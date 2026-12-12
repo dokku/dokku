@@ -396,11 +396,23 @@ teardown() {
   echo "status: $status"
   assert_success
 
+  run /bin/bash -c "find /tmp -maxdepth 1 -name 'dokku-*-CorePostExtract*' | wc -l"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  local leftover_count="$output"
+
   run /bin/bash -c "dokku ps:rebuild $TEST_APP"
   echo "output: $output"
   echo "status: $status"
   assert_success
   assert_output_contains 'SECRET_KEYS:'
+
+  run /bin/bash -c "find /tmp -maxdepth 1 -name 'dokku-*-CorePostExtract*' | wc -l"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "$leftover_count"
 
   run /bin/bash -c "dokku builder:set $TEST_APP build-dir"
   echo "output: $output"

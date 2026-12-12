@@ -183,6 +183,7 @@ ci-go-coverage-plugin:
 
 go-tests:
 	@$(MAKE) go-test-plugin PLUGIN_NAME=app-json
+	@$(MAKE) go-test-plugin PLUGIN_NAME=builder
 	@$(MAKE) go-test-plugin PLUGIN_NAME=builds
 	@$(MAKE) go-test-plugin PLUGIN_NAME=certs
 	@$(MAKE) go-test-plugin PLUGIN_NAME=common
