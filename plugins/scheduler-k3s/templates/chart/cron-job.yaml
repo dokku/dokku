@@ -24,10 +24,10 @@ metadata:
     app.kubernetes.io/name: cron
     app.kubernetes.io/part-of: {{ $.Values.global.app_name | quote }}
     dokku.com/cron-hash: {{ $config.cron.hash | quote }}
-  name: {{ $.Values.global.app_name }}-cron-{{ $config.cron.suffix }}
-  namespace: {{ $.Values.global.namespace }}
+  name: {{ printf "%s-cron-%s" $.Values.global.app_name $config.cron.suffix | quote }}
+  namespace: {{ $.Values.global.namespace | quote }}
 spec:
-  concurrencyPolicy: {{ $config.cron.concurrency_policy }}
+  concurrencyPolicy: {{ $config.cron.concurrency_policy | quote }}
   failedJobsHistoryLimit: 10
   jobTemplate:
     metadata:
@@ -83,14 +83,14 @@ spec:
           securityContext:
             sysctls:
             {{- range $.Values.global.security_context.sysctls }}
-            - name: {{ .name }}
+            - name: {{ .name | quote }}
               value: {{ .value | quote }}
             {{- end }}
           {{- end }}
           containers:
           - args:
             {{- range $config.args }}
-            - {{ . }}
+            - {{ . | toJson }}
             {{- end }}
             {{- if eq $.Values.global.image.type "pack" }}
             command:
@@ -98,29 +98,29 @@ spec:
             {{- end }}
             envFrom:
             - secretRef:
-                name: config-{{ $.Values.global.app_name }}
+                name: {{ printf "config-%s" $.Values.global.app_name | quote }}
                 optional: true
-            image: {{ $.Values.global.image.name }}
+            image: {{ $.Values.global.image.name | quote }}
             imagePullPolicy: Always
-            name: {{ $.Values.global.app_name }}-cron
+            name: {{ printf "%s-cron" $.Values.global.app_name | quote }}
             {{- if and $config.resources (or $config.resources.limits $config.resources.requests) }}
             resources:
               {{- if $config.resources.limits }}
               limits:
                 {{- if $config.resources.limits.cpu }}
-                cpu: {{ $config.resources.limits.cpu }}
+                cpu: {{ $config.resources.limits.cpu | quote }}
                 {{- end }}
                 {{- if $config.resources.limits.memory }}
-                memory: {{ $config.resources.limits.memory }}
+                memory: {{ $config.resources.limits.memory | quote }}
                 {{- end }}
               {{- end }}
               {{- if $config.resources.requests }}
               requests:
                 {{- if $config.resources.requests.cpu }}
-                cpu: {{ $config.resources.requests.cpu }}
+                cpu: {{ $config.resources.requests.cpu | quote }}
                 {{- end }}
                 {{- if $config.resources.requests.memory }}
-                memory: {{ $config.resources.requests.memory }}
+                memory: {{ $config.resources.requests.memory | quote }}
                 {{- end }}
               {{- end }}
             {{- end }}
@@ -134,27 +134,27 @@ spec:
                 {{- if hasKey $.Values.global.security_context.capabilities "add" }}
                 add:
                   {{- range $.Values.global.security_context.capabilities.add }}
-                  - {{ . }}
+                  - {{ . | quote }}
                   {{- end }}
                 {{- end }}
                 {{- if hasKey $.Values.global.security_context.capabilities "drop" }}
                 drop:
                   {{- range $.Values.global.security_context.capabilities.drop }}
-                  - {{ . }}
+                  - {{ . | quote }}
                   {{- end }}
                 {{- end }}
               {{- end }}
             {{- end }}
             {{- if $.Values.global.image.working_dir }}
-            workingDir: {{ $.Values.global.image.working_dir }}
+            workingDir: {{ $.Values.global.image.working_dir | quote }}
             {{- end }}
             {{- if $config.volumes }}
             volumeMounts:
             {{- range $volume := $config.volumes }}
-            - name: {{ $volume.name }}
-              mountPath: {{ $volume.mount_path }}
+            - name: {{ $volume.name | quote }}
+              mountPath: {{ $volume.mount_path | quote }}
               {{- if $volume.sub_path }}
-              subPath: {{ $volume.sub_path }}
+              subPath: {{ $volume.sub_path | quote }}
               {{- end }}
               {{- if $volume.read_only }}
               readOnly: true
@@ -163,29 +163,29 @@ spec:
             {{- end }}
           {{- if $.Values.global.image.image_pull_secrets }}
           imagePullSecrets:
-          - name: {{ $.Values.global.image.image_pull_secrets }}
+          - name: {{ $.Values.global.image.image_pull_secrets | quote }}
           {{- end }}
           restartPolicy: Never
-          serviceAccountName: {{ $.Values.global.app_name }}
+          serviceAccountName: {{ $.Values.global.app_name | quote }}
           {{- if $config.volumes }}
           volumes:
             {{- $seen := dict }}
             {{- range $volume := $config.volumes }}
             {{- if not (hasKey $seen $volume.name) }}
             {{- $_ := set $seen $volume.name true }}
-            - name: {{ $volume.name }}
+            - name: {{ $volume.name | quote }}
               {{- if $volume.empty_dir }}
               emptyDir:
                 {{- if $volume.empty_dir.medium }}
-                medium: {{ $volume.empty_dir.medium }}
+                medium: {{ $volume.empty_dir.medium | quote }}
                 {{- end }}
                 {{- if $volume.empty_dir.size_limit }}
-                sizeLimit: {{ $volume.empty_dir.size_limit }}
+                sizeLimit: {{ $volume.empty_dir.size_limit | quote }}
                 {{- end }}
               {{- end }}
               {{- if $volume.persistent_claim }}
               persistentVolumeClaim:
-                claimName: {{ $volume.persistent_claim.claim_name }}
+                claimName: {{ $volume.persistent_claim.claim_name | quote }}
               {{- end }}
             {{- end }}
             {{- end }}

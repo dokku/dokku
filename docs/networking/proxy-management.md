@@ -229,6 +229,8 @@ dokku proxy:route:set node-js-app api /api/v0 --port 5001 --strip-prefix
 
 The `web` process cannot be a route target since it serves the implicit `/` catch-all.
 
+A route path must start with `/` and must not end with `/`. Each segment of the path must be non-empty and may only contain letters, digits, `-`, `.`, `_`, `~` and `%`, so percent-encoding is used for any other character. A stored route that does not follow these rules is refused when the proxy configuration is built, and can be removed with `proxy:route:remove`.
+
 #### Removing a route
 
 ```shell

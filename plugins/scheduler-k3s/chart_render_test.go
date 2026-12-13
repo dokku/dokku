@@ -194,7 +194,7 @@ func TestDeploymentRendersOneVolumePerNameAndOneMountPerPath(t *testing.T) {
 	if mounts[1]["subPath"] != "sub" {
 		t.Errorf("expected subPath sub on the second mount, got %v", mounts[1]["subPath"])
 	}
-	if !strings.Contains(manifest, "claimName: demo-pvc") {
+	if !strings.Contains(manifest, `claimName: "demo-pvc"`) {
 		t.Errorf("expected the PVC to be referenced, got:\n%s", manifest)
 	}
 }

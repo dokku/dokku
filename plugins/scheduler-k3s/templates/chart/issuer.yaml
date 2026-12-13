@@ -7,19 +7,19 @@ metadata:
   annotations:
     dokku.com/managed: "true"
   labels:
-    app.kubernetes.io/name: {{ .Values.global.issuer.name }}
-    app.kubernetes.io/part-of: {{ .Values.global.app_name }}
-  name: {{ .Values.global.issuer.name }}
-  namespace: {{ .Values.global.namespace }}
+    app.kubernetes.io/name: {{ .Values.global.issuer.name | quote }}
+    app.kubernetes.io/part-of: {{ .Values.global.app_name | quote }}
+  name: {{ .Values.global.issuer.name | quote }}
+  namespace: {{ .Values.global.namespace | quote }}
 spec:
   acme:
-    email: {{ .Values.global.issuer.email }}
-    server: {{ .Values.global.issuer.server }}
+    email: {{ .Values.global.issuer.email | quote }}
+    server: {{ .Values.global.issuer.server | quote }}
     privateKeySecretRef:
-      name: {{ .Values.global.issuer.name }}
+      name: {{ .Values.global.issuer.name | quote }}
     solvers:
     - http01:
         ingress:
-          class: {{ .Values.global.issuer.ingress_class }}
+          class: {{ .Values.global.issuer.ingress_class | quote }}
 {{- end }}
 {{- end }}

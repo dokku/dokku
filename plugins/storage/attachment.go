@@ -55,6 +55,12 @@ func (a *Attachment) Validate() error {
 	if !strings.HasPrefix(a.ContainerPath, "/") {
 		return fmt.Errorf("attachment container path %q must be absolute", a.ContainerPath)
 	}
+	if common.ContainsControlCharacter(a.ContainerPath) {
+		return fmt.Errorf("attachment container path %q must not contain control characters", a.ContainerPath)
+	}
+	if common.ContainsControlCharacter(a.Subpath) {
+		return fmt.Errorf("attachment subpath %q must not contain control characters", a.Subpath)
+	}
 	if len(a.Phases) == 0 {
 		return errors.New("attachment must specify at least one phase")
 	}

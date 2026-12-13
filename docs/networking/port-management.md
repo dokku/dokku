@@ -33,6 +33,8 @@ The proxy port scheme is as follows:
 
 The scheme metadata can be used by proxy implementations in order to properly handle proxying of requests. For example, the built-in `nginx-vhosts` proxy implementation supports the `http`, `https`, `grpc` and `grpcs` schemes. For the `grpc` and `grpcs` see [nginx blog post on grpc](https://www.nginx.com/blog/nginx-1-13-10-grpc/).
 
+A scheme must start with a lowercase letter and may only contain lowercase letters, digits, `+`, `-` and `.`.
+
 Developers of proxy implementations are encouraged to use whatever schemes make the most sense, and ignore configurations which they do not support. For instance, a `udp` proxy implementation can safely ignore `http` and `https` port mappings.
 
 To change the proxy implementation in use for an application, use the `proxy:set` command:

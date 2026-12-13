@@ -14,6 +14,7 @@ import (
 	storage "github.com/dokku/dokku/plugins/storage"
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -116,6 +117,16 @@ func TriggerStorageCreate(ctx context.Context, entryName string) error {
 		if err := os.WriteFile(filepath.Join(chartDir, "templates", name), b, 0644); err != nil {
 			return fmt.Errorf("error writing %s: %w", name, err)
 		}
+	}
+
+	if err := entry.Validate(); err != nil {
+		return err
+	}
+	if _, err := resource.ParseQuantity(entry.Size); err != nil {
+		return fmt.Errorf("storage entry %q has an invalid size %q: %w", entry.Name, entry.Size, err)
+	}
+	if err := validateNamespace(namespace); err != nil {
+		return err
 	}
 
 	values := &StorageChartValues{
@@ -467,6 +478,9 @@ func ValidateMountPairs(pairs []AppMountPair) error {
 		}
 		if pair.Entry.Scheduler != storage.SchedulerK3s {
 			return fmt.Errorf("storage entry %q is scheduler=%s but is mounted on a k3s app; recreate it with --scheduler k3s", pair.Entry.Name, pair.Entry.Scheduler)
+		}
+		if err := pair.Attachment.Validate(); err != nil {
+			return fmt.Errorf("storage entry %q is mounted with an invalid attachment: %w", pair.Entry.Name, err)
 		}
 	}
 	return nil

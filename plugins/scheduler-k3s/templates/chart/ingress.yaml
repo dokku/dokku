@@ -27,11 +27,11 @@ metadata:
   labels:
     {{ include "print.labels" (dict "config" $.Values.global "key" "ingress") | indent 4 }}
     {{ include "print.labels" (dict "config" $config "key" "ingress") | indent 4 }}
-    app.kubernetes.io/instance: {{ $.Values.global.app_name }}-{{ $processName }}
-    app.kubernetes.io/name: {{ $processName }}
-    app.kubernetes.io/part-of: {{ $.Values.global.app_name }}
-  name: {{ $.Values.global.app_name }}-{{ $processName }}-{{ $domain.slug }}
-  namespace: {{ $.Values.global.namespace }}
+    app.kubernetes.io/instance: {{ printf "%s-%s" $.Values.global.app_name $processName | quote }}
+    app.kubernetes.io/name: {{ $processName | quote }}
+    app.kubernetes.io/part-of: {{ $.Values.global.app_name | quote }}
+  name: {{ printf "%s-%s-%s" $.Values.global.app_name $processName $domain.slug | quote }}
+  namespace: {{ $.Values.global.namespace | quote }}
 spec:
   ingressClassName: nginx
   {{- if $config.web.tls.enabled }}
@@ -39,9 +39,9 @@ spec:
     - hosts:
       - {{ $domain.name | quote }}
       {{- if $config.web.tls.use_imported_cert }}
-      secretName: tls-{{ $.Values.global.app_name }}
+      secretName: {{ printf "tls-%s" $.Values.global.app_name | quote }}
       {{- else }}
-      secretName: tls-{{ $.Values.global.app_name }}-{{ $processName }}
+      secretName: {{ printf "tls-%s-%s" $.Values.global.app_name $processName | quote }}
       {{- end }}
   {{- end }}
   rules:
@@ -52,15 +52,15 @@ spec:
           - backend:
             {{- if $routeToKeda}}
               service:
-                name: kip-{{ $.Values.global.app_name}}-{{ $processName }}
+                name: {{ printf "kip-%s-%s" $.Values.global.app_name $processName | quote }}
                 port:
                   number: 8080
             pathType: Prefix
             {{- else }}
               service:
-                name: {{ $.Values.global.app_name }}-{{ $processName }}
+                name: {{ printf "%s-%s" $.Values.global.app_name $processName | quote }}
                 port:
-                  name: {{ include "primary.port" $config.web.port_maps }}
+                  name: {{ include "primary.port" $config.web.port_maps | quote }}
             pathType: ImplementationSpecific
             {{- end }}
             path: /
@@ -69,7 +69,7 @@ spec:
           {{- if not $route.strip_prefix }}
           - backend:
               service:
-                name: {{ $.Values.global.app_name }}-{{ $route.process }}
+                name: {{ printf "%s-%s" $.Values.global.app_name $route.process | quote }}
                 port:
                   number: {{ $route.port }}
             {{- /* ingress-nginx 1.12 and later reject Prefix paths with characters
@@ -80,7 +80,7 @@ spec:
             {{- else }}
             pathType: ImplementationSpecific
             {{- end }}
-            path: {{ $route.path }}
+            path: {{ $route.path | quote }}
           {{- end }}
           {{- end }}
 {{- end }}
@@ -112,11 +112,11 @@ metadata:
   labels:
     {{ include "print.labels" (dict "config" $.Values.global "key" "ingress") | indent 4 }}
     {{ include "print.labels" (dict "config" $config "key" "ingress") | indent 4 }}
-    app.kubernetes.io/instance: {{ $.Values.global.app_name }}-{{ $route.process }}
-    app.kubernetes.io/name: {{ $route.process }}
-    app.kubernetes.io/part-of: {{ $.Values.global.app_name }}
-  name: {{ $.Values.global.app_name }}-{{ $route.process }}-{{ $route.slug }}-strip-{{ $domain.slug }}
-  namespace: {{ $.Values.global.namespace }}
+    app.kubernetes.io/instance: {{ printf "%s-%s" $.Values.global.app_name $route.process | quote }}
+    app.kubernetes.io/name: {{ $route.process | quote }}
+    app.kubernetes.io/part-of: {{ $.Values.global.app_name | quote }}
+  name: {{ printf "%s-%s-%s-strip-%s" $.Values.global.app_name $route.process $route.slug $domain.slug | quote }}
+  namespace: {{ $.Values.global.namespace | quote }}
 spec:
   ingressClassName: nginx
   {{- if $config.web.tls.enabled }}
@@ -124,9 +124,9 @@ spec:
     - hosts:
       - {{ $domain.name | quote }}
       {{- if $config.web.tls.use_imported_cert }}
-      secretName: tls-{{ $.Values.global.app_name }}
+      secretName: {{ printf "tls-%s" $.Values.global.app_name | quote }}
       {{- else }}
-      secretName: tls-{{ $.Values.global.app_name }}-{{ $processName }}
+      secretName: {{ printf "tls-%s-%s" $.Values.global.app_name $processName | quote }}
       {{- end }}
   {{- end }}
   rules:
@@ -135,11 +135,11 @@ spec:
         paths:
           - backend:
               service:
-                name: {{ $.Values.global.app_name }}-{{ $route.process }}
+                name: {{ printf "%s-%s" $.Values.global.app_name $route.process | quote }}
                 port:
                   number: {{ $route.port }}
             pathType: ImplementationSpecific
-            path: {{ $route.path }}(/|$)(.*)
+            path: {{ printf "%s(/|$)(.*)" $route.path | quote }}
 {{- end }}
 {{- end }}
 {{- end }}

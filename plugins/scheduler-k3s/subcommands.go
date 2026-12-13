@@ -264,8 +264,14 @@ func CommandAutoscalingAuthSet(appName string, trigger string, metadata map[stri
 		}
 	}
 
-	if len(trigger) == 0 {
-		return fmt.Errorf("Missing trigger type argument")
+	if err := validateTriggerAuthType(trigger); err != nil {
+		return err
+	}
+
+	for key := range metadata {
+		if err := validateTriggerAuthMetadataKey(key); err != nil {
+			return err
+		}
 	}
 
 	if replace && len(metadata) == 0 {
@@ -2448,6 +2454,10 @@ func CommandSet(appName string, property string, value string) error {
 			return err
 		}
 		value = normalized
+	}
+
+	if err := validatePropertyValue(property, value); err != nil {
+		return err
 	}
 
 	common.CommandPropertySet("scheduler-k3s", appName, property, value, validProperties, globalProperties)

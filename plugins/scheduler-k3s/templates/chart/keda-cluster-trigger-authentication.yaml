@@ -8,15 +8,15 @@ metadata:
     dokku.com/managed: "true"
   labels:
     {{ include "print.labels" (dict "config" $.Values.global "key" "keda_trigger_authentication") | indent 4 }}
-    app.kubernetes.io/instance: {{ $.Values.type }}
-    app.kubernetes.io/name: {{ $.Values.type }}
+    app.kubernetes.io/instance: {{ $.Values.type | quote }}
+    app.kubernetes.io/name: {{ $.Values.type | quote }}
     app.kubernetes.io/part-of: cluster
-  name: {{ $.Values.type }}
+  name: {{ $.Values.type | quote }}
 spec:
   secretTargetRef:
   {{- range $k, $v := $.Values.secrets }}
-  - key: {{ $k }}
-    name: ckta-{{ $.Values.type }}
-    parameter: {{ $k }}
+  - key: {{ $k | quote }}
+    name: {{ printf "ckta-%s" $.Values.type | quote }}
+    parameter: {{ $k | quote }}
   {{- end }}
 {{- end }}

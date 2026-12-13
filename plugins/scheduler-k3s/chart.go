@@ -346,6 +346,10 @@ func BuildAppChart(ctx context.Context, appName, imageTag string, opts BuildOpti
 		Processes: map[string]ProcessValues{},
 	}
 
+	if err := validateAppValues(values); err != nil {
+		return cleanup(err)
+	}
+
 	if len(kedaValues.Authentications) > 0 {
 		templateFiles := []string{"keda-secret", "keda-trigger-authentication"}
 		for _, templateName := range templateFiles {
@@ -370,6 +374,9 @@ func BuildAppChart(ctx context.Context, appName, imageTag string, opts BuildOpti
 	// inside the loops below.
 	baseVolumes := []ProcessVolume{}
 	if shmSize := getComputedShmSize(appName); shmSize != "" {
+		if err := validateShmSize(shmSize); err != nil {
+			return cleanup(err)
+		}
 		baseVolumes = append(baseVolumes, ProcessVolume{
 			Name:      "shmem",
 			MountPath: "/dev/shm",

@@ -1,10 +1,10 @@
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: {{ .Values.global.entry_name }}
-  namespace: {{ .Values.global.namespace }}
+  name: {{ .Values.global.entry_name | quote }}
+  namespace: {{ .Values.global.namespace | quote }}
   labels:
-    app.kubernetes.io/name: {{ .Values.global.entry_name }}
+    app.kubernetes.io/name: {{ .Values.global.entry_name | quote }}
     app.kubernetes.io/managed-by: dokku
     {{- range $k, $v := .Values.global.labels }}
     {{ $k }}: {{ $v | quote }}
@@ -16,14 +16,14 @@ metadata:
     {{- end }}
 spec:
   accessModes:
-  - {{ .Values.global.access_mode | default "ReadWriteOnce" }}
+  - {{ .Values.global.access_mode | default "ReadWriteOnce" | quote }}
   resources:
     requests:
-      storage: {{ .Values.global.size }}
+      storage: {{ .Values.global.size | quote }}
   {{- if .Values.global.storage_class }}
-  storageClassName: {{ .Values.global.storage_class }}
+  storageClassName: {{ .Values.global.storage_class | quote }}
   {{- end }}
   {{- if .Values.global.host_path }}
-  volumeName: {{ .Values.global.entry_name }}
+  volumeName: {{ .Values.global.entry_name | quote }}
   storageClassName: ""
   {{- end }}

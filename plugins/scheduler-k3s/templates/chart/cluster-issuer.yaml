@@ -6,16 +6,16 @@ kind: ClusterIssuer
 metadata:
   annotations:
     dokku.com/managed: "true"
-  name: {{ $config.name }}
+  name: {{ $config.name | quote }}
 spec:
   acme:
-    email: {{ $config.email }}
-    server: {{ $config.server }}
+    email: {{ $config.email | quote }}
+    server: {{ $config.server | quote }}
     privateKeySecretRef:
-      name: {{ $config.name }}
+      name: {{ $config.name | quote }}
     solvers:
     - http01:
         ingress:
-          class: {{ $config.ingress_class }}
+          class: {{ $config.ingress_class | quote }}
 {{- end }}
 {{- end }}

@@ -267,6 +267,9 @@ func NormalizeDirectoryMode(mode string) (string, error) {
 	return mode, nil
 }
 
+// sizeQuantityRegexp matches the Kubernetes resource quantity format accepted for --size
+var sizeQuantityRegexp = regexp.MustCompile(`^[+]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+|Ki|Mi|Gi|Ti|Pi|Ei|n|u|m|k|M|G|T|P|E)?$`)
+
 // Validate checks an Entry's fields against the cross-field rules for its
 // scheduler. It is reused by both storage:create and the legacy migration.
 func (e *Entry) Validate() error {
@@ -286,6 +289,10 @@ func (e *Entry) Validate() error {
 	}
 	if err := validateEntryMetadata(annotationsField, e.Name, e.Annotations); err != nil {
 		return err
+	}
+
+	if common.ContainsControlCharacter(e.HostPath) {
+		return fmt.Errorf("storage entry %q host_path must not contain control characters", e.Name)
 	}
 
 	// The reclaim policy governs whether the underlying volume survives a
@@ -324,6 +331,9 @@ func (e *Entry) Validate() error {
 	case SchedulerK3s:
 		if e.Size == "" {
 			return fmt.Errorf("storage entry %q (k3s) requires --size", e.Name)
+		}
+		if !sizeQuantityRegexp.MatchString(e.Size) {
+			return fmt.Errorf("storage entry %q (k3s) --size must be a Kubernetes quantity such as 10Gi, got %q", e.Name, e.Size)
 		}
 		if e.StorageClass != "" && e.HostPath != "" {
 			return fmt.Errorf("storage entry %q (k3s) cannot set both --storage-class-name and a host path; the cluster provisions class-backed volumes", e.Name)

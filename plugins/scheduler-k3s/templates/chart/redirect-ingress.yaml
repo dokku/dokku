@@ -27,11 +27,11 @@ metadata:
   labels:
     {{ include "print.labels" (dict "config" $.Values.global "key" "ingress") | indent 4 }}
     {{ include "print.labels" (dict "config" $config "key" "ingress") | indent 4 }}
-    app.kubernetes.io/instance: {{ $.Values.global.app_name }}-{{ $processName }}-redirect-{{ $redirect.slug }}
-    app.kubernetes.io/name: {{ $processName }}
-    app.kubernetes.io/part-of: {{ $.Values.global.app_name }}
-  name: {{ $.Values.global.app_name }}-{{ $processName }}-redirect-{{ $redirect.slug }}
-  namespace: {{ $.Values.global.namespace }}
+    app.kubernetes.io/instance: {{ printf "%s-%s-redirect-%s" $.Values.global.app_name $processName $redirect.slug | quote }}
+    app.kubernetes.io/name: {{ $processName | quote }}
+    app.kubernetes.io/part-of: {{ $.Values.global.app_name | quote }}
+  name: {{ printf "%s-%s-redirect-%s" $.Values.global.app_name $processName $redirect.slug | quote }}
+  namespace: {{ $.Values.global.namespace | quote }}
 spec:
   ingressClassName: nginx
   {{- if $config.web.tls.enabled }}
@@ -39,9 +39,9 @@ spec:
     - hosts:
       - {{ $redirect.source | quote }}
       {{- if $config.web.tls.use_imported_cert }}
-      secretName: tls-{{ $.Values.global.app_name }}
+      secretName: {{ printf "tls-%s" $.Values.global.app_name | quote }}
       {{- else }}
-      secretName: tls-{{ $.Values.global.app_name }}-{{ $processName }}
+      secretName: {{ printf "tls-%s-%s" $.Values.global.app_name $processName | quote }}
       {{- end }}
   {{- end }}
   rules:
@@ -50,9 +50,9 @@ spec:
         paths:
           - backend:
               service:
-                name: {{ $.Values.global.app_name }}-{{ $processName }}
+                name: {{ printf "%s-%s" $.Values.global.app_name $processName | quote }}
                 port:
-                  name: {{ include "primary.port" $config.web.port_maps }}
+                  name: {{ include "primary.port" $config.web.port_maps | quote }}
             pathType: ImplementationSpecific
             path: /
 {{- else if eq $.Values.global.network.ingress_class "traefik" }}
@@ -65,11 +65,11 @@ metadata:
   labels:
     {{ include "print.labels" (dict "config" $.Values.global "key" "traefik_middleware") | indent 4 }}
     {{ include "print.labels" (dict "config" $config "key" "traefik_middleware") | indent 4 }}
-    app.kubernetes.io/instance: {{ $.Values.global.app_name }}-{{ $processName }}-redirect-{{ $redirect.slug }}
-    app.kubernetes.io/name: {{ $processName }}
-    app.kubernetes.io/part-of: {{ $.Values.global.app_name }}
-  name: {{ $.Values.global.app_name }}-{{ $processName }}-redirect-{{ $redirect.slug }}
-  namespace: {{ $.Values.global.namespace }}
+    app.kubernetes.io/instance: {{ printf "%s-%s-redirect-%s" $.Values.global.app_name $processName $redirect.slug | quote }}
+    app.kubernetes.io/name: {{ $processName | quote }}
+    app.kubernetes.io/part-of: {{ $.Values.global.app_name | quote }}
+  name: {{ printf "%s-%s-redirect-%s" $.Values.global.app_name $processName $redirect.slug | quote }}
+  namespace: {{ $.Values.global.namespace | quote }}
 spec:
   redirectRegex:
     regex: {{ "^[^:]+://[^/]+(.*)" | quote }}
@@ -88,32 +88,32 @@ metadata:
   labels:
     {{ include "print.labels" (dict "config" $.Values.global "key" "traefik_ingressroute") | indent 4 }}
     {{ include "print.labels" (dict "config" $config "key" "traefik_ingressroute") | indent 4 }}
-    app.kubernetes.io/instance: {{ $.Values.global.app_name }}-{{ $processName }}-redirect-{{ $redirect.slug }}
-    app.kubernetes.io/name: {{ $processName }}
-    app.kubernetes.io/part-of: {{ $.Values.global.app_name }}
-  name: {{ $.Values.global.app_name }}-{{ $processName }}-redirect-{{ $redirect.slug }}{{- if eq $entryPoint "websecure" }}-{{ $entryPoint }}{{- end }}
-  namespace: {{ $.Values.global.namespace }}
+    app.kubernetes.io/instance: {{ printf "%s-%s-redirect-%s" $.Values.global.app_name $processName $redirect.slug | quote }}
+    app.kubernetes.io/name: {{ $processName | quote }}
+    app.kubernetes.io/part-of: {{ $.Values.global.app_name | quote }}
+  name: {{ printf "%s-%s-redirect-%s%s" $.Values.global.app_name $processName $redirect.slug (ternary "-websecure" "" (eq $entryPoint "websecure")) | quote }}
+  namespace: {{ $.Values.global.namespace | quote }}
 spec:
   entryPoints:
-  - {{ $entryPoint }}
+  - {{ $entryPoint | quote }}
   routes:
     - kind: Rule
-      match: Host(`{{ $redirect.source }}`)
+      match: {{ printf "Host(`%s`)" $redirect.source | quote }}
       middlewares:
-        - name: {{ $.Values.global.app_name }}-{{ $processName }}-redirect-{{ $redirect.slug }}
-          namespace: {{ $.Values.global.namespace }}
+        - name: {{ printf "%s-%s-redirect-%s" $.Values.global.app_name $processName $redirect.slug | quote }}
+          namespace: {{ $.Values.global.namespace | quote }}
       services:
-      - name: {{ $.Values.global.app_name }}-{{ $processName }}
-        namespace: {{ $.Values.global.namespace }}
+      - name: {{ printf "%s-%s" $.Values.global.app_name $processName | quote }}
+        namespace: {{ $.Values.global.namespace | quote }}
         passHostHeader: true
-        port: {{ include "primary.port" $config.web.port_maps }}
+        port: {{ include "primary.port" $config.web.port_maps | quote }}
         scheme: http
   {{- if eq $entryPoint "websecure" }}
   tls:
     {{- if $config.web.tls.use_imported_cert }}
-    secretName: tls-{{ $.Values.global.app_name }}
+    secretName: {{ printf "tls-%s" $.Values.global.app_name | quote }}
     {{- else }}
-    secretName: tls-{{ $.Values.global.app_name }}-{{ $processName }}
+    secretName: {{ printf "tls-%s-%s" $.Values.global.app_name $processName | quote }}
     {{- end }}
   {{- end }}
 {{- end }}

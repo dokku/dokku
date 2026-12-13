@@ -16,11 +16,11 @@ metadata:
   labels:
     {{ include "print.labels" (dict "config" $.Values.global "key" "traefik_middleware") | indent 4 }}
     {{ include "print.labels" (dict "config" $config "key" "traefik_middleware") | indent 4 }}
-    app.kubernetes.io/instance: {{ $.Values.global.app_name }}-{{ $processName }}-compression
-    app.kubernetes.io/name: {{ $processName }}
-    app.kubernetes.io/part-of: {{ $.Values.global.app_name }}
-  name: {{ $.Values.global.app_name}}-{{ $processName }}-compression
-  namespace: {{ $.Values.global.namespace }}
+    app.kubernetes.io/instance: {{ printf "%s-%s-compression" $.Values.global.app_name $processName | quote }}
+    app.kubernetes.io/name: {{ $processName | quote }}
+    app.kubernetes.io/part-of: {{ $.Values.global.app_name | quote }}
+  name: {{ printf "%s-%s-compression" $.Values.global.app_name $processName | quote }}
+  namespace: {{ $.Values.global.namespace | quote }}
 spec:
   compress: {}
 {{- end }}

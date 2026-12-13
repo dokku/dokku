@@ -200,6 +200,15 @@ func applyKedaClusterTriggerAuthentications(ctx context.Context, triggerType str
 		return fmt.Errorf("Error writing keda-cluster-trigger-authentications chart: %w", err)
 	}
 
+	if err := validateTriggerAuthType(triggerType); err != nil {
+		return err
+	}
+	for key := range metadata {
+		if err := validateTriggerAuthMetadataKey(key); err != nil {
+			return err
+		}
+	}
+
 	// create the values.yaml
 	values := ClusterKedaValues{
 		Secrets: map[string]string{},
@@ -315,6 +324,14 @@ func applyClusterIssuers(ctx context.Context) error {
 	// create the values.yaml
 	letsencryptEmailStag := getGlobalLetsencryptEmailStag()
 	letsencryptEmailProd := getGlobalLetsencryptEmailProd()
+	for _, email := range []string{letsencryptEmailStag, letsencryptEmailProd} {
+		if err := validateLetsencryptEmail(email); err != nil {
+			return err
+		}
+	}
+	if err := validateIngressClass(getComputedIngressClass()); err != nil {
+		return err
+	}
 
 	clusterIssuerValues := ClusterIssuerValues{
 		ClusterIssuers: map[string]ClusterIssuer{
@@ -760,6 +777,10 @@ func getAutoscaling(input GetAutoscalingInput) (ProcessAutoscaling, error) {
 
 			if _, ok := metadata["concurrency_target_value"]; !ok {
 				httpTrigger.Metadata["concurrency_target_value"] = "100"
+			}
+
+			if err := validateHttpTriggerMetadata(httpTrigger.Metadata); err != nil {
+				return ProcessAutoscaling{}, err
 			}
 
 			triggers = append(triggers, ProcessAutoscalingTrigger{
