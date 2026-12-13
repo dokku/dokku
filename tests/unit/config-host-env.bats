@@ -44,7 +44,7 @@ teardown() {
   echo "status: $status"
   assert_success
 
-  run /bin/bash -c "source '$PLUGIN_AVAILABLE_PATH/config/functions'; config_export app '$TEST_APP' --merged --format exports --exclude-host-reserved"
+  run /bin/bash -c "export $(dokku_env); source '$PLUGIN_AVAILABLE_PATH/config/functions'; config_export app '$TEST_APP' --merged --format exports --exclude-host-reserved"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -61,7 +61,7 @@ teardown() {
   echo "status: $status"
   assert_success
 
-  run /bin/bash -c "source '$PLUGIN_AVAILABLE_PATH/config/functions'; IMAGE=mine; fn-config-run-with-app-env '$TEST_APP' true /bin/bash -c 'echo \"\$IMAGE \$APP\"'; echo \"after \$IMAGE\""
+  run /bin/bash -c "export $(dokku_env); source '$PLUGIN_AVAILABLE_PATH/config/functions'; IMAGE=mine; fn-config-run-with-app-env '$TEST_APP' true /bin/bash -c 'echo \"\$IMAGE \$APP\"'; echo \"after \$IMAGE\""
   echo "output: $output"
   echo "status: $status"
   assert_success

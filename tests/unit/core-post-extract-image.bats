@@ -186,8 +186,3 @@ build_source_image() {
   echo "status: $status"
   assert_success
 }
-
-dokku_env() {
-  declare desc="prints the dokku paths needed to run dokku binaries and functions outside of the dokku command"
-  echo "DOKKU_ROOT=$DOKKU_ROOT DOKKU_LIB_ROOT=$DOKKU_LIB_ROOT PLUGIN_PATH=$PLUGIN_PATH PLUGIN_AVAILABLE_PATH=$PLUGIN_AVAILABLE_PATH PLUGIN_ENABLED_PATH=$PLUGIN_ENABLED_PATH PLUGIN_CORE_AVAILABLE_PATH=$PLUGIN_CORE_AVAILABLE_PATH"
-}

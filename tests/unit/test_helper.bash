@@ -255,6 +255,13 @@ run_plugn_trigger() {
   run /bin/bash -c "${extra_env} dokku plugin:trigger $TRIGGER $* < /dev/null"
 }
 
+# Print the dokku paths needed to run dokku binaries and functions outside of the dokku command.
+# Usage: sudo -u dokku env $(dokku_env) <command>
+dokku_env() {
+  declare desc="prints the dokku paths needed to run dokku binaries and functions outside of the dokku command"
+  echo "DOKKU_ROOT=$DOKKU_ROOT DOKKU_LIB_ROOT=$DOKKU_LIB_ROOT PLUGIN_PATH=$PLUGIN_PATH PLUGIN_AVAILABLE_PATH=$PLUGIN_AVAILABLE_PATH PLUGIN_ENABLED_PATH=$PLUGIN_ENABLED_PATH PLUGIN_CORE_AVAILABLE_PATH=$PLUGIN_CORE_AVAILABLE_PATH"
+}
+
 # Run a single plugin's trigger script directly so other plugins' handlers do not fire.
 # Captures $output/$status via bats `run`.
 # Usage: run_plugin_script <plugin_name> <script_name> <args...>

@@ -149,7 +149,7 @@ teardown() {
 }
 
 @test "(builder-herokuish) [app-user] DOKKU_APP_USER is validated in docker-args-build" {
-  run "$PLUGIN_CORE_AVAILABLE_PATH/common/prop" set builder "$TEST_APP" detected herokuish
+  run /bin/bash -c "sudo -u dokku env $(dokku_env) $PLUGIN_CORE_AVAILABLE_PATH/common/prop set builder $TEST_APP detected herokuish"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -185,7 +185,7 @@ teardown() {
 }
 
 @test "(builder-herokuish) [app-user] invalid DOKKU_APP_USER is ignored for other builders" {
-  run "$PLUGIN_CORE_AVAILABLE_PATH/common/prop" set builder "$TEST_APP" detected dockerfile
+  run /bin/bash -c "sudo -u dokku env $(dokku_env) $PLUGIN_CORE_AVAILABLE_PATH/common/prop set builder $TEST_APP detected dockerfile"
   echo "output: $output"
   echo "status: $status"
   assert_success

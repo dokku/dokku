@@ -13,39 +13,29 @@ teardown() {
 }
 
 @test "(config) [migrations] install records completed config migrations" {
-  run_plugin_script proxy install
+  run /bin/bash -c "dokku plugin:install --core"
   echo "output: $output"
   echo "status: $status"
   assert_success
 
-  run_plugin_script git install
+  run /bin/bash -c "sudo -u dokku env $(dokku_env) $PLUGIN_CORE_AVAILABLE_PATH/common/prop migration-ran proxy DOKKU_APP_PROXY_TYPE"
   echo "output: $output"
   echo "status: $status"
   assert_success
 
-  run_plugin_script checks install
+  run /bin/bash -c "sudo -u dokku env $(dokku_env) $PLUGIN_CORE_AVAILABLE_PATH/common/prop migration-ran git migrate_git_vars_0_12_0"
   echo "output: $output"
   echo "status: $status"
   assert_success
 
-  run "$PLUGIN_CORE_AVAILABLE_PATH/common/prop" migration-ran proxy DOKKU_APP_PROXY_TYPE
-  echo "output: $output"
-  echo "status: $status"
-  assert_success
-
-  run "$PLUGIN_CORE_AVAILABLE_PATH/common/prop" migration-ran git migrate_git_vars_0_12_0
-  echo "output: $output"
-  echo "status: $status"
-  assert_success
-
-  run "$PLUGIN_CORE_AVAILABLE_PATH/common/prop" migration-ran checks migrate_checks_vars_0_6_0
+  run /bin/bash -c "sudo -u dokku env $(dokku_env) $PLUGIN_CORE_AVAILABLE_PATH/common/prop migration-ran checks migrate_checks_vars_0_6_0"
   echo "output: $output"
   echo "status: $status"
   assert_success
 }
 
 @test "(config) [migrations] later app config is not migrated to proxy properties" {
-  run_plugin_script proxy install
+  run /bin/bash -c "dokku plugin:install --core"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -55,7 +45,7 @@ teardown() {
   echo "status: $status"
   assert_success
 
-  run_plugin_script proxy install
+  run /bin/bash -c "dokku plugin:install --core"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -73,12 +63,7 @@ teardown() {
 }
 
 @test "(config) [migrations] later app config is not migrated to git and checks properties" {
-  run_plugin_script git install
-  echo "output: $output"
-  echo "status: $status"
-  assert_success
-
-  run_plugin_script checks install
+  run /bin/bash -c "dokku plugin:install --core"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -88,12 +73,7 @@ teardown() {
   echo "status: $status"
   assert_success
 
-  run_plugin_script git install
-  echo "output: $output"
-  echo "status: $status"
-  assert_success
-
-  run_plugin_script checks install
+  run /bin/bash -c "dokku plugin:install --core"
   echo "output: $output"
   echo "status: $status"
   assert_success
