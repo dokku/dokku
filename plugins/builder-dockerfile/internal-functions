@@ -80,3 +80,36 @@ fn-builder-dockerfile-get-detect-port-map() {
     echo "http:$(plugn trigger ports-get-property "$APP" proxy-port):5000"
   fi
 }
+
+fn-builder-dockerfile-build-args() {
+  declare desc="outputs the build args supported by docker image build as NUL-delimited fields"
+  local -a VALUE_OPTIONS=(
+    --add-host:--add-host
+    --allow:--allow
+    --annotation:--annotation
+    --attest:--attest
+    --build-arg:--build-arg
+    --builder:--builder
+    --cache-from:--cache-from
+    --cache-to:--cache-to
+    --call:--call
+    --cgroup-parent:--cgroup-parent
+    --label:--label
+    -m:--memory --memory:--memory
+    --memory-swap:--memory-swap
+    --network:--network
+    --platform:--platform
+    --progress:--progress
+    --provenance:--provenance
+    --sbom:--sbom
+    --secret:--secret
+    --shm-size:--shm-size
+    --ssh:--ssh
+    --target:--target
+    --ulimit:--ulimit
+  )
+  local -a FLAG_OPTIONS=(--check -D --debug --no-cache)
+
+  fn-docker-args-filter "${VALUE_OPTIONS[*]}" "${FLAG_OPTIONS[*]}" "$@"
+  return 0
+}

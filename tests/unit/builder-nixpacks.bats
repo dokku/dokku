@@ -14,6 +14,15 @@ teardown() {
   destroy_app
 }
 
+@test "(builder-nixpacks) [build-args] normalizes supported options" {
+  export PLUGIN_CORE_AVAILABLE_PATH
+  run /bin/bash -c 'source "$PLUGIN_CORE_AVAILABLE_PATH/builder-nixpacks/internal-functions"; fn-builder-nixpacks-build-args --not-supported x -i "npm ci" --label=a=b -l c=d --platform=linux/amd64 --cache-key k --no-cache -e=K=V | tr "\0" "\n"'
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "$(printf '%s\n' '--install-cmd=npm ci' '--label=a=b' '--label=c=d' '--platform=linux/amd64' '--cache-key=k' '--no-cache' '--env=K=V')"
+}
+
 @test "(builder-nixpacks:report) info-flag works before deploy" {
   run /bin/bash -c "dokku builder-nixpacks:report $TEST_APP --builder-nixpacks-nixpackstoml-path"
   echo "output: $output"
@@ -157,6 +166,12 @@ teardown() {
   assert_success
   assert_output_contains 'load build definition from Dockerfile' -1
   assert_output_contains "SECRET_KEY: fjdkslafjdk"
+
+  run /bin/bash -c "docker container inspect $TEST_APP.web.1 --format '{{ index .Config.Labels \"com.dokku.build-test\" }}'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "safe"
 
   run /bin/bash -c "dokku run $TEST_APP python3 task.py test"
   echo "output: $output"

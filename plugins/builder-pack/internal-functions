@@ -55,3 +55,34 @@ fn-builder-pack-stack() {
 
   fn-plugin-property-get-default "builder-pack" "$APP" "stack" ""
 }
+
+fn-builder-pack-build-args() {
+  declare desc="outputs the build args supported by pack as NUL-delimited fields"
+  local -a VALUE_OPTIONS=(
+    -b:--buildpack --buildpack:--buildpack
+    -r:--buildpack-registry --buildpack-registry:--buildpack-registry
+    -e:--env --env:--env
+    -v:--volume --volume:--volume
+    --cache:--cache
+    --cache-image:--cache-image
+    --creation-time:--creation-time
+    --env-file:--env-file
+    --extension:--extension
+    --gid:--gid
+    --insecure-registry:--insecure-registry
+    --lifecycle-image:--lifecycle-image
+    --network:--network
+    --platform:--platform
+    --post-buildpack:--post-buildpack
+    --pre-buildpack:--pre-buildpack
+    --previous-image:--previous-image
+    --pull-policy:--pull-policy
+    --run-image:--run-image
+    --uid:--uid
+    --workspace:--workspace
+  )
+  local -a FLAG_OPTIONS=(--clear-cache --disable-system-buildpacks --publish --trust-builder --trust-extra-buildpacks --userns-host)
+
+  fn-docker-args-filter "${VALUE_OPTIONS[*]}" "${FLAG_OPTIONS[*]}" "$@"
+  return 0
+}

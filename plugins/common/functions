@@ -251,6 +251,51 @@ fn-docker-args-split() {
   printf "%s" "$DOCKER_ARGS" | xargs -r printf "%s\0"
 }
 
+fn-docker-args-filter() {
+  declare desc="outputs the supported options from a list of docker args as NUL-delimited --option=value fields"
+  declare VALUE_SPEC="$1" FLAG_SPEC="$2"
+  local NAME_RE='^-{1,2}[A-Za-z][A-Za-z0-9-]*$'
+  local -a VALUE_PAIRS FLAG_OPTIONS
+  local -A VALUE_OPTIONS=()
+  local arg canonical name pair
+
+  read -ra VALUE_PAIRS <<<"$VALUE_SPEC"
+  read -ra FLAG_OPTIONS <<<"$FLAG_SPEC"
+  for pair in "${VALUE_PAIRS[@]}"; do
+    VALUE_OPTIONS["${pair%%:*}"]="${pair#*:}"
+  done
+  shift 2
+
+  while [[ $# -gt 0 ]]; do
+    arg="$1"
+    shift
+
+    if fn-in-array "$arg" "${FLAG_OPTIONS[@]}"; then
+      printf "%s\0" "$arg"
+      continue
+    fi
+
+    name="${arg%%=*}"
+    if ! [[ "$name" =~ $NAME_RE ]]; then
+      continue
+    fi
+
+    canonical="${VALUE_OPTIONS[$name]:-}"
+    if [[ -z "$canonical" ]]; then
+      continue
+    fi
+
+    if [[ "$arg" == *=* ]]; then
+      printf "%s\0" "$canonical=${arg#*=}"
+    elif [[ $# -ge 1 ]]; then
+      printf "%s\0" "$canonical=$1"
+      shift
+    fi
+  done
+
+  return 0
+}
+
 fn-split-command() {
   declare desc="tokenizes a command string into NUL-delimited fields using shell quoting rules without shell expansion"
   declare COMMAND="$1"

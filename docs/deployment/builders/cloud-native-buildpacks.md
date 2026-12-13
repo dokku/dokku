@@ -31,8 +31,6 @@ While pack is well-supported in Dokku, there are a number of caveats. Please not
 
 - Specifying specific buildpacks is not currently possible.
     - A future release will add support for specifying buildpacks via the `buildpacks` plugin.
-- There is currently no way to specify extra arguments for `pack` cli invocations.
-    - A future release will add support for injecting extra arguments during the build process.
 - The default process type is `web`.
 - Build cache is stored in Docker volumes instead of on disk. As such, `repo:purge-cache` currently has no effect.
     - The build cache may be cleared for a single rebuild via `ps:rebuild --no-cache`. See the [rebuilding without the build cache](/docs/processes/process-management.md#rebuilding-without-the-build-cache) documentation for more information.
@@ -50,6 +48,18 @@ dokku builder:set node-js-app selected pack
 ```
 
 > Dokku will only select the `dockerfile` builder if both the `herokuish` and `pack` builders are not detected and a Dockerfile exists. See the [dockerfile builder documentation](/docs/deployment/builders/dockerfiles.md) for more information on how that builder functions.
+
+### Build-time configuration variables
+
+All environment variables set by the `config` plugin are automatically passed to `pack` as build-time environment variables.
+
+For users that require further customization in the `build` phase, you may use build arguments via the [docker-options plugin](/docs/advanced-usage/docker-options.md). For example, an extra environment variable may be provided in the form of `--env KEY=VALUE`:
+
+```shell
+dokku docker-options:add node-js-app build '--env NODE_ENV=production'
+```
+
+Variables set by the `config` plugin take precedence over an `--env` value for the same key. Values may be given as `--option value` or `--option=value`, flags must be given without a value, and any other option is ignored.
 
 ### Changing the `project.toml` location
 

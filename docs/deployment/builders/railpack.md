@@ -45,7 +45,7 @@ See the [upstream railpack documentation](https://railpack.com/) for further inf
 
 For security reasons - and as per [Docker recommendations](https://github.com/docker/docker/issues/13490) - railpack-based deploys have variables available only during runtime.
 
-For users that require customization in the `build` phase, you may use build arguments via the [docker-options plugin](/docs/advanced-usage/docker-options.md). All environment variables set by the `config` plugin are automatically exported within the railpack build environment, and thus `--env` only requires setting a key without a value.
+For users that require customization in the `build` phase, you may use build arguments via the [docker-options plugin](/docs/advanced-usage/docker-options.md). All environment variables set by the `config` plugin are automatically exported within the railpack build environment, and thus `--env` only requires setting a key without a value. Values may be given as `--option value` or `--option=value`, flags must be given without a value, and any other option is ignored.
 
 ```shell
 dokku docker-options:add node-js-app build '--env NODE_ENV'
