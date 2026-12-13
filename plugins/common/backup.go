@@ -181,14 +181,20 @@ func BackupPropertyExportFiltered(pluginName string, appName string, scopeDir st
 // BackupPropertyExportValues writes the given property values, rather than
 // those read from the property store, into a docket recipe slice at
 // <scopeDir>/config/<pluginName>.yml. Use it when a plugin must drop or add
-// properties before export. An empty map writes nothing.
+// properties before export. An empty map writes nothing. The global
+// ConfigMigrationsProperty is never exported: it records the config migrations
+// this host has run, and restoring it elsewhere would mark them as run there.
 func BackupPropertyExportValues(pluginName string, appName string, scopeDir string, taskType string, properties map[string]string) error {
 	if taskType == "" {
 		taskType = fmt.Sprintf("dokku_%s_property", pluginName)
 	}
 
+	global := appName == globalScopeName
 	keys := make([]string, 0, len(properties))
 	for key := range properties {
+		if global && key == ConfigMigrationsProperty {
+			continue
+		}
 		keys = append(keys, key)
 	}
 	if len(keys) == 0 {
@@ -196,7 +202,6 @@ func BackupPropertyExportValues(pluginName string, appName string, scopeDir stri
 	}
 	sort.Strings(keys)
 
-	global := appName == globalScopeName
 	tasks := make([]BackupTask, 0, len(keys))
 	for _, key := range keys {
 		body := BackupPropertyTask{
@@ -228,6 +233,7 @@ type backupPropertyRecipe []struct {
 // BackupPropertyImport reads a plugin's recipe slice from <scopeDir>/config/
 // <pluginName>.yml and reapplies each property natively via the property store.
 // A property whose state is "absent" is deleted; everything else is written.
+// The global ConfigMigrationsProperty is skipped, as it is never exported.
 // A missing slice is a no-op. The reapply is idempotent: importing the same
 // slice twice converges to the same state.
 func BackupPropertyImport(pluginName string, appName string, scopeDir string) error {
@@ -245,6 +251,9 @@ func BackupPropertyImport(pluginName string, appName string, scopeDir string) er
 		for _, task := range play.Tasks {
 			for _, body := range task {
 				if body.Property == "" {
+					continue
+				}
+				if appName == globalScopeName && body.Property == ConfigMigrationsProperty {
 					continue
 				}
 				if body.State == "absent" {
