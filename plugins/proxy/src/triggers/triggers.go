@@ -31,6 +31,17 @@ func main() {
 	case "proxy-is-enabled":
 		appName := flag.Arg(0)
 		err = proxy.TriggerProxyIsEnabled(appName)
+	case "pre-release-builder":
+		builderType := flag.Arg(0)
+		appName := flag.Arg(1)
+		image := flag.Arg(2)
+		err = proxy.TriggerPreReleaseBuilder(builderType, appName, image)
+	case "proxy-label-validate":
+		proxyType := flag.Arg(0)
+		appName := flag.Arg(1)
+		key := flag.Arg(2)
+		value := flag.Arg(3)
+		err = proxy.TriggerProxyLabelValidate(proxyType, appName, key, value)
 	case "proxy-type":
 		appName := flag.Arg(0)
 		err = proxy.TriggerProxyType(appName)

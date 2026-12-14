@@ -181,21 +181,25 @@ Refer to the upstream [Traefik](https://doc.traefik.io/traefik/) documentation f
 To add a custom container label to an app, use the `traefik:labels:add` command:
 
 ```shell
-dokku traefik:labels:add node-js-app traefik.directive value
+dokku traefik:labels:add node-js-app traefik.http.middlewares.node-js-app-web-https.headers.customresponseheaders.X-Frame-Options DENY
 ```
 
-This will add the label `traefik.directive=value` to the app's containers. After adding a label, you will need to rebuild or redeploy the app for the label to be applied to running containers.
+This will add the label `traefik.http.middlewares.node-js-app-web-https.headers.customresponseheaders.X-Frame-Options=DENY` to the app's containers. After adding a label, you will need to rebuild or redeploy the app for the label to be applied to running containers.
 
 ```shell
 dokku ps:rebuild node-js-app
 ```
+
+Label names must be `traefik.enable`, start with `traefik.docker.`, or configure one of the app's own HTTP routers, services or middlewares as `traefik.http.routers.<name>.*`, `traefik.http.services.<name>.*` or `traefik.http.middlewares.<name>.*`, where `<name>` is `<app>-web-http`, `<app>-web-https` or `<app>-redirect-<index>-<scheme>`. Router `rule`, `priority` and `tls.domains` labels are refused, as are `traefik.tcp.*` and `traefik.udp.*` labels, as routing rules are set from the app's domains. Label names may only contain letters, numbers, `.`, `_`, `@`, `/` and `-`, and label values may not contain single quotes or control characters such as newlines. A deploy fails if a stored label does not follow these rules. The error names the label to remove with `traefik:labels:remove`.
+
+Labels whose names start with `caddy`, `traefik.`, `haproxy.` or `openresty.` that are set on the app's image, such as with a Dockerfile `LABEL` instruction or inherited from a base image, are checked against the same rules when the app is released, and the deploy fails if one does not follow them.
 
 #### Removing a label
 
 To remove a custom container label from an app, use the `traefik:labels:remove` command:
 
 ```shell
-dokku traefik:labels:remove node-js-app traefik.directive
+dokku traefik:labels:remove node-js-app traefik.http.middlewares.node-js-app-web-https.headers.customresponseheaders.X-Frame-Options
 ```
 
 This will remove the specified label from the app. After removing a label, you will need to rebuild or redeploy the app for the change to be applied to running containers.

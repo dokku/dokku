@@ -183,21 +183,25 @@ Refer to the upstream [caddy-docker-proxy](https://github.com/lucaslorentz/caddy
 To add a custom container label to an app, use the `caddy:labels:add` command:
 
 ```shell
-dokku caddy:labels:add node-js-app caddy.directive value
+dokku caddy:labels:add node-js-app caddy.header "X-Frame-Options DENY"
 ```
 
-This will add the label `caddy.directive=value` to the app's containers. After adding a label, you will need to rebuild or redeploy the app for the label to be applied to running containers.
+This will add the label `caddy.header=X-Frame-Options DENY` to the app's containers. After adding a label, you will need to rebuild or redeploy the app for the label to be applied to running containers.
 
 ```shell
 dokku ps:rebuild node-js-app
 ```
+
+Label names must start with `caddy.` and may only contain letters, numbers, `.`, `_`, `@`, `/` and `-`. The `caddy` and `caddy_<n>` labels are refused, as the app's site addresses are set from its domains and redirects. Label values may not contain single quotes or control characters such as newlines. Custom labels are only applied when the app has a Caddy site label. A deploy fails if a stored label does not follow these rules. The error names the label to remove with `caddy:labels:remove`.
+
+Labels whose names start with `caddy`, `traefik.`, `haproxy.` or `openresty.` that are set on the app's image, such as with a Dockerfile `LABEL` instruction or inherited from a base image, are checked against the same rules when the app is released, and the deploy fails if one does not follow them.
 
 #### Removing a label
 
 To remove a custom container label from an app, use the `caddy:labels:remove` command:
 
 ```shell
-dokku caddy:labels:remove node-js-app caddy.directive
+dokku caddy:labels:remove node-js-app caddy.header
 ```
 
 This will remove the specified label from the app. After removing a label, you will need to rebuild or redeploy the app for the change to be applied to running containers.

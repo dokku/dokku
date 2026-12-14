@@ -177,7 +177,7 @@ func (p appConfigPolicy) checkDirective(configPath string, directive *crossplane
 		return nil
 	}
 
-	if isDisallowedDirective(name) {
+	if common.IsDisallowedNginxDirective(name) {
 		return fmt.Errorf("the %s directive is not allowed", name)
 	}
 
@@ -202,15 +202,6 @@ func (p appConfigPolicy) checkDirective(configPath string, directive *crossplane
 	}
 
 	return nil
-}
-
-// isDisallowedDirective returns whether a directive loads code or modules into the nginx master process
-func isDisallowedDirective(name string) bool {
-	if strings.HasPrefix(name, "perl") || strings.HasPrefix(name, "init_by_lua") {
-		return true
-	}
-
-	return name == "load_module" || name == "ssl_engine"
 }
 
 // checkInclude checks that every file matched by an include directive is allowed, readable and itself valid

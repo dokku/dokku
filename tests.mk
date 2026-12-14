@@ -196,6 +196,8 @@ go-tests:
 	@$(MAKE) go-test-plugin PLUGIN_NAME=logs
 	@$(MAKE) go-test-plugin PLUGIN_NAME=network
 	@$(MAKE) go-test-plugin PLUGIN_NAME=nginx-vhosts
+	@$(MAKE) go-test-plugin PLUGIN_NAME=openresty-vhosts
+	@$(MAKE) go-test-plugin PLUGIN_NAME=proxy
 	@$(MAKE) go-test-plugin PLUGIN_NAME=ps
 	@$(MAKE) go-test-plugin PLUGIN_NAME=registry
 	@$(MAKE) go-test-plugin PLUGIN_NAME=resource

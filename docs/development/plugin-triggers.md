@@ -2663,6 +2663,21 @@ set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 # TODO
 ```
 
+### `proxy-label-validate`
+
+- Description: Checks that a container label may be set on an app's containers for the given proxy. Exits non-zero with an error if the label name is not one the app may set for that proxy, or if the value contains characters that are not allowed.
+- Invoked by: `proxy`, `caddy-vhosts`, `traefik-vhosts`, `haproxy-vhosts`, `openresty-vhosts`
+- Arguments: `$PROXY_TYPE $APP $LABEL_NAME $LABEL_VALUE`
+- Example:
+
+```shell
+#!/usr/bin/env bash
+
+set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
+
+# TODO
+```
+
 ### `proxy-redirects-list`
 
 - Description: Emits one `source|destination|code` line per domain redirect declared via `proxy:redirect:set`, sorted by source. Backends use this to render domain redirects in their config, container labels, or ingress resources.

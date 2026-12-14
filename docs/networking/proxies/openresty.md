@@ -144,7 +144,7 @@ The above command will show logs continually from the openresty container, with 
 
 #### OpenResty Properties
 
-The OpenResty plugin supports all properties supported by the `nginx:set` command via `openresty:set`. At this time, please consult the nginx documentation for more information on what properties are available.
+The OpenResty plugin supports all properties supported by the `nginx:set` command via `openresty:set`. At this time, please consult the nginx documentation for more information on what properties are available. Values are checked against the same formats as `nginx:set`, and a deploy fails if a stored value does not match its format.
 
 Please note that the oldest running container will be used for OpenResty configuration, and thus newer config may not apply until older app containers are retired during/after a deploy, depending on your zero-downtime settings.
 
@@ -164,6 +164,20 @@ The following folders within an app repository may have `*.conf` files that will
 Custom snippets filenames may only include alphanumeric, underscore, and dot characters. For security reasons, filenames that contain other characters will be ignored.
 
 For apps deployed from an image via `git:from-image` or `git:load-image`, the folders are read from the image's `WORKDIR`. Either folder must not be a symlink in the image, or the deploy will fail.
+
+Snippets may not use directives that load code or modules into the OpenResty master process: `init_by_lua*`, `perl*`, `load_module` and `ssl_engine`. A deploy fails if a snippet uses one of these directives or cannot be parsed.
+
+> [!IMPORTANT]
+> New as of 0.39.0
+
+To stop injecting snippets from an app's repository or image, set the `disable-custom-config` property to `true`. It may be set per app or globally.
+
+```shell
+dokku openresty:set node-js-app disable-custom-config true
+dokku openresty:set --global disable-custom-config true
+```
+
+Snippets are skipped on the next deploy or rebuild.
 
 ### Domain redirects
 
@@ -191,6 +205,10 @@ This will add the label `openresty.directive=value` to the app's containers. Aft
 ```shell
 dokku ps:rebuild node-js-app
 ```
+
+Label names must start with `openresty.` and may only contain letters, numbers, `.`, `_`, `@`, `/` and `-`. The `openresty.domains`, `openresty.include-*`, `openresty.route.*` and `openresty.redirect.*` labels are refused, as they are set from the app's domains, routes, redirects and custom snippets. Label values may not contain semicolons, braces, quotes, backslashes or control characters such as newlines. A deploy fails if a stored label does not follow these rules. The error names the label to remove with `openresty:labels:remove`.
+
+Labels whose names start with `caddy`, `traefik.`, `haproxy.` or `openresty.` that are set on the app's image, such as with a Dockerfile `LABEL` instruction or inherited from a base image, are checked against the same rules when the app is released, and the deploy fails if one does not follow them.
 
 #### Removing a label
 
@@ -346,6 +364,7 @@ App-or-global properties expose three report flags: `--openresty-<property>` ret
 | `client-body-timeout` | app or global | `60s` | `--openresty-client-body-timeout`, `--openresty-global-client-body-timeout`, `--openresty-computed-client-body-timeout` | Time allowed to read the request body from the client |
 | `client-header-timeout` | app or global | `60s` | `--openresty-client-header-timeout`, `--openresty-global-client-header-timeout`, `--openresty-computed-client-header-timeout` | Time allowed to read the request header from the client |
 | `client-max-body-size` | app or global | `1m` | `--openresty-client-max-body-size`, `--openresty-global-client-max-body-size`, `--openresty-computed-client-max-body-size` | Maximum allowed request body size |
+| `disable-custom-config` | app or global | `false` | `--openresty-disable-custom-config`, `--openresty-global-disable-custom-config`, `--openresty-computed-disable-custom-config` | When `true`, snippets from the app's `openresty/http-includes` and `openresty/http-location-includes` folders are not injected |
 | `error-log-path` | app or global | _`/var/log/nginx/{app}-error.log`_ | `--openresty-error-log-path`, `--openresty-global-error-log-path`, `--openresty-computed-error-log-path` | Path inside the openresty container where error logs are written |
 | `hsts` | app or global | `true` | `--openresty-hsts`, `--openresty-global-hsts`, `--openresty-computed-hsts` | When `true`, emits a `Strict-Transport-Security` header on HTTPS responses |
 | `hsts-include-subdomains` | app or global | `true` | `--openresty-hsts-include-subdomains`, `--openresty-global-hsts-include-subdomains`, `--openresty-computed-hsts-include-subdomains` | Adds the `includeSubDomains` directive to the HSTS header |
