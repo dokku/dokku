@@ -64,6 +64,26 @@ func TestExport(t *testing.T) {
 	Expect(e.Export(ExportFormatPretty)).To(Equal("BAR:  BAZ\nBAZ:  a\nb\nFOO:  b'ar"))
 }
 
+func TestExportHostReservedKeys(t *testing.T) {
+	RegisterTestingT(t)
+	e := NewEnvFromMap("app", map[string]string{
+		"BASH_ENV":     "$(id)",
+		"DATABASE_URL": "postgres://db",
+		"DOKKU_FOO":    "it's",
+		"LD_PRELOAD":   "/usr/lib/libjemalloc.so.2",
+		"PATH":         "/app/bin:/usr/bin",
+		"SIGIL_DELIMS": "a\nb",
+	})
+
+	Expect(e.Export(ExportFormatDockerArgsKeys)).To(Equal("--env='BASH_ENV=$(id)' --env=DATABASE_URL --env='DOKKU_FOO=it'\\''s' --env='LD_PRELOAD=/usr/lib/libjemalloc.so.2' --env='PATH=/app/bin:/usr/bin'"))
+	Expect(e.Export(ExportFormatPackArgKeys)).To(Equal("--env 'BASH_ENV=$(id)' --env DATABASE_URL --env 'DOKKU_FOO=it'\\''s' --env 'LD_PRELOAD=/usr/lib/libjemalloc.so.2' --env 'PATH=/app/bin:/usr/bin'"))
+
+	filtered := e.WithoutHostReservedKeys()
+	Expect(filtered.Map()).To(Equal(pairs("DATABASE_URL", "postgres://db")))
+	Expect(filtered.Export(ExportFormatExports)).To(Equal("export DATABASE_URL='postgres://db'"))
+	Expect(e.Map()).To(HaveLen(6))
+}
+
 func TestGet(t *testing.T) {
 	RegisterTestingT(t)
 	e, err := newEnvFromString("BAR='BAZ'\nFOO='ba\\nr '\nGO='1'\nNOGO='0'")

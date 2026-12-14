@@ -26,7 +26,7 @@ func TriggerConfigExport(appName string, global string, merged string, format st
 		return err
 	}
 
-	return export(appName, m, format)
+	return export(appName, m, format, false)
 }
 
 // TriggerConfigGet returns an app config value by key

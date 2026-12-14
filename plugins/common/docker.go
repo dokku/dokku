@@ -642,7 +642,9 @@ func IsImageCnbBased(image string) bool {
 	return output != ""
 }
 
-// IsImageHerokuishBased returns true if app image is based on herokuish
+// IsImageHerokuishBased returns true if app image is based on herokuish. An
+// app whose DOKKU_APP_USER is not a valid user name or uid is never treated as
+// herokuish-based.
 func IsImageHerokuishBased(image string, appName string) bool {
 	if len(image) == 0 {
 		return false
@@ -665,6 +667,10 @@ func IsImageHerokuishBased(image string, appName string) bool {
 
 	if len(dokkuAppUser) == 0 {
 		dokkuAppUser = "herokuishuser"
+	}
+
+	if !IsValidAppUser(dokkuAppUser) {
+		return false
 	}
 
 	output, err := DockerInspect(image, fmt.Sprintf("{{range .Config.Env}}{{if eq . \"USER=%s\" }}{{println .}}{{end}}{{end}}", dokkuAppUser))

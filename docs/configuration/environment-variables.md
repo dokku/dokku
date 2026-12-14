@@ -171,10 +171,27 @@ The following config variables have special meanings and can be set in a variety
 | `DOKKU_PRESERVE_ENV`           | none                            | `/etc/default/dokku` <br /> `~dokku/.dokkurc` <br /> `~dokku/.dokkurc/*` <br /> environment                                                       | Comma-separated list of extra environment variable names to carry across the privilege drop to the `dokku` user. See [Forwarding environment variables](#forwarding-environment-variables). |
 | `DOKKU_CHECKS_URL`             | `https://dokku.com/docs/deployment/zero-downtime-deploys/` | `/etc/environment` <br /> `~dokku/.dokkurc` <br /> `~dokku/.dokkurc/*`                                                | Url displayed during deployment when no CHECKS file exists. |
 | `DOKKU_QUIET_OUTPUT`           | none                            | `--quiet` flag                                                                                                                                   | Silences certain header output for `dokku` commands. |
-| `DOKKU_RM_CONTAINER`           | none                            | `dokku config:set` <br />                                                                                                                        | Deprecated: Whether to keep `dokku run` containers around or not. |
+| `DOKKU_RM_CONTAINER`           | none                            | `dokku run` <br /> `dokku run:detached`                                                                                                          | Set by `dokku run` to remove one-off containers when they exit. Ignored when set with `dokku config:set`. |
 | `DOKKU_TRACE`                  | none                            | `dokku trace:on`   <br /> `dokku trace:off` <br /> `--trace` flag                                                                                | Turn on very verbose debugging. |
 | `DOKKU_SYSTEM_GROUP`           | `dokku`                         | `/etc/environment` <br /> `~dokku/.dokkurc` <br /> `~dokku/.dokkurc/*`                                                                           | System group to chown files as. |
 | `DOKKU_SYSTEM_USER`            | `dokku`                         | `/etc/environment` <br /> `~dokku/.dokkurc` <br /> `~dokku/.dokkurc/*`                                                                           | System user to chown files as. |
+
+## Names reserved for host processes
+
+App and global config is the environment of an app's containers. Dokku never loads it into its own shell, and never places the following names in the environment of a process it runs on the host, such as `docker`, `pack`, `nixpacks`, `railpack` or `sigil`:
+
+- `PATH`, `HOME`, `ENV`, `IFS`, `PS4`, `SHELLOPTS`, `BASHOPTS`, `CDPATH`, `GLOBIGNORE` and `SHELL`
+- any name starting with `BASH_`, `BUILDKIT_`, `DOCKER_`, `DOKKU_`, `GIT_`, `LD_`, `PLUGIN_` or `SIGIL_`
+
+These names can still be set with `config:set`, and are still passed to the app's containers, with their value given inline to `docker container create`. A value for one of these names that spans several lines is skipped with a warning, as it cannot be passed inline.
+
+Because they never reach the host environment:
+
+- Build options that take their value from the app config, such as a value-less `--build-arg KEY` for the `dockerfile` builder or `--env KEY` for the `nixpacks`, `railpack` and `pack` builders, cannot use these names. Give the value inline instead, as in `--build-arg KEY=VALUE`.
+- These names are not available to `nginx.conf.sigil` or `CHECKS` templates.
+- Setting one of them with `config:set` does not change how Dokku itself runs. Settings for Dokku and the tools it runs, such as `DOCKER_BUILDKIT`, `BUILDKIT_PROGRESS`, `DOKKU_CNB_BUILDER` or `DOKKU_IMAGE`, belong in `/etc/default/dokku` or `~dokku/.dokkurc`.
+
+Plugin triggers do not receive the app config in their environment. A plugin that needs a config value reads it with the `config-get` trigger or `config_get`.
 
 ## Forwarding environment variables
 

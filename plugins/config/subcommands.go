@@ -29,7 +29,7 @@ func CommandExport(appName string, global bool, merged bool, format string) erro
 		return err
 	}
 
-	return SubExport(appName, merged, format)
+	return SubExport(appName, merged, format, false)
 }
 
 // CommandGet gets the value for the specified environment variable

@@ -15,7 +15,10 @@ trigger-git-install() {
 
   fn-plugin-property-setup "git"
   migrate_build_dirs "$@"
-  migrate_git_vars_0_12_0 "$@"
+  if ! fn-plugin-config-migration-ran "git" "migrate_git_vars_0_12_0"; then
+    migrate_git_vars_0_12_0 "$@"
+    fn-plugin-config-migration-mark "git" "migrate_git_vars_0_12_0"
+  fi
   migrate_netrc_permissions "$@"
 
   fn-plugin-property-delete-non-integer "git" "archive-max-files"

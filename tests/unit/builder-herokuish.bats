@@ -148,6 +148,61 @@ teardown() {
   assert_success
 }
 
+@test "(builder-herokuish) [app-user] DOKKU_APP_USER is validated in docker-args-build" {
+  run /bin/bash -c "sudo -u dokku env $(dokku_env) $PLUGIN_CORE_AVAILABLE_PATH/common/prop set builder $TEST_APP detected herokuish"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run_plugn_trigger docker-args-build "$TEST_APP" herokuish
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "--env='USER=herokuishuser'"
+
+  run dokku config:set --no-restart "$TEST_APP" DOKKU_APP_USER=postgres
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run_plugn_trigger docker-args-build "$TEST_APP" herokuish
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "--env='USER=postgres'"
+
+  run dokku config:set --no-restart "$TEST_APP" "DOKKU_APP_USER=x --privileged"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run_plugn_trigger docker-args-build "$TEST_APP" herokuish
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid DOKKU_APP_USER"
+  assert_output_not_contains "--privileged'"
+}
+
+@test "(builder-herokuish) [app-user] invalid DOKKU_APP_USER is ignored for other builders" {
+  run /bin/bash -c "sudo -u dokku env $(dokku_env) $PLUGIN_CORE_AVAILABLE_PATH/common/prop set builder $TEST_APP detected dockerfile"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run dokku config:set --no-restart "$TEST_APP" "DOKKU_APP_USER=x --privileged"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run_plugn_trigger docker-args-build "$TEST_APP" dockerfile
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_not_contains "USER="
+  assert_output_not_contains "Invalid DOKKU_APP_USER"
+}
+
 @test "(builder-herouish:build .env)" {
   run /bin/bash -c "dokku docker-options:add $TEST_APP build '--label=com.dokku.build-test=safe'"
   echo "output: $output"

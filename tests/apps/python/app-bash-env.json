@@ -1,0 +1,8 @@
+{
+  "env": {
+    "BASH_ENV": {
+      "value": "$(touch /tmp/dokku-bash-env-marker-app-json)",
+      "sync": true
+    }
+  }
+}

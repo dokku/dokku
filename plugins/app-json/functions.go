@@ -397,6 +397,10 @@ func waitForExecution(containerID string) bool {
 	return common.ContainerWait(containerID)
 }
 
+// createdContainerID creates the container for an app.json deploy task. docker
+// reads each value-less --env=KEY argument from its own environment, so the
+// docker CLI runs with the app's merged config, minus the keys reserved for
+// host processes: those already arrive inline from docker-args-deploy.
 func createdContainerID(appName string, dockerArgs []string, image string, command []string, phase string) (string, error) {
 	runLabelArgs := fmt.Sprintf("--label=com.dokku.app-name=%s", appName)
 
@@ -419,6 +423,8 @@ func createdContainerID(appName string, dockerArgs []string, image string, comma
 	if err := json.Unmarshal(results.StdoutBytes(), &env); err != nil {
 		return "", err
 	}
+
+	env = common.FilterHostReservedEnv(env)
 
 	result, err := common.CallExecCommand(common.ExecCommandInput{
 		Command: common.DockerBin(),

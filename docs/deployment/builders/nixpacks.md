@@ -33,7 +33,7 @@ See the [upstream nixpacks documentation](https://nixpacks.com/docs) for further
 
 For security reasons - and as per [Docker recommendations](https://github.com/docker/docker/issues/13490) - nixpacks-based deploys have variables available only during runtime.
 
-For users that require customization in the `build` phase, you may use build arguments via the [docker-options plugin](/docs/advanced-usage/docker-options.md). All environment variables set by the `config` plugin are automatically exported within the nixpacks build environment, and thus `--env` only requires setting a key without a value.
+For users that require customization in the `build` phase, you may use build arguments via the [docker-options plugin](/docs/advanced-usage/docker-options.md). All environment variables set by the `config` plugin are automatically exported within the nixpacks build environment, and thus `--env` only requires setting a key without a value. The exception is the [names reserved for host processes](/docs/configuration/environment-variables.md#names-reserved-for-host-processes), which must be given as `--env KEY=VALUE`.
 
 ```shell
 dokku docker-options:add node-js-app build '--env NODE_ENV'

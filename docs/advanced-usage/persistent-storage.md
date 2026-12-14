@@ -622,6 +622,8 @@ By default, Dokku will execute your buildpack app processes as the `herokuishuse
 > [!NOTE]
 > this user must exist in your herokuish image.
 
+The value must be a user name of at most 32 characters, starting with a lowercase letter or underscore and containing only lowercase letters, digits, underscores and hyphens, or a numeric uid. Builds and deploys of a herokuish app fail when `DOKKU_APP_USER` is set to any other value.
+
 Additionally, the default `docker-local` scheduler that comes with Dokku will ensure your storage mounts are owned by either `herokuishuser` or the overridden value you have set in `DOKKU_APP_USER`. See the [docker-local scheduler documentation](/docs/deployment/schedulers/docker-local.md#disabling-chown-of-persistent-storage) docs for more information.
 
 ## Properties

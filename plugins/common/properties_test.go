@@ -364,3 +364,38 @@ func runConcurrently(n int, fn func(i int) error) error {
 	wg.Wait()
 	return errors.Join(errs...)
 }
+
+func TestConfigMigrationMarkers(t *testing.T) {
+	setupPropertyMapTest(t)
+
+	Expect(ConfigMigrationRan(propertyTestPlugin, "DOKKU_APP_PROXY_TYPE")).To(BeFalse())
+	Expect(MarkConfigMigrationRan(propertyTestPlugin, "DOKKU_APP_PROXY_TYPE")).To(Succeed())
+	Expect(ConfigMigrationRan(propertyTestPlugin, "DOKKU_APP_PROXY_TYPE")).To(BeTrue())
+	Expect(ConfigMigrationRan(propertyTestPlugin, "DOKKU_PROXY_TYPE")).To(BeFalse())
+
+	Expect(MarkConfigMigrationRan(propertyTestPlugin, "DOKKU_APP_PROXY_TYPE")).To(Succeed())
+	Expect(MarkConfigMigrationRan(propertyTestPlugin, "DOKKU_PROXY_TYPE")).To(Succeed())
+	lines, err := PropertyListGet(propertyTestPlugin, "--global", ConfigMigrationsProperty)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(lines).To(Equal([]string{"DOKKU_APP_PROXY_TYPE", "DOKKU_PROXY_TYPE"}))
+}
+
+func TestConfigMigrationMarkersNotBackedUp(t *testing.T) {
+	setupPropertyMapTest(t)
+	scopeDir := t.TempDir()
+
+	Expect(MarkConfigMigrationRan(propertyTestPlugin, "DOKKU_APP_PROXY_TYPE")).To(Succeed())
+	Expect(PropertyWrite(propertyTestPlugin, "--global", "kept", "value")).To(Succeed())
+	Expect(BackupPropertyExport(propertyTestPlugin, "--global", scopeDir, "")).To(Succeed())
+
+	contents, err := os.ReadFile(BackupRecipePath(propertyTestPlugin, scopeDir))
+	Expect(err).NotTo(HaveOccurred())
+	Expect(string(contents)).To(ContainSubstring("property: kept"))
+	Expect(string(contents)).NotTo(ContainSubstring(ConfigMigrationsProperty))
+
+	recipe := fmt.Sprintf("- name: %s properties\n  tasks:\n    - dokku_test_property:\n        global: true\n        property: %s\n        value: DOKKU_PROXY_TYPE\n", propertyTestPlugin, ConfigMigrationsProperty)
+	Expect(os.WriteFile(BackupRecipePath(propertyTestPlugin, scopeDir), []byte(recipe), 0o644)).To(Succeed())
+	Expect(BackupPropertyImport(propertyTestPlugin, "--global", scopeDir)).To(Succeed())
+	Expect(ConfigMigrationRan(propertyTestPlugin, "DOKKU_PROXY_TYPE")).To(BeFalse())
+	Expect(ConfigMigrationRan(propertyTestPlugin, "DOKKU_APP_PROXY_TYPE")).To(BeTrue())
+}

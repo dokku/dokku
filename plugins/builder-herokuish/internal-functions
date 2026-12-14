@@ -52,3 +52,25 @@ fn-builder-herokuish-stack() {
 
   fn-plugin-property-get-default "builder-herokuish" "$APP" "stack" ""
 }
+
+fn-builder-herokuish-app-user() {
+  declare desc="outputs the validated DOKKU_APP_USER of an app, defaulting to herokuishuser"
+  declare APP="$1"
+  local APP_USER
+
+  if ! declare -f -F config_get >/dev/null; then
+    source "$PLUGIN_AVAILABLE_PATH/config/functions"
+  fi
+
+  APP_USER="$(config_get "$APP" DOKKU_APP_USER || true)"
+  if [[ -z "$APP_USER" ]]; then
+    echo "herokuishuser"
+    return
+  fi
+
+  if [[ ! "$APP_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] && [[ ! "$APP_USER" =~ ^[0-9]{1,10}$ ]]; then
+    dokku_log_fail "Invalid DOKKU_APP_USER for $APP: must be a user name of lowercase letters, digits, underscores and hyphens, or a numeric uid"
+  fi
+
+  echo "$APP_USER"
+}

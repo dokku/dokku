@@ -629,9 +629,35 @@ type MigrateConfigEntry struct {
 	ListProperty bool
 }
 
+// ConfigMigrationsProperty is the --global list property of a plugin that
+// records the config migrations it has completed
+const ConfigMigrationsProperty = "config-migrations"
+
+// ConfigMigrationRan reports whether the named config migration has completed
+// for the plugin
+func ConfigMigrationRan(pluginName string, name string) bool {
+	value, err := PropertyListGetByValue(pluginName, "--global", ConfigMigrationsProperty, name)
+	return err == nil && value == name
+}
+
+// MarkConfigMigrationRan records that the named config migration has completed
+// for the plugin, so that it never runs again. A deprecated config variable
+// only needs migrating once, on the first upgrade that knows about it. Running
+// it on every later install would turn app config set afterwards, by anyone
+// able to set config, into a plugin property.
+func MarkConfigMigrationRan(pluginName string, name string) error {
+	if ConfigMigrationRan(pluginName, name) {
+		return nil
+	}
+
+	return PropertyListAdd(pluginName, "--global", ConfigMigrationsProperty, name, 0)
+}
+
 // MigrateConfigToProperties migrates config variables to properties for a given plugin
-// across all apps and optionally globally. It is idempotent: if the property already
-// exists, the migration is skipped for that app/entry.
+// across all apps and optionally globally. Each entry runs once: after a completed
+// pass it is recorded with MarkConfigMigrationRan, keyed by its ConfigVar (or its
+// GlobalConfigVar when it has no ConfigVar), and skipped on later installs. Within
+// a pass, an app or the global scope whose property already exists is skipped.
 func MigrateConfigToProperties(pluginName string, entries []MigrateConfigEntry) error {
 	migrateLegacyEnvFiles()
 
@@ -641,6 +667,14 @@ func MigrateConfigToProperties(pluginName string, entries []MigrateConfigEntry) 
 	}
 
 	for _, entry := range entries {
+		migrationName := entry.ConfigVar
+		if migrationName == "" {
+			migrationName = entry.GlobalConfigVar
+		}
+		if ConfigMigrationRan(pluginName, migrationName) {
+			continue
+		}
+
 		if entry.GlobalConfigVar != "" {
 			if err := migrateConfigEntry(pluginName, "--global", entry.GlobalConfigVar, entry); err != nil {
 				return err
@@ -655,6 +689,10 @@ func MigrateConfigToProperties(pluginName string, entries []MigrateConfigEntry) 
 			if err := migrateConfigEntry(pluginName, appName, entry.ConfigVar, entry); err != nil {
 				return err
 			}
+		}
+
+		if err := MarkConfigMigrationRan(pluginName, migrationName); err != nil {
+			return err
 		}
 	}
 

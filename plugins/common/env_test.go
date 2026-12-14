@@ -1,0 +1,54 @@
+package common
+
+import (
+	"testing"
+
+	. "github.com/onsi/gomega"
+)
+
+func TestIsHostReservedEnvKey(t *testing.T) {
+	RegisterTestingT(t)
+
+	reserved := []string{
+		"PATH", "HOME", "ENV", "IFS", "PS4", "SHELLOPTS", "BASHOPTS", "CDPATH", "GLOBIGNORE", "SHELL",
+		"BASH_ENV", "BASH_FUNC_x%%", "LD_PRELOAD", "LD_LIBRARY_PATH", "DOCKER_BIN", "DOCKER_HOST",
+		"DOCKER_CONFIG", "DOKKU_ROOT", "DOKKU_GLOBAL_RUN_ARGS", "GIT_SSH_COMMAND", "PLUGIN_AVAILABLE_PATH",
+		"SIGIL_DELIMS", "BUILDKIT_HOST",
+	}
+	for _, key := range reserved {
+		Expect(IsHostReservedEnvKey(key)).To(BeTrue(), key)
+	}
+
+	allowed := []string{
+		"DATABASE_URL", "NODE_ENV", "IMAGE", "SSH_USER", "NAME", "GITHUB_TOKEN", "DOCKERFILE_PATH",
+		"MY_PATH", "path", "HTTP_PROXY", "BUILDPACK_URL", "DOKKU", "LD",
+	}
+	for _, key := range allowed {
+		Expect(IsHostReservedEnvKey(key)).To(BeFalse(), key)
+	}
+}
+
+func TestFilterHostReservedEnv(t *testing.T) {
+	RegisterTestingT(t)
+
+	env := map[string]string{
+		"BASH_ENV":     "$(id)",
+		"DATABASE_URL": "postgres://",
+		"DOCKER_BIN":   "sh",
+		"PATH":         "/app/bin",
+	}
+	Expect(FilterHostReservedEnv(env)).To(Equal(map[string]string{"DATABASE_URL": "postgres://"}))
+	Expect(env).To(HaveLen(4))
+}
+
+func TestIsValidAppUser(t *testing.T) {
+	RegisterTestingT(t)
+
+	for _, value := range []string{"herokuishuser", "postgres", "_apt", "www-data", "app_1", "1000", "0"} {
+		Expect(IsValidAppUser(value)).To(BeTrue(), value)
+	}
+
+	for _, value := range []string{"", "x --privileged", "Root", "1user", "user\"", "a/b", "user name", "-user", "abcdefghijklmnopqrstuvwxyz0123456", "12345678901"} {
+		Expect(IsValidAppUser(value)).To(BeFalse(), value)
+	}
+}

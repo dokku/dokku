@@ -592,7 +592,7 @@ teardown() {
   # The checks plugin installs before the config plugin, so before this was
   # fixed it read the not-yet-relocated ENV file, found nothing, and migrated
   # DOKKU_CHECKS_SKIPPED to the checks property silently doing nothing.
-  run /bin/bash -c "sudo rm -f ${DOKKU_LIB_ROOT}/config/config/$TEST_APP/env-migrated ${DOKKU_LIB_ROOT}/config/checks/$TEST_APP/skipped"
+  run /bin/bash -c "sudo rm -f ${DOKKU_LIB_ROOT}/config/config/$TEST_APP/env-migrated ${DOKKU_LIB_ROOT}/config/checks/$TEST_APP/skipped ${DOKKU_LIB_ROOT}/config/checks/--global/config-migrations"
   echo "output: $output"
   echo "status: $status"
   assert_success
