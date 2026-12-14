@@ -117,9 +117,35 @@ fn-proxy-show-label() {
 
   local all_proxy_labels="$(<"$proxy_labels_file_path")"
   local escaped_label_name="$(fn-proxy-escape-extended-sed "$PASSED_LABEL_NAME")"
-  local proxy_label_value="$(echo -e "${all_proxy_labels}" | sed -E -n "s/^${escaped_label_name}=(.*)\$/\1/p")"
+  local proxy_label_value="$(printf '%s\n' "${all_proxy_labels}" | sed -E -n "s/^${escaped_label_name}=(.*)\$/\1/p")"
 
   echo "$proxy_label_value"
+}
+
+fn-proxy-label-docker-args() {
+  declare desc="outputs a docker --label argument for each stored proxy label, failing if a stored label cannot be used"
+  declare PROXY="$1" APP="$2"
+  local proxy_labels_file_path="$(fn-proxy-get-labels-file-path "$PROXY" "$APP")"
+  local line output=""
+
+  if [[ ! -f "$proxy_labels_file_path" ]]; then
+    return
+  fi
+
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ -z "$line" ]] && continue
+    if [[ "$line" != *=* ]]; then
+      dokku_log_fail "Invalid ${PROXY} label for ${APP}: ${line}. Remove it with: dokku ${PROXY}:labels:remove ${APP} ${line}"
+    fi
+
+    if ! plugn trigger proxy-label-validate "$PROXY" "$APP" "${line%%=*}" "${line#*=}"; then
+      dokku_log_fail "Invalid ${PROXY} label for ${APP}. Remove it with: dokku ${PROXY}:labels:remove ${APP} ${line%%=*}"
+    fi
+
+    output="$output --label '$line'"
+  done <"$proxy_labels_file_path"
+
+  echo -n "$output"
 }
 
 fn-proxy-labels-add() {
@@ -133,7 +159,7 @@ fn-proxy-labels-add() {
   fi
 
   all_proxy_labels="${all_proxy_labels}"$'\n'"${LABEL_NAME}=${LABEL_VALUE}"
-  echo -e "${all_proxy_labels}" | sed '/^$/d' | sort -u | fn-proxy-write-labels-file "$proxy_labels_file_path"
+  printf '%s\n' "${all_proxy_labels}" | sed '/^$/d' | sort -u | fn-proxy-write-labels-file "$proxy_labels_file_path"
 }
 
 fn-proxy-labels-remove() {
@@ -154,7 +180,7 @@ fn-proxy-labels-without() {
   local all_proxy_labels="$(<"$LABELS_FILE")"
   local escaped_label_name="$(fn-proxy-escape-extended-sed "$LABEL_NAME")"
 
-  echo -e "${all_proxy_labels}" | sed -E "s/^${escaped_label_name}=.*\$//" | sed '/^$/d' | sort -u
+  printf '%s\n' "${all_proxy_labels}" | sed -E "s/^${escaped_label_name}=.*\$//" | sed '/^$/d' | sort -u
 }
 
 fn-proxy-write-labels-file() {

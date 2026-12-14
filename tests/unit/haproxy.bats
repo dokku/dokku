@@ -269,7 +269,7 @@ teardown() {
   echo "status: $status"
   assert_success
 
-  run /bin/bash -c "dokku haproxy:labels:add $TEST_APP haproxy.directive value"
+  run /bin/bash -c "dokku haproxy:labels:add $TEST_APP haproxy.$TEST_APP-web.directive value"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -278,15 +278,15 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output_contains "haproxy.directive=value"
+  assert_output_contains "haproxy.$TEST_APP-web.directive=value"
 
-  run /bin/bash -c "dokku haproxy:labels:show $TEST_APP haproxy.directive"
+  run /bin/bash -c "dokku haproxy:labels:show $TEST_APP haproxy.$TEST_APP-web.directive"
   echo "output: $output"
   echo "status: $status"
   assert_success
   assert_output "value"
 
-  run /bin/bash -c "dokku haproxy:labels:show $TEST_APP haproxy.directive2"
+  run /bin/bash -c "dokku haproxy:labels:show $TEST_APP haproxy.$TEST_APP-web.directive2"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -297,13 +297,13 @@ teardown() {
   echo "status: $status"
   assert_success
 
-  run /bin/bash -c "docker inspect $TEST_APP.web.1 --format '{{ index .Config.Labels \"haproxy.directive\" }}'"
+  run /bin/bash -c "docker inspect $TEST_APP.web.1 --format '{{ index .Config.Labels \"haproxy.$TEST_APP-web.directive\" }}'"
   echo "output: $output"
   echo "status: $status"
   assert_success
   assert_output "value"
 
-  run /bin/bash -c "dokku haproxy:labels:remove $TEST_APP haproxy.directive"
+  run /bin/bash -c "dokku haproxy:labels:remove $TEST_APP haproxy.$TEST_APP-web.directive"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -312,9 +312,9 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output_not_contains "haproxy.directive=value"
+  assert_output_not_contains "haproxy.$TEST_APP-web.directive=value"
 
-  run /bin/bash -c "dokku haproxy:labels:show $TEST_APP haproxy.directive"
+  run /bin/bash -c "dokku haproxy:labels:show $TEST_APP haproxy.$TEST_APP-web.directive"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -325,9 +325,106 @@ teardown() {
   echo "status: $status"
   assert_success
 
-  run /bin/bash -c "docker inspect $TEST_APP.web.1 --format '{{ index .Config.Labels \"haproxy.directive\" }}'"
+  run /bin/bash -c "docker inspect $TEST_APP.web.1 --format '{{ index .Config.Labels \"haproxy.$TEST_APP-web.directive\" }}'"
   echo "output: $output"
   echo "status: $status"
   assert_success
   assert_output_not_exists
+}
+
+@test "(haproxy:labels:add) refuses label values with quotes or line breaks" {
+  run dokku haproxy:labels:add "$TEST_APP" "haproxy.$TEST_APP-web.directive" "x' --privileged -v /:/host '"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run dokku haproxy:labels:add "$TEST_APP" "haproxy.$TEST_APP-web.directive" $'x\nother=value'
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "test -s $DOKKU_LIB_ROOT/config/haproxy/$TEST_APP/labels"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+}
+
+@test "(haproxy:labels:add) refuses label names the app does not own" {
+
+  run dokku haproxy:labels:add "$TEST_APP" "haproxy.$TEST_APP-web.host" value
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run dokku haproxy:labels:add "$TEST_APP" "haproxy.$TEST_APP-web.redirect" value
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run dokku haproxy:labels:add "$TEST_APP" "haproxy.other-web.directive" value
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run dokku haproxy:labels:add "$TEST_APP" "com.dokku.app-name" value
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "test -s $DOKKU_LIB_ROOT/config/haproxy/$TEST_APP/labels"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+}
+
+@test "(haproxy:labels:add) stores backslashes literally" {
+  run dokku haproxy:labels:add "$TEST_APP" "haproxy.$TEST_APP-web.directive" 'x\x27 --privileged -v /:/host \n'
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "cat $DOKKU_LIB_ROOT/config/haproxy/$TEST_APP/labels"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "haproxy.$TEST_APP-web.directive=x\x27 --privileged -v /:/host \n"
+}
+
+@test "(haproxy) [labels] each stored label is passed as a single argument" {
+  dokku proxy:set "$TEST_APP" haproxy
+  dokku ports:set "$TEST_APP" http:80:5000
+  run dokku haproxy:labels:add "$TEST_APP" "haproxy.$TEST_APP-web.directive" 'x\x27 --privileged -v /:/host \n'
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run proxy_docker_args_fields haproxy "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  local fields="$output"
+
+  run /bin/bash -c 'grep -cxF -- "$2" <<<"$1"' _ "$fields" "haproxy.$TEST_APP-web.directive=x\x27 --privileged -v /:/host \n"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "1"
+
+  run /bin/bash -c 'grep -cxE -- "--privileged|-v|/:/host" <<<"$1"' _ "$fields"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "0"
+}
+
+@test "(haproxy) [labels] invalid stored labels stop the deploy" {
+  dokku proxy:set "$TEST_APP" haproxy
+  dokku ports:set "$TEST_APP" http:80:5000
+  mkdir -p "$DOKKU_LIB_ROOT/config/haproxy/$TEST_APP"
+  printf '%s\n' "haproxy.$TEST_APP-web.directive=x' --privileged -v /:/host '" >"$DOKKU_LIB_ROOT/config/haproxy/$TEST_APP/labels"
+  chown -R dokku:dokku "$DOKKU_LIB_ROOT/config/haproxy/$TEST_APP"
+
+  run proxy_docker_args_fields haproxy "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "haproxy:labels:remove"
 }

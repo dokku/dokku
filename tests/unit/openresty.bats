@@ -928,6 +928,207 @@ teardown() {
   assert_failure
   assert_output_contains "Invalid app.json healthcheck path for openresty" -1
 }
+@test "(openresty:labels:add) refuses label values with quotes or line breaks" {
+  run dokku openresty:labels:add "$TEST_APP" "openresty.directive" "x' --privileged -v /:/host '"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run dokku openresty:labels:add "$TEST_APP" "openresty.directive" $'x\nother=value'
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "test -s $DOKKU_LIB_ROOT/config/openresty/$TEST_APP/labels"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+}
+
+@test "(openresty:labels:add) refuses label names the app does not own" {
+
+  run dokku openresty:labels:add "$TEST_APP" "openresty.domains" value
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run dokku openresty:labels:add "$TEST_APP" "openresty.include-http-test.conf" value
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run dokku openresty:labels:add "$TEST_APP" "openresty.route.0.path" value
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run dokku openresty:labels:add "$TEST_APP" "com.dokku.app-name" value
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "test -s $DOKKU_LIB_ROOT/config/openresty/$TEST_APP/labels"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+}
+
+@test "(openresty:labels:add) refuses backslashes" {
+  run dokku openresty:labels:add "$TEST_APP" "openresty.directive" 'x\x27 --privileged -v /:/host \n'
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "test -s $DOKKU_LIB_ROOT/config/openresty/$TEST_APP/labels"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+}
+
+@test "(openresty) [labels] each stored label is passed as a single argument" {
+  dokku proxy:set "$TEST_APP" openresty
+  dokku ports:set "$TEST_APP" http:80:5000
+  run dokku openresty:labels:add "$TEST_APP" "openresty.directive" "x --privileged -v /:/host"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  local fields="$output"
+
+  run /bin/bash -c 'grep -cxF -- "$2" <<<"$1"' _ "$fields" "openresty.directive=x --privileged -v /:/host"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "1"
+
+  run /bin/bash -c 'grep -cxE -- "--privileged|-v|/:/host" <<<"$1"' _ "$fields"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "0"
+}
+
+@test "(openresty) [labels] invalid stored labels stop the deploy" {
+  dokku proxy:set "$TEST_APP" openresty
+  dokku ports:set "$TEST_APP" http:80:5000
+  mkdir -p "$DOKKU_LIB_ROOT/config/openresty/$TEST_APP"
+  printf '%s\n' "openresty.directive=x' --privileged -v /:/host '" >"$DOKKU_LIB_ROOT/config/openresty/$TEST_APP/labels"
+  chown -R dokku:dokku "$DOKKU_LIB_ROOT/config/openresty/$TEST_APP"
+
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "openresty:labels:remove"
+}
+@test "(openresty:set) refuses values that do not match the property format" {
+  run dokku openresty:set "$TEST_APP" client-max-body-size "1m' --privileged '"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run dokku openresty:set "$TEST_APP" client-max-body-size "1m; lua_code_cache off"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run dokku openresty:set "$TEST_APP" x-forwarded-for-value "\$remote_addr }"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run dokku openresty:set "$TEST_APP" x-forwarded-for-value $'$remote_addr\nreturn 200'
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run dokku openresty:set "$TEST_APP" disable-custom-config yes
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run dokku openresty:set "$TEST_APP" client-max-body-size 10m
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku openresty:report $TEST_APP --openresty-client-max-body-size"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "10m"
+}
+
+@test "(openresty) [settings] invalid stored values stop the deploy" {
+  dokku proxy:set "$TEST_APP" openresty
+  dokku ports:set "$TEST_APP" http:80:5000
+  mkdir -p "$DOKKU_LIB_ROOT/config/openresty/$TEST_APP"
+  printf '%s' "1m' --privileged '" >"$DOKKU_LIB_ROOT/config/openresty/$TEST_APP/client-max-body-size"
+  chown -R dokku:dokku "$DOKKU_LIB_ROOT/config/openresty/$TEST_APP"
+
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid openresty client-max-body-size value"
+}
+
+@test "(openresty:set) disable-custom-config skips include files" {
+  dokku proxy:set "$TEST_APP" openresty
+  dokku ports:set "$TEST_APP" http:80:5000
+  mkdir -p "$DOKKU_LIB_ROOT/data/openresty-vhosts/app-$TEST_APP/openresty-http-includes"
+  printf 'add_header X-Test 1;\n' >"$DOKKU_LIB_ROOT/data/openresty-vhosts/app-$TEST_APP/openresty-http-includes/test.conf"
+  chown -R dokku:dokku "$DOKKU_LIB_ROOT/data/openresty-vhosts/app-$TEST_APP"
+
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  local fields="$output"
+
+  run /bin/bash -c 'grep -c "^--label=openresty.include-http-test.conf=" <<<"$1"' _ "$fields"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "1"
+
+  run dokku openresty:set "$TEST_APP" disable-custom-config true
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku openresty:report $TEST_APP --openresty-computed-disable-custom-config"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "true"
+
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  fields="$output"
+
+  run /bin/bash -c 'grep -c "^--label=openresty.include-http-test.conf=" <<<"$1"' _ "$fields"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "0"
+}
+
+@test "(openresty) [includes] include files with disallowed directives stop the deploy" {
+  dokku proxy:set "$TEST_APP" openresty
+  dokku ports:set "$TEST_APP" http:80:5000
+  mkdir -p "$DOKKU_LIB_ROOT/data/openresty-vhosts/app-$TEST_APP/openresty-http-includes"
+  printf 'init_by_lua_block {\n  ngx.log(ngx.ERR, "test")\n}\n' >"$DOKKU_LIB_ROOT/data/openresty-vhosts/app-$TEST_APP/openresty-http-includes/test.conf"
+  chown -R dokku:dokku "$DOKKU_LIB_ROOT/data/openresty-vhosts/app-$TEST_APP"
+
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "include file is not allowed: test.conf"
+}
 
 add_openresty_include() {
   local APP="$1"

@@ -1,0 +1,114 @@
+package common
+
+import (
+	"fmt"
+	"net"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+var (
+	nginxTimeRegex       = regexp.MustCompile(`^[0-9]+(ms|s|m|h|d|w|M|y)?$`)
+	nginxSizeRegex       = regexp.MustCompile(`^[0-9]+[kKmMgG]?$`)
+	nginxBuffersRegex    = regexp.MustCompile(`^[0-9]+ [0-9]+[kKmMgG]?$`)
+	nginxIntegerRegex    = regexp.MustCompile(`^[0-9]+$`)
+	nginxLogPathRegex    = regexp.MustCompile(`^/[A-Za-z0-9._/-]+$`)
+	nginxLogFormatRegex  = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
+	nginxUnsafeCharacter = regexp.MustCompile("[;{}'\"`\\\\\\r\\n]")
+)
+
+// ValidateNginxPropertyValue checks that a value is acceptable for the given nginx property.
+// An empty value is always accepted, as it unsets the property.
+func ValidateNginxPropertyValue(key string, value string) error {
+	if value == "" {
+		return nil
+	}
+
+	switch key {
+	case "client-body-timeout", "client-header-timeout", "dns-resolver-timeout", "keepalive-timeout", "lingering-timeout", "proxy-connect-timeout", "proxy-read-timeout", "proxy-send-timeout", "send-timeout":
+		return nginxMatchPropertyValue(key, value, nginxTimeRegex, "a time value such as 60s")
+	case "client-max-body-size", "proxy-buffer-size", "proxy-busy-buffers-size":
+		return nginxMatchPropertyValue(key, value, nginxSizeRegex, "a size value such as 8k")
+	case "proxy-buffers":
+		return nginxMatchPropertyValue(key, value, nginxBuffersRegex, "a number and size such as 8 8k")
+	case "hsts-max-age", "proxy-keepalive":
+		return nginxMatchPropertyValue(key, value, nginxIntegerRegex, "an integer")
+	case "access-log-path", "error-log-path":
+		if value == "off" {
+			return nil
+		}
+		return nginxMatchPropertyValue(key, value, nginxLogPathRegex, "off or an absolute path")
+	case "access-log-format":
+		return nginxMatchPropertyValue(key, value, nginxLogFormatRegex, "the name of a log format")
+	case "proxy-buffering", "underscore-in-headers", "x-forwarded-ssl":
+		return nginxOneOfPropertyValue(key, value, []string{"on", "off"})
+	case "disable-custom-config", "hsts", "hsts-include-subdomains", "hsts-preload", "http2", "http3":
+		return nginxOneOfPropertyValue(key, value, []string{"true", "false"})
+	case "proxy-http-version":
+		return nginxOneOfPropertyValue(key, value, []string{"1.0", "1.1", "2"})
+	case "bind-address-ipv4":
+		if ip := net.ParseIP(value); ip == nil || ip.To4() == nil {
+			return fmt.Errorf("Invalid value for %s: must be an IPv4 address", key)
+		}
+		return nil
+	case "bind-address-ipv6":
+		if ip := net.ParseIP(strings.TrimSuffix(strings.TrimPrefix(value, "["), "]")); ip == nil || ip.To4() != nil {
+			return fmt.Errorf("Invalid value for %s: must be an IPv6 address", key)
+		}
+		return nil
+	case "nginx-conf-sigil-path":
+		if filepath.IsAbs(value) || nginxHasParentSegment(value) || nginxUnsafeCharacter.MatchString(value) {
+			return fmt.Errorf("Invalid value for %s: must be a relative path within the app", key)
+		}
+		return nil
+	case "nginx-service-command":
+		if !filepath.IsAbs(value) || nginxUnsafeCharacter.MatchString(value) {
+			return fmt.Errorf("Invalid value for %s: must be an absolute path", key)
+		}
+		return nil
+	}
+
+	if nginxUnsafeCharacter.MatchString(value) {
+		return fmt.Errorf("Invalid value for %s: must not contain semicolons, braces, quotes, backslashes or newlines", key)
+	}
+
+	return nil
+}
+
+func nginxMatchPropertyValue(key string, value string, pattern *regexp.Regexp, description string) error {
+	if pattern.MatchString(value) {
+		return nil
+	}
+
+	return fmt.Errorf("Invalid value for %s: must be %s", key, description)
+}
+
+func nginxOneOfPropertyValue(key string, value string, allowed []string) error {
+	for _, candidate := range allowed {
+		if value == candidate {
+			return nil
+		}
+	}
+
+	return fmt.Errorf("Invalid value for %s: must be one of %s", key, strings.Join(allowed, ", "))
+}
+
+func nginxHasParentSegment(value string) bool {
+	for _, segment := range strings.Split(filepath.ToSlash(value), "/") {
+		if segment == ".." {
+			return true
+		}
+	}
+
+	return false
+}
+
+// IsDisallowedNginxDirective returns whether a directive loads code or modules into the nginx master process
+func IsDisallowedNginxDirective(name string) bool {
+	if strings.HasPrefix(name, "perl") || strings.HasPrefix(name, "init_by_lua") {
+		return true
+	}
+
+	return name == "load_module" || name == "ssl_engine"
+}

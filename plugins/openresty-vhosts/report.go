@@ -40,6 +40,7 @@ func openrestyProps() []openrestyProp {
 		{"client-body-timeout", true, staticDefault("60s")},
 		{"client-header-timeout", true, staticDefault("60s")},
 		{"client-max-body-size", true, staticDefault("1m")},
+		{"disable-custom-config", true, staticDefault("false")},
 		{"error-log-path", true, func(appName string) string {
 			return fmt.Sprintf("%s/%s-error.log", openrestyLogRoot, appName)
 		}},

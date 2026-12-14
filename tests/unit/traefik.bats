@@ -403,7 +403,7 @@ teardown() {
   echo "status: $status"
   assert_success
 
-  run /bin/bash -c "dokku traefik:labels:add $TEST_APP traefik.directive value"
+  run /bin/bash -c "dokku traefik:labels:add $TEST_APP traefik.http.middlewares.$TEST_APP-web-http.headers.customresponseheaders.X-Directive value"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -412,15 +412,15 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output_contains "traefik.directive=value"
+  assert_output_contains "traefik.http.middlewares.$TEST_APP-web-http.headers.customresponseheaders.X-Directive=value"
 
-  run /bin/bash -c "dokku traefik:labels:show $TEST_APP traefik.directive"
+  run /bin/bash -c "dokku traefik:labels:show $TEST_APP traefik.http.middlewares.$TEST_APP-web-http.headers.customresponseheaders.X-Directive"
   echo "output: $output"
   echo "status: $status"
   assert_success
   assert_output "value"
 
-  run /bin/bash -c "dokku traefik:labels:show $TEST_APP traefik.directive2"
+  run /bin/bash -c "dokku traefik:labels:show $TEST_APP traefik.http.middlewares.$TEST_APP-web-http.headers.customresponseheaders.X-Directive2"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -431,13 +431,13 @@ teardown() {
   echo "status: $status"
   assert_success
 
-  run /bin/bash -c "docker inspect $TEST_APP.web.1 --format '{{ index .Config.Labels \"traefik.directive\" }}'"
+  run /bin/bash -c "docker inspect $TEST_APP.web.1 --format '{{ index .Config.Labels \"traefik.http.middlewares.$TEST_APP-web-http.headers.customresponseheaders.X-Directive\" }}'"
   echo "output: $output"
   echo "status: $status"
   assert_success
   assert_output "value"
 
-  run /bin/bash -c "dokku traefik:labels:remove $TEST_APP traefik.directive"
+  run /bin/bash -c "dokku traefik:labels:remove $TEST_APP traefik.http.middlewares.$TEST_APP-web-http.headers.customresponseheaders.X-Directive"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -446,9 +446,9 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output_not_contains "traefik.directive=value"
+  assert_output_not_contains "traefik.http.middlewares.$TEST_APP-web-http.headers.customresponseheaders.X-Directive=value"
 
-  run /bin/bash -c "dokku traefik:labels:show $TEST_APP traefik.directive"
+  run /bin/bash -c "dokku traefik:labels:show $TEST_APP traefik.http.middlewares.$TEST_APP-web-http.headers.customresponseheaders.X-Directive"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -459,7 +459,7 @@ teardown() {
   echo "status: $status"
   assert_success
 
-  run /bin/bash -c "docker inspect $TEST_APP.web.1 --format '{{ index .Config.Labels \"traefik.directive\" }}'"
+  run /bin/bash -c "docker inspect $TEST_APP.web.1 --format '{{ index .Config.Labels \"traefik.http.middlewares.$TEST_APP-web-http.headers.customresponseheaders.X-Directive\" }}'"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -935,6 +935,107 @@ teardown() {
   echo "status: $status"
   assert_failure
   assert_output_contains "Invalid app.json healthcheck path for traefik" 2
+}
+@test "(traefik:labels:add) refuses label values with quotes or line breaks" {
+  run dokku traefik:labels:add "$TEST_APP" "traefik.http.middlewares.$TEST_APP-web-http.headers.customresponseheaders.X-Test" "x' --privileged -v /:/host '"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run dokku traefik:labels:add "$TEST_APP" "traefik.http.middlewares.$TEST_APP-web-http.headers.customresponseheaders.X-Test" $'x\nother=value'
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "test -s $DOKKU_LIB_ROOT/config/traefik/$TEST_APP/labels"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+}
+
+@test "(traefik:labels:add) refuses label names the app does not own" {
+
+  run dokku traefik:labels:add "$TEST_APP" "traefik.http.routers.$TEST_APP-web-http.rule" value
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run dokku traefik:labels:add "$TEST_APP" "traefik.http.routers.$TEST_APP-api-web-http.middlewares" value
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run dokku traefik:labels:add "$TEST_APP" "traefik.tcp.routers.$TEST_APP-web-http.service" value
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run dokku traefik:labels:add "$TEST_APP" "caddy.header" value
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run dokku traefik:labels:add "$TEST_APP" "com.dokku.app-name" value
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "test -s $DOKKU_LIB_ROOT/config/traefik/$TEST_APP/labels"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+}
+
+@test "(traefik:labels:add) stores backslashes literally" {
+  run dokku traefik:labels:add "$TEST_APP" "traefik.http.middlewares.$TEST_APP-web-http.headers.customresponseheaders.X-Test" 'x\x27 --privileged -v /:/host \n'
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "cat $DOKKU_LIB_ROOT/config/traefik/$TEST_APP/labels"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "traefik.http.middlewares.$TEST_APP-web-http.headers.customresponseheaders.X-Test=x\x27 --privileged -v /:/host \n"
+}
+
+@test "(traefik) [labels] each stored label is passed as a single argument" {
+  dokku proxy:set "$TEST_APP" traefik
+  dokku ports:set "$TEST_APP" http:80:5000
+  run dokku traefik:labels:add "$TEST_APP" "traefik.http.middlewares.$TEST_APP-web-http.headers.customresponseheaders.X-Test" 'x\x27 --privileged -v /:/host \n'
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run proxy_docker_args_fields traefik "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  local fields="$output"
+
+  run /bin/bash -c 'grep -cxF -- "$2" <<<"$1"' _ "$fields" "traefik.http.middlewares.$TEST_APP-web-http.headers.customresponseheaders.X-Test=x\x27 --privileged -v /:/host \n"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "1"
+
+  run /bin/bash -c 'grep -cxE -- "--privileged|-v|/:/host" <<<"$1"' _ "$fields"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "0"
+}
+
+@test "(traefik) [labels] invalid stored labels stop the deploy" {
+  dokku proxy:set "$TEST_APP" traefik
+  dokku ports:set "$TEST_APP" http:80:5000
+  mkdir -p "$DOKKU_LIB_ROOT/config/traefik/$TEST_APP"
+  printf '%s\n' "traefik.http.middlewares.$TEST_APP-web-http.headers.customresponseheaders.X-Test=x' --privileged -v /:/host '" >"$DOKKU_LIB_ROOT/config/traefik/$TEST_APP/labels"
+  chown -R dokku:dokku "$DOKKU_LIB_ROOT/config/traefik/$TEST_APP"
+
+  run proxy_docker_args_fields traefik "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "traefik:labels:remove"
 }
 
 setup_traefik_healthcheck() {

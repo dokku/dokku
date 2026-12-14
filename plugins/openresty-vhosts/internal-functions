@@ -267,9 +267,50 @@ fn-openresty-computed-error-log-path() {
   echo "$value"
 }
 
+fn-openresty-computed-disable-custom-config() {
+  declare desc="get the effective disable-custom-config value"
+  declare APP="$1"
+  local value="$(fn-plugin-property-get "openresty" "$APP" "disable-custom-config" "")"
+
+  if [[ -z "$value" ]]; then
+    value="$(fn-plugin-property-get "openresty" "--global" "disable-custom-config" "false")"
+  fi
+  echo "$value"
+}
+
+fn-openresty-validate-properties() {
+  declare desc="fails if a stored app or global openresty property value is not valid for its key"
+  declare APP="$1"
+  local key scope value
+  local APP_KEYS=("access-log-format" "access-log-path" "bind-address-ipv4" "bind-address-ipv6" "client-body-timeout" "client-header-timeout" "client-max-body-size" "disable-custom-config" "error-log-path" "hsts" "hsts-include-subdomains" "hsts-preload" "hsts-max-age" "keepalive-timeout" "lingering-timeout" "proxy-buffer-size" "proxy-buffering" "proxy-buffers" "proxy-busy-buffers-size" "proxy-connect-timeout" "proxy-read-timeout" "send-timeout" "proxy-send-timeout" "underscore-in-headers" "x-forwarded-for-value" "x-forwarded-port-value" "x-forwarded-proto-value" "x-forwarded-ssl")
+
+  for scope in "$APP" "--global"; do
+    for key in "${APP_KEYS[@]}"; do
+      value="$(fn-plugin-property-get "openresty" "$scope" "$key" "")"
+      [[ -z "$value" ]] && continue
+      if ! "$PLUGIN_CORE_AVAILABLE_PATH/common/common" validate-nginx-property -- "$key" "$value"; then
+        dokku_log_fail "Invalid openresty ${key} value for ${scope}. Update it with: dokku openresty:set ${scope} ${key} <value>"
+      fi
+    done
+  done
+}
+
+fn-openresty-check-include-file() {
+  declare desc="fails if an app-supplied include file uses a directive that is not allowed"
+  declare FILE="$1"
+
+  if ! "$PLUGIN_AVAILABLE_PATH/openresty-vhosts/include-check" "$FILE"; then
+    dokku_log_fail "Aborting deploy: include file is not allowed: $(basename "$FILE")"
+  fi
+}
+
 fn-openresty-get-http-includes-dir() {
   declare desc="get any include dir if available"
   declare APP="$1"
+
+  if [[ "$(fn-openresty-computed-disable-custom-config "$APP")" == "true" ]]; then
+    return
+  fi
 
   if [[ -f "${DOKKU_LIB_ROOT}/data/openresty-vhosts/app-$APP/openresty-http-includes.$DOKKU_PID.missing" ]]; then
     return
@@ -285,6 +326,10 @@ fn-openresty-get-http-includes-dir() {
 fn-openresty-get-location-includes-dir() {
   declare desc="get any include dir if available"
   declare APP="$1"
+
+  if [[ "$(fn-openresty-computed-disable-custom-config "$APP")" == "true" ]]; then
+    return
+  fi
 
   if [[ -f "${DOKKU_LIB_ROOT}/data/openresty-vhosts/app-$APP/openresty-location-includes.$DOKKU_PID.missing" ]]; then
     return

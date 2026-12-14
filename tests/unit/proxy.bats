@@ -390,3 +390,73 @@ teardown() {
   assert_success
   assert_output "true"
 }
+
+@test "(proxy) [labels] proxy labels on app images are checked at release" {
+  local image="dokku/$TEST_APP:labels"
+  local dockerfile_dir="$BATS_TEST_TMPDIR/image"
+  mkdir -p "$dockerfile_dir"
+
+  printf 'FROM scratch\nLABEL caddy.header="X-Test 1" org.example.label=value\n' >"$dockerfile_dir/Dockerfile"
+  run docker image build -t "$image" "$dockerfile_dir"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run_plugin_script proxy pre-release-builder dockerfile "$TEST_APP" "$image"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  printf 'FROM scratch\nLABEL caddy_1=other.dokku.me\n' >"$dockerfile_dir/Dockerfile"
+  run docker image build -t "$image" "$dockerfile_dir"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run_plugin_script proxy pre-release-builder dockerfile "$TEST_APP" "$image"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "caddy_1"
+
+  printf 'FROM scratch\nLABEL traefik.http.routers.other.rule="Host(`other.dokku.me`)"\n' >"$dockerfile_dir/Dockerfile"
+  run docker image build -t "$image" "$dockerfile_dir"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run_plugin_script proxy pre-release-builder dockerfile "$TEST_APP" "$image"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  printf "FROM scratch\nLABEL caddy.header=\"x' --privileged -v /:/host '\"\n" >"$dockerfile_dir/Dockerfile"
+  run docker image build -t "$image" "$dockerfile_dir"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run_plugin_script proxy pre-release-builder dockerfile "$TEST_APP" "$image"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  docker image rm -f "$image" >/dev/null 2>&1 || true
+}
+
+@test "(proxy) [labels] proxy-label-validate checks label names and values" {
+  run_plugn_trigger proxy-label-validate caddy "$TEST_APP" caddy.header value
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run_plugn_trigger proxy-label-validate caddy "$TEST_APP" caddy_1 other.dokku.me
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run_plugn_trigger proxy-label-validate traefik "$TEST_APP" traefik.http.routers.$TEST_APP-web-http.rule "'Host(\`other.dokku.me\`)'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+}

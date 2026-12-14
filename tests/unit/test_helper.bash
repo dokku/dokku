@@ -271,6 +271,20 @@ run_plugin_script() {
   run /bin/bash -c "PLUGIN_PATH=$PLUGIN_PATH PLUGIN_AVAILABLE_PATH=$PLUGIN_AVAILABLE_PATH PLUGIN_ENABLED_PATH=$PLUGIN_ENABLED_PATH PLUGIN_CORE_AVAILABLE_PATH=$PLUGIN_CORE_AVAILABLE_PATH DOKKU_LIB_ROOT=$DOKKU_LIB_ROOT $PLUGIN_ENABLED_PATH/$PLUGIN_NAME/$SCRIPT_NAME $*"
 }
 
+# Print each docker argument a proxy plugin's docker-args-process-deploy trigger emits for an app's web process, one per line, split the way the scheduler splits them.
+# Usage: run proxy_docker_args_fields <proxy> <app>
+proxy_docker_args_fields() {
+  declare desc="prints each docker argument a proxy plugin emits for an app's web process, one per line"
+  local PROXY="$1" APP="$2"
+  local args
+
+  args="$(env $(dokku_env) "$PLUGIN_ENABLED_PATH/$PROXY-vhosts/docker-args-process-deploy" "$APP" dockerfile latest web 1 </dev/null)" || return 1
+  (
+    source "$PLUGIN_CORE_AVAILABLE_PATH/common/functions"
+    fn-docker-args-split "$args"
+  ) | tr '\0' '\n'
+}
+
 # Hold the deploy lock for $TEST_APP from a background process, as an in-progress deploy would.
 # Call release_deploy_lock (typically from teardown) to release it.
 hold_deploy_lock() {

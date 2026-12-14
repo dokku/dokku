@@ -1,7 +1,10 @@
 package proxy
 
 import (
+	"encoding/json"
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/dokku/dokku/plugins/common"
 )
@@ -113,4 +116,44 @@ func TriggerPostAppRenameSetup(oldAppName string, newAppName string) error {
 // TriggerPostDelete destroys the proxy property for a given app container
 func TriggerPostDelete(appName string) error {
 	return common.PropertyDestroy("proxy", appName)
+}
+
+// TriggerProxyLabelValidate checks that a container label may be set on an app's containers for the given proxy type
+func TriggerProxyLabelValidate(proxyType string, appName string, key string, value string) error {
+	return ValidateLabel(proxyType, appName, key, value)
+}
+
+// TriggerPreReleaseBuilder checks that the proxy labels on a built image may be set on the app's containers
+func TriggerPreReleaseBuilder(builderType string, appName string, image string) error {
+	output, err := common.DockerInspect(image, "{{json .Config.Labels}}")
+	if err != nil {
+		return fmt.Errorf("Unable to read labels from image %s: %w", image, err)
+	}
+
+	labels := map[string]string{}
+	output = strings.TrimSpace(output)
+	if output != "" && output != "null" {
+		if err := json.Unmarshal([]byte(output), &labels); err != nil {
+			return fmt.Errorf("Unable to parse labels from image %s: %w", image, err)
+		}
+	}
+
+	keys := make([]string, 0, len(labels))
+	for key := range labels {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	for _, key := range keys {
+		proxyType := LabelProxyType(key)
+		if proxyType == "" {
+			continue
+		}
+
+		if err := ValidateLabel(proxyType, appName, key, labels[key]); err != nil {
+			return fmt.Errorf("Image %s has a label that cannot be used: %w", image, err)
+		}
+	}
+
+	return nil
 }

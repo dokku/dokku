@@ -18,6 +18,9 @@ fn-openresty-vhosts-copy-includes-from-source() {
     fi
     [[ -L "$file" ]] && continue
     [[ -f "$file" ]] || continue
+    if [[ "$filename" == *.conf ]]; then
+      fn-openresty-check-include-file "$file"
+    fi
     cp -f "$file" "$DEST_DIR/"
   done
 }
@@ -36,6 +39,10 @@ fn-openresty-vhosts-sanitize-extracted-includes() {
     fi
     if [[ -L "$file" ]] || [[ ! -f "$file" ]]; then
       rm -rf "$file"
+      continue
+    fi
+    if [[ "$filename" == *.conf ]]; then
+      fn-openresty-check-include-file "$file"
     fi
   done
 }
@@ -98,6 +105,12 @@ trigger-openresty-vhosts-core-post-extract() {
 
   mkdir -p "${DOKKU_LIB_ROOT}/data/openresty-vhosts/app-$APP"
   find "${DOKKU_LIB_ROOT}/data/openresty-vhosts/app-$APP/" -maxdepth 1 \( -name 'openresty-http-includes.*' -o -name 'openresty-location-includes.*' \) -exec rm -rf {} +
+
+  if [[ "$(fn-openresty-computed-disable-custom-config "$APP")" == "true" ]]; then
+    touch "${DOKKU_LIB_ROOT}/data/openresty-vhosts/app-$APP/openresty-http-includes.$DOKKU_PID.missing"
+    touch "${DOKKU_LIB_ROOT}/data/openresty-vhosts/app-$APP/openresty-location-includes.$DOKKU_PID.missing"
+    return
+  fi
 
   app_source_image="$(plugn trigger git-get-property "$APP" "source-image")"
   if [[ -n "$app_source_image" ]]; then

@@ -135,6 +135,8 @@ func main() {
 			Property: flag.Arg(1),
 			Value:    flag.Arg(2),
 		})
+	case "validate-nginx-property":
+		err = common.ValidateNginxPropertyValue(flag.Arg(1), flag.Arg(2))
 	case "verify-app-name":
 		appName := flag.Arg(1)
 		err = common.VerifyAppName(appName)

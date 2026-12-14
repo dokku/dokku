@@ -622,6 +622,109 @@ teardown() {
 
   assert_http_localhost_response "http" "$TEST_APP.dokku.me" "80" "" "python/http.server"
 }
+@test "(caddy:labels:add) refuses label values with quotes or line breaks" {
+  run dokku caddy:labels:add "$TEST_APP" "caddy.header" "x' --privileged -v /:/host '"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run dokku caddy:labels:add "$TEST_APP" "caddy.header" $'x\nother=value'
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "test -s $DOKKU_LIB_ROOT/config/caddy/$TEST_APP/labels"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+}
+
+@test "(caddy:labels:add) refuses label names the app does not own" {
+
+  run dokku caddy:labels:add "$TEST_APP" "caddy" value
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run dokku caddy:labels:add "$TEST_APP" "caddy_1" value
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run dokku caddy:labels:add "$TEST_APP" "caddy_1.reverse_proxy" value
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run dokku caddy:labels:add "$TEST_APP" "traefik.enable" value
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run dokku caddy:labels:add "$TEST_APP" "com.dokku.app-name" value
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "test -s $DOKKU_LIB_ROOT/config/caddy/$TEST_APP/labels"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+}
+
+@test "(caddy:labels:add) stores backslashes literally" {
+  run dokku caddy:labels:add "$TEST_APP" "caddy.header" 'x\x27 --privileged -v /:/host \n'
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "cat $DOKKU_LIB_ROOT/config/caddy/$TEST_APP/labels"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "caddy.header=x\x27 --privileged -v /:/host \n"
+}
+
+@test "(caddy) [labels] each stored label is passed as a single argument" {
+  dokku proxy:set "$TEST_APP" caddy
+  dokku ports:set "$TEST_APP" http:80:5000
+  dokku domains:set "$TEST_APP" "$TEST_APP.dokku.me"
+  run dokku caddy:labels:add "$TEST_APP" "caddy.header" 'x\x27 --privileged -v /:/host \n'
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run proxy_docker_args_fields caddy "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  local fields="$output"
+
+  run /bin/bash -c 'grep -cxF -- "$2" <<<"$1"' _ "$fields" "caddy.header=x\x27 --privileged -v /:/host \n"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "1"
+
+  run /bin/bash -c 'grep -cxE -- "--privileged|-v|/:/host" <<<"$1"' _ "$fields"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "0"
+}
+
+@test "(caddy) [labels] invalid stored labels stop the deploy" {
+  dokku proxy:set "$TEST_APP" caddy
+  dokku ports:set "$TEST_APP" http:80:5000
+  dokku domains:set "$TEST_APP" "$TEST_APP.dokku.me"
+  mkdir -p "$DOKKU_LIB_ROOT/config/caddy/$TEST_APP"
+  printf '%s\n' "caddy.header=x' --privileged -v /:/host '" >"$DOKKU_LIB_ROOT/config/caddy/$TEST_APP/labels"
+  chown -R dokku:dokku "$DOKKU_LIB_ROOT/config/caddy/$TEST_APP"
+
+  run proxy_docker_args_fields caddy "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "caddy:labels:remove"
+}
 
 setup_caddy_readiness_healthcheck() {
   local APP="$1"

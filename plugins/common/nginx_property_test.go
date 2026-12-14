@@ -1,8 +1,8 @@
-package nginxvhosts
+package common
 
 import "testing"
 
-func TestValidatePropertyValue(t *testing.T) {
+func TestValidateNginxPropertyValue(t *testing.T) {
 	valid := map[string][]string{
 		"access-log-format":       {"combined", "main_json"},
 		"access-log-path":         {"off", "/var/log/nginx/app-access.log", "/dev/stdout"},
@@ -28,7 +28,7 @@ func TestValidatePropertyValue(t *testing.T) {
 	}
 	for key, values := range valid {
 		for _, value := range append(values, "") {
-			if err := ValidatePropertyValue(key, value); err != nil {
+			if err := ValidateNginxPropertyValue(key, value); err != nil {
 				t.Errorf("expected %s=%q to be accepted, got %v", key, value, err)
 			}
 		}
@@ -56,9 +56,23 @@ func TestValidatePropertyValue(t *testing.T) {
 	}
 	for key, values := range invalid {
 		for _, value := range values {
-			if err := ValidatePropertyValue(key, value); err == nil {
+			if err := ValidateNginxPropertyValue(key, value); err == nil {
 				t.Errorf("expected %s=%q to be rejected", key, value)
 			}
+		}
+	}
+}
+
+func TestIsDisallowedNginxDirective(t *testing.T) {
+	for _, name := range []string{"perl_modules", "perl_require", "init_by_lua_block", "init_by_lua_file", "load_module", "ssl_engine"} {
+		if !IsDisallowedNginxDirective(name) {
+			t.Errorf("expected %s to be disallowed", name)
+		}
+	}
+
+	for _, name := range []string{"location", "proxy_pass", "add_header", "content_by_lua_block", "client_max_body_size"} {
+		if IsDisallowedNginxDirective(name) {
+			t.Errorf("expected %s to be allowed", name)
 		}
 	}
 }
