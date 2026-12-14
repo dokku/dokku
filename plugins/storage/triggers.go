@@ -292,7 +292,10 @@ func dockerVFlagsForProcess(appName string, phase string, processType string) ([
 		if !attachment.AppliesToProcessType(processType) {
 			continue
 		}
-		flag := buildDockerVFlag(entry, attachment)
+		flag, err := buildDockerVFlag(entry, attachment)
+		if err != nil {
+			return nil, fmt.Errorf("Unable to mount storage entry %q on %q: %w", entry.Name, appName, err)
+		}
 		if flag == "" {
 			continue
 		}
@@ -307,11 +310,20 @@ var appSchedulerFor = common.GetAppScheduler
 
 // buildDockerVFlag formats the Docker -v argument for a docker-local
 // attachment.
-func buildDockerVFlag(entry *Entry, attachment *Attachment) string {
+func buildDockerVFlag(entry *Entry, attachment *Attachment) (string, error) {
 	host := HostPathForDocker(entry.HostPath)
 	container := attachment.ContainerPath
 	if host == "" || container == "" {
-		return ""
+		return "", nil
+	}
+	if containsVolumeSeparator(host) {
+		return "", fmt.Errorf("host path %q must not contain whitespace, quotes, backslashes or colons, unmount it with storage:unmount and mount a storage entry with a valid host path", host)
+	}
+	if containsVolumeSeparator(container) {
+		return "", fmt.Errorf("container path %q must not contain whitespace, quotes, backslashes or colons, remount it with storage:unmount and storage:mount", container)
+	}
+	if err := ValidateVolumeOptions(attachment.VolumeOptions); err != nil {
+		return "", fmt.Errorf("%w, remount it with storage:unmount and storage:mount", err)
 	}
 	options := []string{}
 	if attachment.Readonly {
@@ -324,5 +336,5 @@ func buildDockerVFlag(entry *Entry, attachment *Attachment) string {
 	if len(options) > 0 {
 		flag = fmt.Sprintf("%s:%s", flag, strings.Join(options, ","))
 	}
-	return flag
+	return flag, nil
 }

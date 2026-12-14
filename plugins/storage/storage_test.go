@@ -90,9 +90,9 @@ func TestParseMountPath(t *testing.T) {
 	Expect(entry.Readonly).To(BeTrue())
 	Expect(entry.VolumeOptions).To(Equal("Z"))
 
-	entry = ParseMountPath("/host/path:/container/path:noexec,nosuid,ro")
+	entry = ParseMountPath("/host/path:/container/path:z,rslave,ro")
 	Expect(entry.Readonly).To(BeTrue())
-	Expect(entry.VolumeOptions).To(Equal("noexec,nosuid"))
+	Expect(entry.VolumeOptions).To(Equal("z,rslave"))
 
 	entry = ParseMountPath("volume_name:/container/path")
 	Expect(entry.HostPath).To(Equal("volume_name"))

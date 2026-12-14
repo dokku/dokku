@@ -286,7 +286,7 @@ teardown() {
 }
 
 @test "(docker-options) deploy does not expand command substitution in option values [buildpacks]" {
-  run /bin/bash -c "dokku docker-options:add $TEST_APP deploy '--label=com.dokku.test=\$(id)'"
+  run /bin/bash -c "dokku docker-options:add $TEST_APP deploy '--label=com.example.test=\$(id)'"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -297,7 +297,7 @@ teardown() {
   assert_success
 
   CID=$(<$DOKKU_ROOT/$TEST_APP/CONTAINER.web.1)
-  run /bin/bash -c "docker inspect $CID --format '{{ index .Config.Labels \"com.dokku.test\" }}'"
+  run /bin/bash -c "docker inspect $CID --format '{{ index .Config.Labels \"com.example.test\" }}'"
   echo "output: $output"
   echo "status: $status"
   assert_output '$(id)'

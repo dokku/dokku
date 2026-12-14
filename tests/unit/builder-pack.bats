@@ -247,7 +247,7 @@ teardown() {
   echo "status: $status"
   assert_success
 
-  run /bin/bash -c "dokku docker-options:add $TEST_APP build '--label=com.dokku.build-test=safe'"
+  run /bin/bash -c "dokku docker-options:add $TEST_APP build '--label=com.example.build-test=safe'"
   echo "output: $output"
   echo "status: $status"
   assert_success

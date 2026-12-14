@@ -325,3 +325,63 @@ func equalStringSlice(a, b []string) bool {
 	}
 	return true
 }
+
+func TestValidateOptionLabels(t *testing.T) {
+	allowed := []string{
+		"--label=com.example.owner=team",
+		"--label com.example.owner=team",
+		"-l com.example.owner=team",
+		"--label 'com.example.description=my app'",
+		"--label-file=/tmp/labels",
+		"--memory=1g",
+		"-e com.dokku.app-name=other",
+		"--label=dokku-app=x",
+		"-it",
+		"-v /data:/data",
+	}
+	for _, option := range allowed {
+		if err := validateOptionLabels(option); err != nil {
+			t.Fatalf("expected %q to be accepted: %v", option, err)
+		}
+	}
+
+	refused := []string{
+		"--label=com.dokku.app-name=other",
+		"--label com.dokku.process-type=web",
+		"-l com.dokku.dyno=web.1",
+		"-l=com.dokku.container-type=deploy",
+		"-lcom.dokku.app-name=other",
+		"--label org.label-schema.vendor=other",
+		"--label=dokku",
+		"--label 'com.dokku.app-name=other'",
+		"-il com.dokku.cron-id=abc",
+		"-itlcom.dokku.cron-id=abc",
+	}
+	for _, option := range refused {
+		if err := validateOptionLabels(option); err == nil {
+			t.Fatalf("expected %q to be refused", option)
+		}
+	}
+}
+
+func TestValidateProcessFlagRefusesInvalidNames(t *testing.T) {
+	for _, processType := range []string{"../other/_default_", "web/x", "web.worker", "web worker"} {
+		if err := ValidateProcessFlag([]string{processType}, []string{"deploy"}); err == nil {
+			t.Fatalf("expected %q to be refused", processType)
+		}
+	}
+
+	if err := ValidateProcessFlag([]string{"web", "worker-1"}, []string{"deploy"}); err != nil {
+		t.Fatalf("expected valid process types to be accepted: %v", err)
+	}
+}
+
+func TestEmitFilteredOptionsRefusesStoredReservedLabels(t *testing.T) {
+	if err := emitFilteredOptions("app", "deploy", "herokuish", []string{"--label=com.dokku.cron-id=abc"}); err == nil {
+		t.Fatal("expected a stored reserved label to be refused")
+	}
+
+	if err := emitFilteredOptions("app", "deploy", "herokuish", []string{"--label=com.example.owner=team"}); err != nil {
+		t.Fatalf("expected other labels to be emitted: %v", err)
+	}
+}

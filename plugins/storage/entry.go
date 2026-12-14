@@ -309,6 +309,9 @@ func (e *Entry) Validate() error {
 		if !filepath.IsAbs(e.HostPath) && !dockerNamedVolumeRegexp.MatchString(e.HostPath) {
 			return fmt.Errorf("storage entry %q host_path must be an absolute path or a docker named volume token, got %q", e.Name, e.HostPath)
 		}
+		if containsVolumeSeparator(e.HostPath) {
+			return fmt.Errorf("storage entry %q host_path must not contain whitespace, quotes, backslashes or colons", e.Name)
+		}
 		if e.Size != "" {
 			return fmt.Errorf("storage entry %q (docker-local) does not accept --size", e.Name)
 		}

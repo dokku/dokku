@@ -53,6 +53,10 @@ func TriggerInstall() error {
 		return fmt.Errorf("Unable to install the cron plugin: %s", err.Error())
 	}
 
+	if err := writeCronTab(); err != nil {
+		common.LogWarn(fmt.Sprintf("Unable to regenerate the crontab: %s", err.Error()))
+	}
+
 	return nil
 }
 

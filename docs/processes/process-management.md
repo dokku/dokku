@@ -150,30 +150,30 @@ The `ps` plugin provides a number of settings that can be used to managed deploy
 
 | Name                  | Description                                       | Global Default     |
 |-----------------------|---------------------------------------------------|--------------------|
-| `stop-timeout`        | Configurable grace period given to the `docker stop` command. If a container has not stopped by this time, a `kill -9` signal or equivalent is sent in order to force-terminate the container. Both the `ps:stop` and `apps:destroy` commands _also_ respect this value. If not specified, the Docker defaults for the [`docker stop` command](https://docs.docker.com/engine/reference/commandline/stop/) will be used. | `30`             |
+| `stop-timeout-seconds` | Configurable grace period given to the `docker stop` command. If a container has not stopped by this time, a `kill -9` signal or equivalent is sent in order to force-terminate the container. Both the `ps:stop` and `apps:destroy` commands _also_ respect this value. If not specified, the Docker defaults for the [`docker stop` command](https://docs.docker.com/engine/reference/commandline/stop/) will be used. The value must be a whole number of seconds. | `30`             |
 
-All settings can be set via the `ps:set` command. Using `stop-timeout` as an example:
+All settings can be set via the `ps:set` command. Using `stop-timeout-seconds` as an example:
 
 ```shell
-dokku ps:set node-js-app stop-timeout 60
+dokku ps:set node-js-app stop-timeout-seconds 60
 ```
 
 The default value may be set by passing an empty value for the option in question:
 
 ```shell
-dokku ps:set node-js-app stop-timeout
+dokku ps:set node-js-app stop-timeout-seconds
 ```
 
 Properties can also be set globally. If not set for an app, the global value will apply.
 
 ```shell
-dokku ps:set --global stop-timeout 60
+dokku ps:set --global stop-timeout-seconds 60
 ```
 
 The global default value may be set by passing an empty value for the option.
 
 ```shell
-dokku ps:set --global stop-timeout
+dokku ps:set --global stop-timeout-seconds
 ```
 
 ### Defining Processes
@@ -438,6 +438,8 @@ dokku ps:set node-js-app restart-policy on-failure
 # restart only on non-zero exit status up to 20 times
 dokku ps:set node-js-app restart-policy on-failure:20
 ```
+
+The number of retries given with `on-failure:` must be a positive integer. Other values are refused when set, and a deploy fails if a previously stored policy does not match one of the formats above.
 
 The default policy (`on-failure:10`) may be restored by passing an empty value:
 

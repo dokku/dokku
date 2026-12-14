@@ -217,8 +217,16 @@ func CommandSet(appName string, property string, value string, values []string) 
 		"host":   true,
 		"bridge": true,
 	}
+	if property == "initial-network" && value != "" && !isValidNetworkName(value) {
+		return fmt.Errorf("Invalid network name specified: %s", value)
+	}
+
 	if attachProperties[property] {
 		for _, networkName := range values {
+			if !isValidNetworkName(networkName) {
+				return fmt.Errorf("Invalid network name specified for attach: %s", networkName)
+			}
+
 			if invalidNetworks[networkName] {
 				return fmt.Errorf("Invalid network name specified for attach: %s", networkName)
 			}

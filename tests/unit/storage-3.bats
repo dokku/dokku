@@ -108,7 +108,7 @@ teardown() {
   run /bin/bash -c "dokku storage:create rdmtest-cache"
   assert_success
 
-  run /bin/bash -c "dokku storage:mount --replace $TEST_APP rdmtest-data:/app/storage:Z,volume-subpath=uploads,volume-chown=herokuish rdmtest-cache:/cache:ro,noexec,phase=deploy --process-type web"
+  run /bin/bash -c "dokku storage:mount --replace $TEST_APP rdmtest-data:/app/storage:Z,volume-subpath=uploads,volume-chown=herokuish rdmtest-cache:/cache:ro,z,phase=deploy --process-type web"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -165,7 +165,7 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output "noexec"
+  assert_output "z"
 
   run /bin/bash -c "dokku storage:report $TEST_APP --format json | jq -r '.\"attachment.1.process-type\", .\"attachment.2.process-type\"' | sort -u | xargs"
   echo "output: $output"

@@ -74,6 +74,10 @@ Multiple docker options can also be specified in a single call. Each `--flag [va
 dokku docker-options:add node-js-app deploy "--ulimit nofile=12" "--shm-size 256m"
 ```
 
+Every word that starts with `-` begins a new stored option, and the words after it up to the next such word are kept as that option's value. A value that itself starts with `-` must therefore be joined to its flag with `=`, such as `--label=-x` rather than `--label -x`. Stored options are kept sorted, so the order in which they are added is not preserved. Tooling that inspects or restricts `docker-options:add` calls should read the options the way Dokku groups them, from `docker-options:list` or `docker-options:report`, rather than from the raw command line.
+
+Labels with keys that start with `com.dokku.` or `org.label-schema.`, along with the `dokku` label, are set by Dokku on its own containers and images and cannot be added with `docker-options:add`. Options already stored with such a label cause the deploy to fail until they are removed with `docker-options:remove`. Labels read from a file with `--label-file` are not checked, but Dokku's own labels are applied after any option, so they always take precedence.
+
 Option values are stored and passed to the container verbatim. Quoting only controls how a value is split into words - no shell expansion is performed, so `$(...)`, backticks, `$VAR`, and globs are treated literally rather than being interpreted by the shell. This is what lets values such as a Traefik router rule be applied as-is:
 
 ```shell
@@ -258,7 +262,7 @@ dokku docker-options:add --process web --process api node-js-app deploy "-v /sha
 
 If `--process` names a process type that is not currently declared in the app's `Procfile`, the command succeeds but emits a warning. This allows configuring options ahead of a deploy that adds the new process type.
 
-The `_default_` value is reserved internally and cannot be passed to `--process`.
+The `_default_` value is reserved internally and cannot be passed to `--process`. Process type names must contain only letters, numbers, dashes and underscores, and be at most 63 characters long.
 
 #### Removing and clearing process-specific options
 

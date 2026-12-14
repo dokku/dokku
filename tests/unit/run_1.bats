@@ -202,3 +202,56 @@ teardown() {
   assert_failure
   assert_output_contains "Specified container does not exist"
 }
+
+@test "(run) [flags] refuses unknown flags" {
+  run /bin/bash -c "dokku run --cron-id abc123 $TEST_APP true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Unknown flag --cron-id"
+
+  run /bin/bash -c "dokku run:detached --concurrency-policy replace $TEST_APP true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Unknown flag --concurrency-policy"
+}
+
+@test "(run) [args] env values and labels are passed as single arguments" {
+  run deploy_app
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku run -e 'SPACED=a --label=com.example.audit=1' $TEST_APP env | grep -cx -- 'SPACED=a --label=com.example.audit=1'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "1"
+
+  run /bin/bash -c "dokku run -e '1BAD=x' $TEST_APP true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid environment variable"
+
+  RUN_CID="$(dokku --label=com.example.leading=1 '--label=com.example.note=hello world' run:detached $TEST_APP sh -c 'sleep 60' --label=com.example.trailing=1)"
+  run /bin/bash -c "docker container inspect $RUN_CID --format '{{ index .Config.Labels \"com.example.leading\" }}|{{ index .Config.Labels \"com.example.note\" }}|{{ index .Config.Labels \"com.example.trailing\" }}|{{ index .Config.Labels \"com.dokku.app-name\" }}'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "1|hello world||$TEST_APP"
+  docker container rm -f "$RUN_CID" >/dev/null 2>&1 || true
+
+  run /bin/bash -c "dokku --label=com.dokku.app-name=other-app run $TEST_APP true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "are reserved"
+
+  run /bin/bash -c "dokku --label-file=/etc/hostname run $TEST_APP true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "must be specified as --label=KEY=VALUE"
+}

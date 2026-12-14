@@ -33,7 +33,8 @@ trigger-builder-railpack-builder-build() {
     fi
   fi
 
-  local DOCKER_ARGS=$(: | plugn trigger docker-args-build "$APP" "$BUILDER_TYPE")
+  local DOCKER_ARGS
+  DOCKER_ARGS=$(: | plugn trigger docker-args-build "$APP" "$BUILDER_TYPE")
   DOCKER_ARGS+=" $(: | plugn trigger docker-args-process-build "$APP" "$BUILDER_TYPE")"
 
   declare -a DOCKER_ARGS_ARRAY=()

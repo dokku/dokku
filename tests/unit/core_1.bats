@@ -227,6 +227,20 @@ teardown() {
   assert_output "--label=a=b"
 }
 
+@test "(common) [preserve-env] parse_args records only the leading global flags" {
+  run /bin/bash -c "source '$PLUGIN_CORE_AVAILABLE_PATH/common/functions'; parse_args --quiet --label=a=b run foo env --label-file=/tmp/x --label=c=d; echo \"\$DOKKU_GLOBAL_FLAGS\""
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "$(printf '%s\n' --quiet --label=a=b)"
+
+  run /bin/bash -c "source '$PLUGIN_CORE_AVAILABLE_PATH/common/functions'; export DOKKU_GLOBAL_FLAGS=--label-file=/tmp/x; parse_args run foo env; echo \"[\$DOKKU_GLOBAL_FLAGS]\""
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[]"
+}
+
 @test "(core) cleanup missing app" {
   run /bin/bash -c "dokku cleanup missing-app"
   echo "output: $output"

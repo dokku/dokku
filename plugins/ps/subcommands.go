@@ -236,8 +236,10 @@ func CommandScale(input CommandScaleInput) error {
 
 // CommandSet sets or clears a ps property for an app
 func CommandSet(appName string, property string, value string) error {
-	if property == "restart-policy" && value != "" && !isValidRestartPolicy(value) {
-		return errors.New("Invalid restart-policy specified")
+	if value != "" {
+		if err := validatePropertyValue(property, value); err != nil {
+			return err
+		}
 	}
 
 	if property == "procfile-path" {

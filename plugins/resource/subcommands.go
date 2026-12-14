@@ -21,8 +21,7 @@ func CommandLimitClear(appName string, processType string) error {
 		return err
 	}
 
-	clearByResourceType(appName, processType, "limit")
-	return nil
+	return clearByResourceType(appName, processType, "limit")
 }
 
 // CommandReport displays a resource report for one or more apps
@@ -62,6 +61,5 @@ func CommandReserveClear(appName string, processType string) error {
 		return err
 	}
 
-	clearByResourceType(appName, processType, "reserve")
-	return nil
+	return clearByResourceType(appName, processType, "reserve")
 }

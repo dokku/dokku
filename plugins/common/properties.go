@@ -74,7 +74,11 @@ func PropertyClone(pluginName string, oldAppName string, newAppName string) erro
 
 // PropertyDelete deletes a property from the plugin properties for an app
 func PropertyDelete(pluginName string, appName string, property string) error {
-	propertyPath := getPropertyPath(pluginName, appName, property)
+	propertyPath, err := getPropertyPath(pluginName, appName, property)
+	if err != nil {
+		return err
+	}
+
 	if err := os.Remove(propertyPath); err != nil {
 		if !PropertyExists(pluginName, appName, property) {
 			return nil
@@ -99,8 +103,12 @@ func PropertyDestroy(pluginName string, appName string) error {
 
 // PropertyExists returns whether a property exists or not
 func PropertyExists(pluginName string, appName string, property string) bool {
-	propertyPath := getPropertyPath(pluginName, appName, property)
-	_, err := os.Stat(propertyPath)
+	propertyPath, err := getPropertyPath(pluginName, appName, property)
+	if err != nil {
+		return false
+	}
+
+	_, err = os.Stat(propertyPath)
 	return !os.IsNotExist(err)
 }
 
@@ -180,7 +188,12 @@ func PropertyGetDefault(pluginName, appName, property, defaultValue string) (val
 		return
 	}
 
-	propertyPath := getPropertyPath(pluginName, appName, property)
+	propertyPath, err := getPropertyPath(pluginName, appName, property)
+	if err != nil {
+		LogWarn(err.Error())
+		return
+	}
+
 	b, err := os.ReadFile(propertyPath)
 	if err != nil {
 		LogWarn(fmt.Sprintf("Unable to read %s property %s.%s", pluginName, appName, property))
@@ -243,7 +256,11 @@ func PropertyListGet(pluginName string, appName string, property string) (lines 
 		return lines, nil
 	}
 
-	propertyPath := getPropertyPath(pluginName, appName, property)
+	propertyPath, err := getPropertyPath(pluginName, appName, property)
+	if err != nil {
+		return lines, err
+	}
+
 	file, err := os.Open(propertyPath)
 	if err != nil {
 		return lines, err
@@ -268,7 +285,11 @@ func PropertyListLength(pluginName string, appName string, property string) (len
 		return length, nil
 	}
 
-	propertyPath := getPropertyPath(pluginName, appName, property)
+	propertyPath, err := getPropertyPath(pluginName, appName, property)
+	if err != nil {
+		return length, err
+	}
+
 	file, err := os.Open(propertyPath)
 	if err != nil {
 		return length, err
@@ -462,7 +483,11 @@ func PropertyLock(pluginName string, appName string, fn func(p *LockedProperties
 // into place, so a concurrent reader sees either the old or the new contents
 // and never a truncated file.
 func writePropertyFile(pluginName string, appName string, property string, data []byte) error {
-	propertyPath := getPropertyPath(pluginName, appName, property)
+	propertyPath, err := getPropertyPath(pluginName, appName, property)
+	if err != nil {
+		return err
+	}
+
 	file, err := os.CreateTemp(filepath.Dir(propertyPath), fmt.Sprintf(".%s.tmp-*", property))
 	if err != nil {
 		return fmt.Errorf("Unable to write %s config value %s.%s: %s", pluginName, appName, property, err.Error())
@@ -517,7 +542,12 @@ func PropertyMapGet(pluginName string, appName string, property string) (map[str
 		return m, nil
 	}
 
-	b, err := os.ReadFile(getPropertyPath(pluginName, appName, property))
+	propertyPath, err := getPropertyPath(pluginName, appName, property)
+	if err != nil {
+		return nil, err
+	}
+
+	b, err := os.ReadFile(propertyPath)
 	if err != nil {
 		return nil, fmt.Errorf("Unable to read %s map property %s.%s: %w", pluginName, appName, property, err)
 	}
@@ -790,9 +820,16 @@ func migrateConfigEntry(pluginName string, appName string, configVar string, ent
 	return nil
 }
 
-func getPropertyPath(pluginName string, appName string, property string) string {
+// getPropertyPath returns the path of a property file. Property names are
+// single path components, so names that would leave the property directory
+// are refused
+func getPropertyPath(pluginName string, appName string, property string) (string, error) {
+	if property == "" || property == "." || property == ".." || strings.ContainsAny(property, "/\\") {
+		return "", fmt.Errorf("Invalid %s property name %q", pluginName, property)
+	}
+
 	pluginAppConfigRoot := getPluginAppPropertyPath(pluginName, appName)
-	return filepath.Join(pluginAppConfigRoot, property)
+	return filepath.Join(pluginAppConfigRoot, property), nil
 }
 
 // getPluginAppPropertyPath returns the plugin property path for a given plugin/app combination

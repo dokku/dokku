@@ -192,6 +192,22 @@ EOF
   assert_failure
 }
 
+@test "(cron:run) concurrency_policy forbid only considers the app's containers" {
+  run deploy_app dockerfile dokku@$DOKKU_DOMAIN:$TEST_APP template_cron_file_concurrency_forbid
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  cron_id="$(dokku cron:list $TEST_APP --format json | jq -r '.[0].id')"
+  other_cid="$(docker container run -d --label "com.dokku.cron-id=$cron_id" --label com.dokku.app-name=other-app "dokku/$TEST_APP:latest" sleep 60)"
+
+  run /bin/bash -c "dokku cron:run $TEST_APP $cron_id --detach"
+  echo "output: $output"
+  echo "status: $status"
+  docker container rm -f "$other_cid" >/dev/null 2>&1 || true
+  assert_success
+}
+
 @test "(cron) container labels regression" {
   run deploy_app python dokku@$DOKKU_DOMAIN:$TEST_APP template_cron_file_long_running
   echo "output: $output"

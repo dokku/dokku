@@ -58,6 +58,9 @@ func ValidateProcessFlag(processes []string, phases []string) error {
 		if processType == DefaultProcessType {
 			return fmt.Errorf("%q is reserved and cannot be used as a --process value", DefaultProcessType)
 		}
+		if err := common.ValidateProcessType(processType); err != nil {
+			return err
+		}
 	}
 
 	for _, phase := range phases {

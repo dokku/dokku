@@ -64,7 +64,8 @@ trigger-builder-herokuish-builder-build() {
   fi
   plugn trigger pre-build "$BUILDER_TYPE" "$APP" "$SOURCECODE_WORK_DIR"
 
-  local DOCKER_ARGS=$(: | plugn trigger docker-args-build "$APP" "$BUILDER_TYPE")
+  local DOCKER_ARGS
+  DOCKER_ARGS=$(: | plugn trigger docker-args-build "$APP" "$BUILDER_TYPE")
   if [[ -n "$DOKKU_TRACE" ]]; then
     DOCKER_ARGS+=" --env=TRACE=true "
     DOCKER_ARGS+=" --env=BUILDPACK_XTRACE=1 "
@@ -82,7 +83,7 @@ trigger-builder-herokuish-builder-build() {
     plugn trigger repo-purge-cache "$APP"
   fi
   fn-builder-herokuish-ensure-cache "$APP"
-  if ! CID=$(fn-config-run-with-app-env "$APP" false "$DOCKER_BIN" container create "${DOCKER_RUN_LABEL_ARGS[@]}" $DOKKU_GLOBAL_RUN_ARGS -v "cache-$APP:/cache" --env=CACHE_PATH=/cache "${ARG_ARRAY[@]}" "$IMAGE" /build); then
+  if ! CID=$(fn-config-run-with-app-env "$APP" false "$DOCKER_BIN" container create "${ARG_ARRAY[@]}" -v "cache-$APP:/cache" --env=CACHE_PATH=/cache "${DOCKER_RUN_LABEL_ARGS[@]}" $DOKKU_GLOBAL_RUN_ARGS "$IMAGE" /build); then
     plugn trigger scheduler-register-retired "$APP" "$CID"
     dokku_log_warn "Failure creating container during app build"
     return 1

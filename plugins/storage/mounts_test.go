@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"os"
 	"testing"
 
 	. "github.com/onsi/gomega"
@@ -16,10 +17,10 @@ func TestParseMountSpec(t *testing.T) {
 	Expect(parsed.Readonly).To(BeFalse())
 	Expect(parsed.VolumeOptions).To(BeEmpty())
 
-	parsed, err = parseMountSpec("demo-data:/app/storage:ro,noexec,nosuid")
+	parsed, err = parseMountSpec("demo-data:/app/storage:ro,z,rslave")
 	Expect(err).NotTo(HaveOccurred())
 	Expect(parsed.Readonly).To(BeTrue())
-	Expect(parsed.VolumeOptions).To(Equal("noexec,nosuid"))
+	Expect(parsed.VolumeOptions).To(Equal("z,rslave"))
 
 	// A trailing colon is the no-options case, not an empty option.
 	parsed, err = parseMountSpec("demo-data:/app/storage:")
@@ -81,12 +82,12 @@ func TestParseMountSpecTokens(t *testing.T) {
 		{
 			// The same fields written in a different order, with the
 			// remaining bare options keeping the order they were given in.
-			spec: "demo-data:/app/storage:volume-chown=herokuish,noexec,phase=run,nosuid,ro,volume-subpath=uploads",
+			spec: "demo-data:/app/storage:volume-chown=herokuish,z,phase=run,rslave,ro,volume-subpath=uploads",
 			expected: mountSpec{
 				Phases:        []string{PhaseRun},
 				Subpath:       "uploads",
 				Readonly:      true,
-				VolumeOptions: "noexec,nosuid",
+				VolumeOptions: "z,rslave",
 				VolumeChown:   "herokuish",
 			},
 		},
@@ -272,7 +273,7 @@ func TestCommandMountReplaceVariesFieldsPerSpec(t *testing.T) {
 		Replace: true,
 		Specs: []string{
 			"demo-data:/app/storage:Z,volume-subpath=uploads,volume-chown=herokuish",
-			"demo-cache:/cache:ro,noexec,phase=deploy",
+			"demo-cache:/cache:ro,z,phase=deploy",
 		},
 		ProcessType: "web",
 	})).To(Succeed())
@@ -294,7 +295,7 @@ func TestCommandMountReplaceVariesFieldsPerSpec(t *testing.T) {
 	Expect(attachments[1].Phases).To(Equal([]string{PhaseDeploy}))
 	Expect(attachments[1].Subpath).To(BeEmpty())
 	Expect(attachments[1].VolumeChown).To(BeEmpty())
-	Expect(attachments[1].VolumeOptions).To(Equal("noexec"))
+	Expect(attachments[1].VolumeOptions).To(Equal("z"))
 	Expect(attachments[1].Readonly).To(BeTrue())
 }
 
@@ -880,4 +881,73 @@ func TestCommandUnmountAllRejectsNamedMount(t *testing.T) {
 	})
 	Expect(err).To(HaveOccurred())
 	Expect(err.Error()).To(Equal("A mount cannot be specified with --all"))
+}
+
+func TestCommandUnmountRemovesAttachmentsStoredWithSplittingValues(t *testing.T) {
+	RegisterTestingT(t)
+	setupTestApp(t, "demo")
+	stageDockerLocalEntry(t, "demo-data")
+
+	writeAttachmentsFile(t, os.Getenv("DOKKU_LIB_ROOT"), "demo", []*Attachment{
+		{EntryName: "demo-data", ContainerPath: "/data --privileged", Phases: []string{PhaseDeploy, PhaseRun}, ProcessType: DefaultProcessType},
+		{EntryName: "demo-data", ContainerPath: "/cache", Phases: []string{PhaseDeploy, PhaseRun}, ProcessType: DefaultProcessType, VolumeOptions: "z --privileged"},
+	})
+
+	previous := appSchedulerFor
+	appSchedulerFor = func(string) string { return SchedulerDockerLocal }
+	t.Cleanup(func() { appSchedulerFor = previous })
+
+	_, err := dockerVFlagsForProcess("demo", PhaseDeploy, "web")
+	Expect(err).To(HaveOccurred())
+
+	Expect(CommandUnmount(CommandUnmountInput{
+		AppName:      "demo",
+		Mounts:       []string{"demo-data"},
+		ContainerDir: "/data --privileged",
+	})).To(Succeed())
+
+	Expect(CommandUnmount(CommandUnmountInput{
+		AppName:      "demo",
+		Mounts:       []string{"demo-data"},
+		ContainerDir: "/cache",
+	})).To(Succeed())
+
+	attachments, err := LoadAttachments("demo")
+	Expect(err).NotTo(HaveOccurred())
+	Expect(attachments).To(BeEmpty())
+}
+
+func TestCommandMountRefusesValuesThatSplit(t *testing.T) {
+	RegisterTestingT(t)
+	setupTestApp(t, "demo")
+	stageDockerLocalEntry(t, "demo-data")
+
+	Expect(CommandMount(CommandMountInput{
+		AppName:      "demo",
+		NameOrPath:   "demo-data",
+		ContainerDir: "/data --label=audit=1",
+	})).NotTo(Succeed())
+
+	Expect(CommandMount(CommandMountInput{
+		AppName:       "demo",
+		NameOrPath:    "demo-data",
+		ContainerDir:  "/data",
+		VolumeOptions: "z --label=audit=2",
+	})).NotTo(Succeed())
+
+	Expect(CommandMount(CommandMountInput{
+		AppName: "demo",
+		Replace: true,
+		Specs:   []string{"demo-data:/data:exec"},
+	})).NotTo(Succeed())
+
+	Expect(CommandMount(CommandMountInput{
+		AppName:    "demo",
+		NameOrPath: "/tmp/a b:/data",
+	})).NotTo(Succeed())
+
+	attachments, err := LoadAttachments("demo")
+	Expect(err).NotTo(HaveOccurred())
+	Expect(attachments).To(BeEmpty())
+	Expect(EntryExists(LegacyMountToEntry("/tmp/a b:/data").Name)).To(BeFalse())
 }

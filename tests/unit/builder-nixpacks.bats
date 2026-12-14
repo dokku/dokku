@@ -155,7 +155,7 @@ teardown() {
   echo "status: $status"
   assert_success
 
-  run /bin/bash -c "dokku docker-options:add $TEST_APP build '--label=com.dokku.build-test=safe'"
+  run /bin/bash -c "dokku docker-options:add $TEST_APP build '--label=com.example.build-test=safe'"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -167,7 +167,7 @@ teardown() {
   assert_output_contains 'load build definition from Dockerfile' -1
   assert_output_contains "SECRET_KEY: fjdkslafjdk"
 
-  run /bin/bash -c "docker container inspect $TEST_APP.web.1 --format '{{ index .Config.Labels \"com.dokku.build-test\" }}'"
+  run /bin/bash -c "docker container inspect $TEST_APP.web.1 --format '{{ index .Config.Labels \"com.example.build-test\" }}'"
   echo "output: $output"
   echo "status: $status"
   assert_success

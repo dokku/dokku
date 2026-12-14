@@ -237,3 +237,57 @@ web: python3 -u web.py
 worker: python3 -u worker.py
 EOF
 }
+
+@test "(storage:mount) refuses values that split docker arguments" {
+  run /bin/bash -c "dokku storage:create rdmtest-split"
+  assert_success
+
+  run /bin/bash -c "dokku storage:mount $TEST_APP rdmtest-split --container-dir '/data --label=com.example.audit=1'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "dokku storage:mount $TEST_APP rdmtest-split --container-dir /data --volume-options 'z --label=com.example.audit=2'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "volume option"
+
+  run /bin/bash -c "dokku storage:mount $TEST_APP '/tmp/rdmtest split:/data'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "dokku storage:mount $TEST_APP rdmtest-split --container-dir /data --volume-options z"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku storage:unmount --all $TEST_APP"
+  assert_success
+  run /bin/bash -c "dokku storage:destroy rdmtest-split --force"
+  assert_success
+}
+
+@test "(storage) [validation] docker-args-process-deploy fails on stored values that split" {
+  run /bin/bash -c "dokku storage:create rdmtest-split"
+  assert_success
+  run /bin/bash -c "dokku storage:mount $TEST_APP rdmtest-split --container-dir /data"
+  assert_success
+
+  sed -i 's|"container_path":"/data"|"container_path":"/data --label=com.example.audit=1"|' "/var/lib/dokku/config/storage/$TEST_APP/mounts"
+
+  run_plugn_trigger docker-args-process-deploy "$TEST_APP" herokuish latest web 1
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "storage:unmount"
+
+  run /bin/bash -c "dokku storage:unmount $TEST_APP rdmtest-split --container-dir '/data --label=com.example.audit=1'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku storage:destroy rdmtest-split --force"
+  assert_success
+}

@@ -67,6 +67,24 @@ func TestAttachmentValidate(t *testing.T) {
 
 	multiLineSubpath := &Attachment{EntryName: "demo-data", ContainerPath: "/data", Subpath: "sub\rpath", Phases: []string{PhaseDeploy}}
 	Expect(multiLineSubpath.Validate()).To(HaveOccurred())
+
+	for _, containerPath := range []string{"/data --privileged", "/data\tx", "/data'x", "/data\"x", "/data\\x", "/data:/other", "/data:ro"} {
+		attachment := &Attachment{EntryName: "demo-data", ContainerPath: containerPath, Phases: []string{PhaseDeploy}}
+		Expect(attachment.ValidateForDockerLocal()).To(HaveOccurred(), containerPath)
+	}
+
+	for _, options := range []string{"Z", "z,rslave", "ro,cached", "nocopy", "rw,shared"} {
+		attachment := &Attachment{EntryName: "demo-data", ContainerPath: "/data", Phases: []string{PhaseDeploy}, VolumeOptions: options}
+		Expect(attachment.ValidateForDockerLocal()).To(Succeed(), options)
+	}
+
+	for _, options := range []string{"z --privileged", "exec", "Z,", ",Z", "z'", "noexec", "volume-opt=x"} {
+		attachment := &Attachment{EntryName: "demo-data", ContainerPath: "/data", Phases: []string{PhaseDeploy}, VolumeOptions: options}
+		Expect(attachment.ValidateForDockerLocal()).To(HaveOccurred(), options)
+	}
+
+	spaced := &Attachment{EntryName: "demo-data", ContainerPath: "/app/My Data", Phases: []string{PhaseDeploy}}
+	Expect(spaced.Validate()).To(Succeed())
 }
 
 func TestListAppMountEntriesDockerLocal(t *testing.T) {
@@ -161,7 +179,7 @@ func TestListAppMountEntriesVolumeOptions(t *testing.T) {
 			ContainerPath: "/ro",
 			Phases:        []string{PhaseDeploy, PhaseRun},
 			Readonly:      true,
-			VolumeOptions: "noexec,nosuid",
+			VolumeOptions: "z,rslave",
 		},
 	})
 
@@ -179,8 +197,8 @@ func TestListAppMountEntriesVolumeOptions(t *testing.T) {
 	Expect(formatStorageListEntry(byPath["/data"])).To(Equal("/var/lib/dokku/data/storage/demo-data:/data:Z"))
 
 	Expect(byPath["/ro"].Readonly).To(BeTrue())
-	Expect(byPath["/ro"].VolumeOptions).To(Equal("noexec,nosuid"))
-	Expect(formatStorageListEntry(byPath["/ro"])).To(Equal("/var/lib/dokku/data/storage/demo-data:/ro:ro,noexec,nosuid"))
+	Expect(byPath["/ro"].VolumeOptions).To(Equal("z,rslave"))
+	Expect(formatStorageListEntry(byPath["/ro"])).To(Equal("/var/lib/dokku/data/storage/demo-data:/ro:ro,z,rslave"))
 
 	// The wire shape exposes Readonly and VolumeOptions as separate
 	// keys so external drift-detection tooling can compare them
@@ -193,7 +211,7 @@ func TestListAppMountEntriesVolumeOptions(t *testing.T) {
 	roJSON, err := json.Marshal(byPath["/ro"])
 	Expect(err).NotTo(HaveOccurred())
 	Expect(string(roJSON)).To(ContainSubstring(`"readonly":true`))
-	Expect(string(roJSON)).To(ContainSubstring(`"volume_options":"noexec,nosuid"`))
+	Expect(string(roJSON)).To(ContainSubstring(`"volume_options":"z,rslave"`))
 }
 
 func TestListAppMountEntriesPhaseFilter(t *testing.T) {
@@ -271,7 +289,7 @@ func TestUpsertAttachmentUpdatesInPlace(t *testing.T) {
 		ContainerPath: "/data",
 		Phases:        []string{PhaseDeploy, PhaseRun},
 		ProcessType:   DefaultProcessType,
-		VolumeOptions: "noexec,nosuid",
+		VolumeOptions: "z,rslave",
 		Readonly:      true,
 	})
 	Expect(err).NotTo(HaveOccurred())
@@ -280,7 +298,7 @@ func TestUpsertAttachmentUpdatesInPlace(t *testing.T) {
 	attachments, err := LoadAttachments("demo")
 	Expect(err).NotTo(HaveOccurred())
 	Expect(attachments).To(HaveLen(1))
-	Expect(attachments[0].VolumeOptions).To(Equal("noexec,nosuid"))
+	Expect(attachments[0].VolumeOptions).To(Equal("z,rslave"))
 	Expect(attachments[0].Readonly).To(BeTrue())
 	// Wholesale rewrite: Subpath and VolumeChown cleared since the second
 	// call didn't supply them.

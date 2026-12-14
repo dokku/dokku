@@ -41,6 +41,12 @@ func CommandAdd(appName string, processes []string, phasesArg string, option str
 		return errors.New("Please specify docker options to add to the phase")
 	}
 
+	for _, opt := range options {
+		if err := validateOptionLabels(opt); err != nil {
+			return err
+		}
+	}
+
 	processes = dedupeProcesses(append(processes, extractedProcesses...))
 
 	if err := ValidateProcessFlag(processes, phases); err != nil {
@@ -207,6 +213,9 @@ func CommandList(appName, processType, phase string) error {
 	if processType != "" {
 		if processType == DefaultProcessType {
 			return fmt.Errorf("%q is reserved and cannot be used as a --process value", DefaultProcessType)
+		}
+		if err := common.ValidateProcessType(processType); err != nil {
+			return err
 		}
 		if !processScopedPhases[phase] {
 			return fmt.Errorf("--process is only supported for the deploy phase, got %q", phase)

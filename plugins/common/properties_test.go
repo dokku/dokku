@@ -78,7 +78,7 @@ func TestPropertyMapNilMapPersistsAsEmptyJSON(t *testing.T) {
 
 	Expect(PropertyMapWrite(propertyTestPlugin, propertyTestApp, propertyTestName, nil)).To(Succeed())
 
-	b, err := os.ReadFile(getPropertyPath(propertyTestPlugin, propertyTestApp, propertyTestName))
+	b, err := os.ReadFile(mustPropertyPath(propertyTestPlugin, propertyTestApp, propertyTestName))
 	Expect(err).NotTo(HaveOccurred())
 	Expect(string(b)).To(Equal("{}"))
 }
@@ -160,7 +160,7 @@ func TestPropertyMapFileMode(t *testing.T) {
 
 	Expect(PropertyMapSet(propertyTestPlugin, propertyTestApp, propertyTestName, "version", "1.0")).To(Succeed())
 
-	fi, err := os.Stat(filepath.Clean(getPropertyPath(propertyTestPlugin, propertyTestApp, propertyTestName)))
+	fi, err := os.Stat(filepath.Clean(mustPropertyPath(propertyTestPlugin, propertyTestApp, propertyTestName)))
 	Expect(err).NotTo(HaveOccurred())
 	Expect(fi.Mode().Perm()).To(Equal(os.FileMode(0600)))
 }
@@ -169,7 +169,7 @@ func TestPropertyMapMalformedJSONReturnsError(t *testing.T) {
 	setupPropertyMapTest(t)
 
 	Expect(PropertyMapWrite(propertyTestPlugin, propertyTestApp, propertyTestName, map[string]string{"k": "v"})).To(Succeed())
-	Expect(os.WriteFile(getPropertyPath(propertyTestPlugin, propertyTestApp, propertyTestName), []byte("not-json"), 0600)).To(Succeed())
+	Expect(os.WriteFile(mustPropertyPath(propertyTestPlugin, propertyTestApp, propertyTestName), []byte("not-json"), 0600)).To(Succeed())
 
 	_, err := PropertyMapGet(propertyTestPlugin, propertyTestApp, propertyTestName)
 	Expect(err).To(HaveOccurred())
@@ -398,4 +398,31 @@ func TestConfigMigrationMarkersNotBackedUp(t *testing.T) {
 	Expect(BackupPropertyImport(propertyTestPlugin, "--global", scopeDir)).To(Succeed())
 	Expect(ConfigMigrationRan(propertyTestPlugin, "DOKKU_PROXY_TYPE")).To(BeFalse())
 	Expect(ConfigMigrationRan(propertyTestPlugin, "DOKKU_APP_PROXY_TYPE")).To(BeTrue())
+}
+
+// mustPropertyPath returns a property path, failing the test when the name is refused
+func mustPropertyPath(pluginName string, appName string, property string) string {
+	propertyPath, err := getPropertyPath(pluginName, appName, property)
+	Expect(err).NotTo(HaveOccurred())
+	return propertyPath
+}
+
+func TestPropertyNamesStayInsideTheAppDirectory(t *testing.T) {
+	setupPropertyMapTest(t)
+
+	otherApp := "other-app"
+	Expect(PropertyWrite(propertyTestPlugin, otherApp, "_default_.deploy", "--memory=1g")).To(Succeed())
+
+	for _, property := range []string{"../other-app/_default_.deploy", "a/b", "a\\b", "..", ".", ""} {
+		_, err := getPropertyPath(propertyTestPlugin, propertyTestApp, property)
+		Expect(err).To(HaveOccurred(), property)
+		Expect(PropertyExists(propertyTestPlugin, propertyTestApp, property)).To(BeFalse(), property)
+		Expect(PropertyDelete(propertyTestPlugin, propertyTestApp, property)).NotTo(Succeed(), property)
+		Expect(PropertyWrite(propertyTestPlugin, propertyTestApp, property, "x")).NotTo(Succeed(), property)
+		_, err = PropertyListGet(propertyTestPlugin, propertyTestApp, property)
+		Expect(err).NotTo(HaveOccurred(), property)
+	}
+
+	Expect(PropertyGet(propertyTestPlugin, "test-app", "../other-app/_default_.deploy")).To(Equal(""))
+	Expect(PropertyGet(propertyTestPlugin, otherApp, "_default_.deploy")).To(Equal("--memory=1g"))
 }

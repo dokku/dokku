@@ -327,7 +327,7 @@ teardown() {
 
   run /bin/bash -c "dokku storage:mount $TEST_APP rdmtest-rpt-a --container-dir /data --volume-options Z"
   assert_success
-  run /bin/bash -c "dokku storage:mount $TEST_APP rdmtest-rpt-b --container-dir /cache --volume-options noexec,nosuid"
+  run /bin/bash -c "dokku storage:mount $TEST_APP rdmtest-rpt-b --container-dir /cache --volume-options z,rslave"
   assert_success
 
   run /bin/bash -c "dokku storage:report $TEST_APP --format json | jq -r '[.\"attachment.1.entry-name\", .\"attachment.2.entry-name\"] | sort | join(\"|\")'"
@@ -336,7 +336,7 @@ teardown() {
 
   run /bin/bash -c "dokku storage:report $TEST_APP --format json | jq -r '[.\"attachment.1.volume-options\", .\"attachment.2.volume-options\"] | sort | join(\"|\")'"
   assert_success
-  assert_output "Z|noexec,nosuid"
+  assert_output "Z|z,rslave"
 
   # info-flag lookup against the second attachment
   run /bin/bash -c "dokku storage:report $TEST_APP --storage-attachment.2.entry-name"
@@ -462,7 +462,7 @@ teardown() {
   assert_output_contains ":Z"
 
   # combine with --volume-readonly: rendered as ro,<options>
-  run /bin/bash -c "dokku storage:mount $TEST_APP rdmtest-opts --container-dir /ro --volume-options noexec,nosuid --volume-readonly"
+  run /bin/bash -c "dokku storage:mount $TEST_APP rdmtest-opts --container-dir /ro --volume-options z,rslave --volume-readonly"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -471,7 +471,7 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output_contains ":ro,noexec,nosuid"
+  assert_output_contains ":ro,z,rslave"
 
   # The JSON output of storage:list exposes readonly and volume_options
   # as separate keys so external drift-detection tooling can compare
@@ -486,7 +486,7 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output "noexec,nosuid"
+  assert_output "z,rslave"
 
   # The /data mount has no readonly flag, so the key is absent.
   run /bin/bash -c "dokku storage:list $TEST_APP --format json | jq -r '.[] | select(.container_path == \"/data\") | has(\"readonly\")'"
@@ -516,7 +516,7 @@ teardown() {
   assert_success
 
   # Re-mount the same (entry, container-dir) with a different --volume-options.
-  run /bin/bash -c "dokku storage:mount $TEST_APP rdmtest-upsert --container-dir /data --volume-options noexec,nosuid"
+  run /bin/bash -c "dokku storage:mount $TEST_APP rdmtest-upsert --container-dir /data --volume-options z,rslave"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -533,10 +533,10 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output "noexec,nosuid"
+  assert_output "z,rslave"
 
   # Re-mount with --volume-readonly added; readonly toggles on.
-  run /bin/bash -c "dokku storage:mount $TEST_APP rdmtest-upsert --container-dir /data --volume-options noexec,nosuid --volume-readonly"
+  run /bin/bash -c "dokku storage:mount $TEST_APP rdmtest-upsert --container-dir /data --volume-options z,rslave --volume-readonly"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -549,7 +549,7 @@ teardown() {
 
   # Re-mount without --volume-readonly: mount-time fields are rewritten,
   # not merged, so the readonly key disappears from the JSON output.
-  run /bin/bash -c "dokku storage:mount $TEST_APP rdmtest-upsert --container-dir /data --volume-options noexec,nosuid"
+  run /bin/bash -c "dokku storage:mount $TEST_APP rdmtest-upsert --container-dir /data --volume-options z,rslave"
   echo "output: $output"
   echo "status: $status"
   assert_success

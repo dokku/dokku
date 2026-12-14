@@ -208,3 +208,41 @@ teardown() {
   assert_success
   assert_output "-1"
 }
+
+@test "(resource) [validation] cpu, nvidia-gpu and process-type formats" {
+  run /bin/bash -c "dokku resource:limit --cpu '1 --privileged' $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid cpu value"
+
+  run /bin/bash -c "dokku resource:reserve --nvidia-gpu 'all --privileged' $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid nvidia-gpu value"
+
+  run /bin/bash -c "dokku resource:limit --cpu 1.5 --nvidia-gpu all $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku resource:limit-clear --process-type ../other/_default_ $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid process type"
+
+  run /bin/bash -c "dokku resource:reserve --memory 100 --process-type web/x $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  printf '%s' '1 --privileged' >"/var/lib/dokku/config/resource/$TEST_APP/_default_.limit.cpu"
+
+  run_plugn_trigger docker-args-process-deploy "$TEST_APP" herokuish latest web 1
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid cpu value"
+}

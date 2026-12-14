@@ -347,3 +347,38 @@ web: python3 -u web.py
 worker: python3 -u worker.py
 EOF
 }
+
+@test "(docker-options:add) refuses reserved labels and invalid process types" {
+  run /bin/bash -c "dokku docker-options:add $TEST_APP deploy '--label com.dokku.app-name=other-app'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "are reserved"
+
+  run /bin/bash -c "dokku docker-options:add --process web $TEST_APP deploy '-l=org.label-schema.vendor=other'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "dokku docker-options:add $TEST_APP deploy '--label com.example.owner=team'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku docker-options:list $TEST_APP --process ../$TEST_APP/_default_ --phase deploy"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid process type"
+
+  run /bin/bash -c "dokku docker-options:clear --process ../$TEST_APP/_default_ $TEST_APP deploy"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "dokku docker-options:list $TEST_APP --phase deploy"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "--label com.example.owner=team"
+}

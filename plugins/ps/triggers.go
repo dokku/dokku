@@ -54,7 +54,12 @@ func TriggerDockerArgsProcessDeploy(appName string) error {
 		return err
 	}
 
-	fmt.Printf(" --restart=%s", reportComputedRestartPolicy(appName))
+	restartPolicy := reportComputedRestartPolicy(appName)
+	if err := validatePropertyValue("restart-policy", restartPolicy); err != nil {
+		return fmt.Errorf("%w, set a valid value with ps:set %s restart-policy", err, appName)
+	}
+
+	fmt.Printf(" --restart=%s", restartPolicy)
 	return nil
 }
 
@@ -132,7 +137,9 @@ func TriggerInstall() error {
 			continue
 		}
 
-		if policy != DefaultProperties["restart-policy"] {
+		if !isValidRestartPolicy(policy) {
+			common.LogWarn(fmt.Sprintf("Skipping migration of invalid restart policy %q for %s", policy, appName))
+		} else if policy != DefaultProperties["restart-policy"] {
 			if err := common.PropertyWrite("ps", appName, "restart-policy", policy); err != nil {
 				common.LogWarn(err.Error())
 			}
@@ -159,6 +166,13 @@ func TriggerInstall() error {
 		{
 			ConfigVar: "DOKKU_DOCKER_STOP_TIMEOUT",
 			Property:  "stop-timeout-seconds",
+			Transform: func(value string) string {
+				if !isValidStopTimeout(value) {
+					common.LogWarn(fmt.Sprintf("Skipping migration of invalid stop timeout %q", value))
+					return ""
+				}
+				return value
+			},
 		},
 		{
 			ConfigVar: "DOKKU_APP_RESTORE",
@@ -351,7 +365,12 @@ func TriggerPsGetProperty(appName string, property string) error {
 		return fmt.Errorf("Invalid ps property specified: %v", property)
 	}
 
-	fmt.Println(fn(appName))
+	value := fn(appName)
+	if err := validatePropertyValue(property, value); err != nil {
+		return fmt.Errorf("%w, set a valid value with ps:set %s %s", err, appName, property)
+	}
+
+	fmt.Println(value)
 	return nil
 }
 

@@ -393,3 +393,81 @@ func updateDockerOptionsForProcessPhases(appName string, processTypes []string, 
 		return nil
 	})
 }
+
+// reservedLabelPrefixes are label key prefixes that dokku sets on its own containers and images
+var reservedLabelPrefixes = []string{"com.dokku.", "org.label-schema."}
+
+// isReservedLabelKey reports whether a label key is reserved for dokku's own use
+func isReservedLabelKey(key string) bool {
+	if key == "dokku" {
+		return true
+	}
+
+	for _, prefix := range reservedLabelPrefixes {
+		if strings.HasPrefix(key, prefix) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// labelsFromOptionGroup returns the label assignments a single stored option
+// may set, such as `--label key=value`, `--label=key=value`, `-l key=value`,
+// `-lkey=value` or a bundled short flag such as `-il key=value`. For a bundled
+// short flag both the attached text and the next word are returned, since
+// either may be read as the label depending on the other flags in the bundle
+func labelsFromOptionGroup(group []string) []string {
+	if len(group) == 0 {
+		return nil
+	}
+
+	head := group[0]
+	next := ""
+	if len(group) > 1 {
+		next = group[1]
+	}
+
+	if head == "--label" {
+		return []string{next}
+	}
+
+	if value, ok := strings.CutPrefix(head, "--label="); ok {
+		return []string{value}
+	}
+
+	if strings.HasPrefix(head, "--") || !strings.HasPrefix(head, "-") {
+		return nil
+	}
+
+	_, attached, ok := strings.Cut(head[1:], "l")
+	if !ok {
+		return nil
+	}
+
+	attached = strings.TrimPrefix(attached, "=")
+	if attached == "" {
+		return []string{next}
+	}
+
+	return []string{attached, next}
+}
+
+// validateOptionLabels refuses an option that sets a label reserved for dokku
+func validateOptionLabels(option string) error {
+	fields, err := shellwords.Split(option)
+	if err != nil {
+		return fmt.Errorf("Unable to parse docker option: %s", err.Error())
+	}
+
+	for _, group := range groupOptionTokens(fields) {
+		for _, label := range labelsFromOptionGroup(group) {
+			key, _, _ := strings.Cut(label, "=")
+			if isReservedLabelKey(key) {
+				return fmt.Errorf("Invalid label %q: label keys starting with com.dokku. or org.label-schema. are reserved", key)
+			}
+		}
+	}
+
+	return nil
+}
