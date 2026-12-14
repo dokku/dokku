@@ -108,31 +108,31 @@ teardown() {
 }
 
 @test "(storage) chown-storage-dir rejects out-of-bounds chown values" {
-  run /bin/bash -c "DOKKU_LIB_ROOT=$DOKKU_LIB_ROOT $PLUGIN_AVAILABLE_PATH/storage/bin/chown-storage-dir $TEST_APP 65536"
+  run /bin/bash -c "$PLUGIN_AVAILABLE_PATH/storage/bin/chown-storage-dir $TEST_APP 65536"
   echo "output: $output"
   echo "status: $status"
   assert_failure
   assert_output_contains "Unsupported chown permissions"
 
-  run /bin/bash -c "DOKKU_LIB_ROOT=$DOKKU_LIB_ROOT $PLUGIN_AVAILABLE_PATH/storage/bin/chown-storage-dir $TEST_APP 165535"
+  run /bin/bash -c "$PLUGIN_AVAILABLE_PATH/storage/bin/chown-storage-dir $TEST_APP 165535"
   echo "output: $output"
   echo "status: $status"
   assert_failure
   assert_output_contains "Unsupported chown permissions"
 
-  run /bin/bash -c "DOKKU_LIB_ROOT=$DOKKU_LIB_ROOT $PLUGIN_AVAILABLE_PATH/storage/bin/chown-storage-dir $TEST_APP 231072"
+  run /bin/bash -c "$PLUGIN_AVAILABLE_PATH/storage/bin/chown-storage-dir $TEST_APP 231072"
   echo "output: $output"
   echo "status: $status"
   assert_failure
   assert_output_contains "Unsupported chown permissions"
 
-  run /bin/bash -c "DOKKU_LIB_ROOT=$DOKKU_LIB_ROOT $PLUGIN_AVAILABLE_PATH/storage/bin/chown-storage-dir $TEST_APP -1"
+  run /bin/bash -c "$PLUGIN_AVAILABLE_PATH/storage/bin/chown-storage-dir $TEST_APP -1"
   echo "output: $output"
   echo "status: $status"
   assert_failure
   assert_output_contains "Value must be a non-negative integer"
 
-  run /bin/bash -c "DOKKU_LIB_ROOT=$DOKKU_LIB_ROOT $PLUGIN_AVAILABLE_PATH/storage/bin/chown-storage-dir $TEST_APP abc"
+  run /bin/bash -c "$PLUGIN_AVAILABLE_PATH/storage/bin/chown-storage-dir $TEST_APP abc"
   echo "output: $output"
   echo "status: $status"
   assert_failure
@@ -779,25 +779,25 @@ teardown() {
 }
 
 @test "(storage) chmod-storage-dir rejects invalid modes" {
-  run /bin/bash -c "DOKKU_LIB_ROOT=$DOKKU_LIB_ROOT $PLUGIN_AVAILABLE_PATH/storage/bin/chmod-storage-dir $TEST_APP 0888"
+  run /bin/bash -c "$PLUGIN_AVAILABLE_PATH/storage/bin/chmod-storage-dir $TEST_APP 0888"
   echo "output: $output"
   echo "status: $status"
   assert_failure
   assert_output_contains "Unsupported directory mode"
 
-  run /bin/bash -c "DOKKU_LIB_ROOT=$DOKKU_LIB_ROOT $PLUGIN_AVAILABLE_PATH/storage/bin/chmod-storage-dir $TEST_APP 07555"
+  run /bin/bash -c "$PLUGIN_AVAILABLE_PATH/storage/bin/chmod-storage-dir $TEST_APP 07555"
   echo "output: $output"
   echo "status: $status"
   assert_failure
   assert_output_contains "Unsupported directory mode"
 
-  run /bin/bash -c "DOKKU_LIB_ROOT=$DOKKU_LIB_ROOT $PLUGIN_AVAILABLE_PATH/storage/bin/chmod-storage-dir $TEST_APP u+rwx"
+  run /bin/bash -c "$PLUGIN_AVAILABLE_PATH/storage/bin/chmod-storage-dir $TEST_APP u+rwx"
   echo "output: $output"
   echo "status: $status"
   assert_failure
   assert_output_contains "Unsupported directory mode"
 
-  run /bin/bash -c "DOKKU_LIB_ROOT=$DOKKU_LIB_ROOT $PLUGIN_AVAILABLE_PATH/storage/bin/chmod-storage-dir '../escape' 0777"
+  run /bin/bash -c "$PLUGIN_AVAILABLE_PATH/storage/bin/chmod-storage-dir '../escape' 0777"
   echo "output: $output"
   echo "status: $status"
   assert_failure
@@ -805,40 +805,45 @@ teardown() {
 }
 
 @test "(storage) destroy-storage-dir refuses a traversing directory name" {
-  run /bin/bash -c "DOKKU_LIB_ROOT=$DOKKU_LIB_ROOT $PLUGIN_AVAILABLE_PATH/storage/bin/destroy-storage-dir '../escape'"
+  run /bin/bash -c "$PLUGIN_AVAILABLE_PATH/storage/bin/destroy-storage-dir '../escape'"
   echo "output: $output"
   echo "status: $status"
   assert_failure
   assert_output_contains "Directory can only contain the following set of characters"
 
   # a missing directory is a no-op rather than an error
-  run /bin/bash -c "DOKKU_LIB_ROOT=$DOKKU_LIB_ROOT $PLUGIN_AVAILABLE_PATH/storage/bin/destroy-storage-dir rdmtest-absent"
+  run /bin/bash -c "$PLUGIN_AVAILABLE_PATH/storage/bin/destroy-storage-dir rdmtest-absent"
   echo "output: $output"
   echo "status: $status"
   assert_success
 }
 
-@test "(storage) install trigger whitelists the storage directory helpers" {
+@test "(storage) install trigger allows the dokku user to run the storage directory helpers" {
   run /bin/bash -c "test -f /etc/sudoers.d/dokku-storage"
   echo "output: $output"
   echo "status: $status"
   assert_success
 
-  run /bin/bash -c "sudo grep -c 'storage/bin/chown-storage-dir' /etc/sudoers.d/dokku-storage"
+  run /bin/bash -c "sudo grep -cE '^dokku ALL=\\(ALL\\) NOPASSWD:.*/storage/bin/chown-storage-dir \\*$' /etc/sudoers.d/dokku-storage"
   echo "output: $output"
   echo "status: $status"
   assert_success
   assert_output "1"
 
-  run /bin/bash -c "sudo grep -c 'storage/bin/chmod-storage-dir' /etc/sudoers.d/dokku-storage"
+  run /bin/bash -c "sudo grep -cE '^dokku ALL=\\(ALL\\) NOPASSWD:.*/storage/bin/chmod-storage-dir \\*$' /etc/sudoers.d/dokku-storage"
   echo "output: $output"
   echo "status: $status"
   assert_success
   assert_output "1"
 
-  run /bin/bash -c "sudo grep -c 'storage/bin/destroy-storage-dir' /etc/sudoers.d/dokku-storage"
+  run /bin/bash -c "sudo grep -cE '^dokku ALL=\\(ALL\\) NOPASSWD:.*/storage/bin/destroy-storage-dir \\*$' /etc/sudoers.d/dokku-storage"
   echo "output: $output"
   echo "status: $status"
   assert_success
   assert_output "1"
+
+  run /bin/bash -c "sudo grep -cvE '^dokku ALL=\\(ALL\\) NOPASSWD:' /etc/sudoers.d/dokku-storage"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "0"
 }

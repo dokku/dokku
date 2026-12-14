@@ -118,6 +118,8 @@ Users deploying via Dockerfile will want to specify `--chown false` and manually
 
 The `--chown` flag - whether on `storage:create` or `storage:ensure-directory` - only manages the default `/var/lib/dokku/data/storage/<name>` location. If a custom `<path>` is passed to `storage:create`, the chown call is refused and the operator must chown the path themselves.
 
+Setting ownership or permissions on, and removing, a directory in the default location is done by helpers that act on the storage directory recorded in `/etc/dokku/storage-directory` when the storage plugin is installed. After changing `DOKKU_LIB_PATH`, run `dokku plugin:install` to update it. If `/var/lib/dokku/data/storage` is itself a symlink, the recorded directory is its target. The helpers refuse a storage directory entry that is a symlink. To keep storage for an app on another disk, pass that path to `storage:create` instead of linking an entry under the default location.
+
 > [!WARNING]
 > Failing to set the correct directory ownership may result in issues in persisting files written to the mounted storage directory.
 

@@ -211,10 +211,14 @@ func HostPathForDocker(path string) string {
 	return path
 }
 
+// StorageDirectoryConfigFile is the root-owned file that records the
+// resolved storage directory for the storage directory sudo helpers.
+const StorageDirectoryConfigFile = "/etc/dokku/storage-directory"
+
 // storageDirScriptNames lists the sudo helpers shipped in the plugin's bin
 // directory. Each one takes a storage entry basename and builds the path
-// under $DOKKU_LIB_ROOT/data/storage itself, so no caller can point them
-// outside the storage root.
+// under the directory recorded in StorageDirectoryConfigFile itself, so no
+// caller can point them outside the storage root.
 var storageDirScriptNames = []string{
 	"chown-storage-dir",
 	"chmod-storage-dir",
@@ -229,8 +233,8 @@ func StorageDirScriptPath(name string) string {
 }
 
 // StorageDirScripts returns the absolute path of every storage directory
-// sudo helper. TriggerInstall whitelists each one in the plugin's sudoers
-// file.
+// sudo helper. TriggerInstall allows the dokku system user to run each one
+// in the plugin's sudoers file.
 func StorageDirScripts() []string {
 	paths := []string{}
 	for _, name := range storageDirScriptNames {

@@ -18,7 +18,7 @@ trigger-scheduler-docker-local-install() {
 
   local docker_container_healthchecker_path
   docker_container_healthchecker_path="$(command -v docker-container-healthchecker)"
-  echo "%dokku ALL=(ALL) NOPASSWD:$docker_container_healthchecker_path" >"/etc/sudoers.d/dokku-docker-container-healthchecker"
+  echo "$DOKKU_SYSTEM_USER ALL=(ALL) NOPASSWD:$docker_container_healthchecker_path" >"/etc/sudoers.d/dokku-docker-container-healthchecker"
   chmod "0440" "/etc/sudoers.d/dokku-docker-container-healthchecker"
 
   DOKKU_PATH="$(command -v dokku)"
