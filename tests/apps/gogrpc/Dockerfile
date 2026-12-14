@@ -1,4 +1,4 @@
-FROM golang:1.27.4
+FROM golang:1.27.5
 
 RUN mkdir /app
 WORKDIR /app
