@@ -1,4 +1,4 @@
-FROM golang:1.27.4
+FROM golang:1.27.5
 
 ADD . /go/src/github.com/dokku/apps/web
 WORKDIR /go/src/github.com/dokku/apps/web
