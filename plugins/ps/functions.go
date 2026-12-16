@@ -267,7 +267,7 @@ func validatePropertyValue(property string, value string) error {
 	switch property {
 	case "restart-policy":
 		if !isValidRestartPolicy(value) {
-			return fmt.Errorf("Invalid restart-policy %q: must be one of no, always, unless-stopped, on-failure or on-failure:<positive integer>", value)
+			return fmt.Errorf("Invalid restart-policy specified: %q must be one of no, always, unless-stopped, on-failure or on-failure:<positive integer>", value)
 		}
 	case "stop-timeout-seconds":
 		if !isValidStopTimeout(value) {
