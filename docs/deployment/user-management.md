@@ -140,5 +140,7 @@ This rule only allows running the `dokku` binary as the `dokku` user. When a use
 
 Commands that must run as root, such as `plugin:install`, `ssh-keys:add` and `ssh-keys:remove`, are not covered by this rule and still require full sudo access.
 
+The sudoers rules that Dokku installs for nginx, the storage directory helpers and `docker-container-healthchecker` apply only to the `dokku` user. Members of the `dokku` group reach that functionality by running Dokku commands through the rule above.
+
 > [!WARNING]
 > Do not combine `SETENV:` with a `(ALL)` or `(ALL:ALL)` run-as list. That lets members of the group run the `dokku` binary as root with environment variables of their choosing, such as `BASH_ENV`, which gives them full root access.

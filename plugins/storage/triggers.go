@@ -66,17 +66,59 @@ func TriggerInstall() error {
 		return nil
 	}
 
-	sudoersFile := "/etc/sudoers.d/dokku-storage"
-	content := ""
-	for _, script := range StorageDirScripts() {
-		content += fmt.Sprintf("%%dokku ALL=(ALL) NOPASSWD:%s *\n", script)
+	if err := writeStorageDirectoryConfig(storageDir); err != nil {
+		return err
 	}
-	content += "Defaults env_keep += \"DOKKU_LIB_ROOT\"\n"
 
+	sudoersFile := "/etc/sudoers.d/dokku-storage"
+	systemUser := common.GetenvWithDefault("DOKKU_SYSTEM_USER", "dokku")
+	content := storageSudoersContent(systemUser, StorageDirScripts())
 	if err := os.WriteFile(sudoersFile, []byte(content), 0440); err != nil {
 		return fmt.Errorf("Unable to write sudoers file: %s", err.Error())
 	}
 
+	return nil
+}
+
+// storageSudoersContent renders the sudoers rules that let the given
+// system user run each storage directory helper as root.
+func storageSudoersContent(systemUser string, scripts []string) string {
+	content := ""
+	for _, script := range scripts {
+		content += fmt.Sprintf("%s ALL=(ALL) NOPASSWD:%s *\n", systemUser, script)
+	}
+	return content
+}
+
+// writeStorageDirectoryConfig records the resolved storage directory in a
+// root-owned file. The storage directory helpers read the directory they
+// act on from this file rather than from their environment.
+func writeStorageDirectoryConfig(storageDir string) error {
+	resolved, err := filepath.EvalSymlinks(storageDir)
+	if err != nil {
+		return fmt.Errorf("Unable to resolve storage directory: %s", err.Error())
+	}
+
+	configDir := filepath.Dir(StorageDirectoryConfigFile)
+	if err := os.MkdirAll(configDir, 0755); err != nil {
+		return fmt.Errorf("Unable to create %s: %s", configDir, err.Error())
+	}
+	if err := os.Chown(configDir, 0, 0); err != nil {
+		return fmt.Errorf("Unable to set ownership on %s: %s", configDir, err.Error())
+	}
+	if err := os.Chmod(configDir, 0755); err != nil {
+		return fmt.Errorf("Unable to set permissions on %s: %s", configDir, err.Error())
+	}
+
+	if err := os.WriteFile(StorageDirectoryConfigFile, []byte(resolved+"\n"), 0644); err != nil {
+		return fmt.Errorf("Unable to write %s: %s", StorageDirectoryConfigFile, err.Error())
+	}
+	if err := os.Chown(StorageDirectoryConfigFile, 0, 0); err != nil {
+		return fmt.Errorf("Unable to set ownership on %s: %s", StorageDirectoryConfigFile, err.Error())
+	}
+	if err := os.Chmod(StorageDirectoryConfigFile, 0644); err != nil {
+		return fmt.Errorf("Unable to set permissions on %s: %s", StorageDirectoryConfigFile, err.Error())
+	}
 	return nil
 }
 

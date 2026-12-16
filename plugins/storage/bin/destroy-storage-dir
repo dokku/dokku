@@ -2,9 +2,45 @@
 set -eo pipefail
 [[ $DOKKU_TRACE ]] && set -x
 
+fn-storage-dir-path() {
+  declare desc="prints the path of a directory under the configured storage directory"
+  declare DIRECTORY="$1"
+  local config_file="/etc/dokku/storage-directory"
+  local storage_root config_mode
+
+  if [[ -L "$config_file" ]] || [[ ! -f "$config_file" ]] || [[ "$(stat -c '%u' "$config_file")" != "0" ]]; then
+    echo " !     Storage directory is not configured, run dokku plugin:install" 1>&2
+    exit 1
+  fi
+
+  config_mode="$(stat -c '%a' "$config_file")"
+  if ((8#$config_mode & 8#022)); then
+    echo " !     Storage directory is not configured, run dokku plugin:install" 1>&2
+    exit 1
+  fi
+
+  storage_root="$(head -n 1 "$config_file")"
+  if [[ "$storage_root" != /* ]] || [[ "$(realpath -e "$storage_root" 2>/dev/null)" != "$storage_root" ]] || [[ ! -d "$storage_root" ]]; then
+    echo " !     Storage directory is not configured, run dokku plugin:install" 1>&2
+    exit 1
+  fi
+
+  echo "$storage_root/$DIRECTORY"
+}
+
+fn-storage-dir-verify() {
+  declare desc="exits unless the path is a directory that resolves to itself"
+  declare STORAGE_PATH="$1"
+
+  if [[ -L "$STORAGE_PATH" ]] || [[ ! -d "$STORAGE_PATH" ]] || [[ "$(realpath -e "$STORAGE_PATH" 2>/dev/null)" != "$STORAGE_PATH" ]]; then
+    echo " !     $STORAGE_PATH must be a directory under the storage directory" 1>&2
+    exit 1
+  fi
+}
 main() {
   declare desc="removes a storage directory and its contents"
   declare DIRECTORY="$1"
+  local storage_path
 
   if [[ -z "$DIRECTORY" ]]; then
     echo " !     Please specify a directory to destroy" 1>&2
@@ -16,17 +52,12 @@ main() {
     exit 1
   fi
 
-  local storage_path="${DOKKU_LIB_ROOT}/data/storage/$DIRECTORY"
-
-  if [[ ! -e "$storage_path" ]]; then
+  storage_path="$(fn-storage-dir-path "$DIRECTORY")"
+  if [[ ! -e "$storage_path" ]] && [[ ! -L "$storage_path" ]]; then
     exit 0
   fi
 
-  if [[ ! -d "$storage_path" ]]; then
-    echo " !     $storage_path exists but is not a directory" 1>&2
-    exit 1
-  fi
-
+  fn-storage-dir-verify "$storage_path"
   rm -rf "$storage_path"
 }
 

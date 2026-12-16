@@ -234,3 +234,21 @@ func TestDockerVFlagsForProcessScopes(t *testing.T) {
 		Expect(flags).To(Equal(testCase.expected), "process type %q", testCase.processType)
 	}
 }
+
+// TestStorageSudoersContent checks that the storage sudoers rules name the
+// given system user, one rule per helper, with no other defaults.
+func TestStorageSudoersContent(t *testing.T) {
+	RegisterTestingT(t)
+
+	scripts := []string{"/plugins/storage/bin/chown-storage-dir", "/plugins/storage/bin/chmod-storage-dir"}
+	content := storageSudoersContent("dokku", scripts)
+
+	Expect(content).To(Equal(
+		"dokku ALL=(ALL) NOPASSWD:/plugins/storage/bin/chown-storage-dir *\n" +
+			"dokku ALL=(ALL) NOPASSWD:/plugins/storage/bin/chmod-storage-dir *\n",
+	))
+	Expect(content).NotTo(ContainSubstring("%"))
+	Expect(content).NotTo(ContainSubstring("Defaults"))
+
+	Expect(storageSudoersContent("deploy", scripts[:1])).To(Equal("deploy ALL=(ALL) NOPASSWD:/plugins/storage/bin/chown-storage-dir *\n"))
+}
