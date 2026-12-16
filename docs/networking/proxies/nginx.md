@@ -119,7 +119,7 @@ If the configuration is invalid, the command exits non-zero and prints the valid
 > [!NOTE]
 > Changing this value globally or on a per-app basis will require rebuilding the nginx config via the `proxy:build-config` command.
 
-You may check nginx access logs via the `nginx:access-logs` command. This assumes that app access logs are being stored in `/var/log/nginx/$APP-access.log`, as is the default in the generated `nginx.conf`.
+You may check nginx access logs via the `nginx:access-logs` command. This reads the app's computed `access-log-path`, which defaults to `/var/log/nginx/$APP-access.log`. The command fails if that path is not a file in the nginx log directory, naming the property to change.
 
 ```shell
 dokku nginx:access-logs node-js-app
@@ -133,7 +133,7 @@ dokku nginx:access-logs node-js-app -t
 
 ### Checking error logs
 
-You may check nginx error logs via the `nginx:error-logs` command. This assumes that app error logs are being stored in `/var/log/nginx/$APP-error.log`, as is the default in the generated `nginx.conf`.
+You may check nginx error logs via the `nginx:error-logs` command. This reads the app's computed `error-log-path`, which defaults to `/var/log/nginx/$APP-error.log`. The command fails if that path is not a file in the nginx log directory, naming the property to change.
 
 ```shell
 dokku nginx:error-logs node-js-app
@@ -385,6 +385,26 @@ dokku nginx:set node-js-app disable-custom-config true
 
 Unsetting this value is the same as enabling custom nginx config usage.
 
+#### Allowing scripting
+
+> [!NOTE]
+> Changing this value globally or on a per-app basis will require rebuilding the nginx config via the `proxy:build-config` command.
+
+An app-supplied `nginx.conf.sigil` may not use directives that run Lua or njs code in nginx worker processes, such as `content_by_lua_block`, `access_by_lua_file` or `js_content`, since that code can read any file the nginx worker user can read. These directives can be allowed per app or globally via the `allow-scripting` property. `init_by_lua*` is never allowed.
+
+```shell
+# allow Lua and njs handlers for an app
+dokku nginx:set node-js-app allow-scripting true
+
+# allow Lua and njs handlers for all apps
+dokku nginx:set --global allow-scripting true
+
+# refuse Lua and njs handlers (default)
+dokku nginx:set node-js-app allow-scripting false
+```
+
+Any user that can run `nginx:set` for an app can enable this property for it. Installations that limit users to specific commands, for example with a `user-auth` plugin, should not allow `nginx:set` for users that are not trusted with this access.
+
 #### Available template variables
 
 ```
@@ -488,20 +508,21 @@ Values are validated when they are set:
 - Timeouts (`*-timeout`) take an nginx time value, such as `60s`, `30` or `1m`.
 - `client-max-body-size`, `proxy-buffer-size` and `proxy-busy-buffers-size` take a size, such as `8k` or `1m`, and `proxy-buffers` takes a number and a size, such as `8 8k`.
 - `hsts-max-age` and `proxy-keepalive` take an integer.
-- `access-log-path` and `error-log-path` take `off` or an absolute path, and `access-log-format` takes the name of a log format.
+- `access-log-path` and `error-log-path` take `off`, `/dev/null`, `/dev/stdout`, `/dev/stderr`, or a file in the nginx log directory (`/var/log/nginx`, or `/var/log/openresty` when OpenResty is in use), after following symlinks. `access-log-format` takes the name of a log format.
 - `proxy-buffering`, `underscore-in-headers` and `x-forwarded-ssl` take `on` or `off`.
-- `disable-custom-config`, `hsts`, `hsts-include-subdomains`, `hsts-preload`, `http2` and `http3` take `true` or `false`.
+- `allow-scripting`, `disable-custom-config`, `hsts`, `hsts-include-subdomains`, `hsts-preload`, `http2` and `http3` take `true` or `false`.
 - `proxy-http-version` takes `1.0`, `1.1` or `2`.
 - `bind-address-ipv4` and `bind-address-ipv6` take an IPv4 or IPv6 address.
 - `nginx-conf-sigil-path` takes a relative path within the app, and `nginx-service-command` takes an absolute path.
 - Any other value may not contain semicolons, braces, quotes, backslashes or newlines.
 
-An empty value always unsets the property. When an app uses the `k3s` scheduler, a deploy fails before the build starts if a stored value does not match its format, for example one set before these checks existed.
+An empty value always unsets the property. When an app uses the `k3s` scheduler, a deploy fails before the build starts if a stored value does not match its format, for example one set before these checks existed. Building an app's nginx config, and `nginx:access-logs` and `nginx:error-logs`, fail if the app's computed `access-log-path` or `error-log-path` is not allowed.
 
 | Property                  | Default                               | Type    | Explanation                                                                         |
 | --------------------------|---------------------------------------|---------|-------------------------------------------------------------------------------------|
 | access-log-format         | empty string                          | string  | Name of custom log format to use (log format must be specified elsewhere)           |
 | access-log-path           | `${NGINX_LOG_ROOT}/${APP}-access.log` | string  | Log path for nginx access logs (set to `off` to disable)                            |
+| allow-scripting           | `false`                               | boolean | Allows Lua and njs handlers in an app-supplied `nginx.conf.sigil`                   |
 | bind-address-ipv4         | `0.0.0.0`                             | string  | Default IPv4 address to bind to                                                     |
 | bind-address-ipv6         | `[::]`                                | string  | Default IPv6 address to bind to                                                     |
 | client-max-body-size      | `1m`                                  | string  | Size (with units) of client request body (usually modified for file uploads)        |
@@ -675,7 +696,7 @@ Properties:
 - `access-log-path`
 - `error-log-path`
 
-These setting can be useful for enabling or disabling logging by setting the values to `off`.
+These setting can be useful for enabling or disabling logging by setting the values to `off`. Other values must be a file in the nginx log directory (`/var/log/nginx`, or `/var/log/openresty` when OpenResty is in use).
 
 ```shell
 dokku nginx:set node-js-app access-log-path off
@@ -769,6 +790,7 @@ All nginx-vhosts properties are settable at both the app and global scope.
 | --- | --- | --- | --- | --- |
 | `access-log-format` | app + global | none | `--nginx-access-log-format`, `--nginx-global-access-log-format`, `--nginx-computed-access-log-format` | Custom nginx `log_format` directive used for the access log |
 | `access-log-path` | app + global | _`{nginx-log-root}/{app}-access.log`_ | `--nginx-access-log-path`, `--nginx-global-access-log-path`, `--nginx-computed-access-log-path` | Path inside the nginx container where access logs are written |
+| `allow-scripting` | app + global | `false` | `--nginx-allow-scripting`, `--nginx-global-allow-scripting`, `--nginx-computed-allow-scripting` | When `true`, allows Lua and njs handlers in an app-supplied `nginx.conf.sigil` |
 | `bind-address-ipv4` | app + global | none | `--nginx-bind-address-ipv4`, `--nginx-global-bind-address-ipv4`, `--nginx-computed-bind-address-ipv4` | IPv4 address the nginx server block binds to |
 | `bind-address-ipv6` | app + global | `::` | `--nginx-bind-address-ipv6`, `--nginx-global-bind-address-ipv6`, `--nginx-computed-bind-address-ipv6` | IPv6 address the nginx server block binds to |
 | `client-body-timeout` | app + global | `60s` | `--nginx-client-body-timeout`, `--nginx-global-client-body-timeout`, `--nginx-computed-client-body-timeout` | Time allowed to read the request body from the client |

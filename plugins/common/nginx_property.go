@@ -43,7 +43,7 @@ func ValidateNginxPropertyValue(key string, value string) error {
 		return nginxMatchPropertyValue(key, value, nginxLogFormatRegex, "the name of a log format")
 	case "proxy-buffering", "underscore-in-headers", "x-forwarded-ssl":
 		return nginxOneOfPropertyValue(key, value, []string{"on", "off"})
-	case "disable-custom-config", "hsts", "hsts-include-subdomains", "hsts-preload", "http2", "http3":
+	case "allow-scripting", "disable-custom-config", "hsts", "hsts-include-subdomains", "hsts-preload", "http2", "http3":
 		return nginxOneOfPropertyValue(key, value, []string{"true", "false"})
 	case "proxy-http-version":
 		return nginxOneOfPropertyValue(key, value, []string{"1.0", "1.1", "2"})

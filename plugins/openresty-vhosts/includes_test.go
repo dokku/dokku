@@ -14,7 +14,29 @@ func TestCheckIncludeFile(t *testing.T) {
 	}{
 		{"header", "add_header X-Test 1;\n", false},
 		{"location block", "location /health {\n  return 200;\n}\n", false},
-		{"worker lua", "location /lua {\n  content_by_lua_block {\n    ngx.say(\"ok\")\n  }\n}\n", false},
+		{"proxy to loopback", "location /api {\n  proxy_pass http://127.0.0.1:5000;\n}\n", false},
+		{"log in log dir", "access_log /var/log/nginx/app-extra.log;\nerror_log stderr;\n", false},
+		{"log with host variable", "access_log /var/log/nginx/$host.log;\n", false},
+		{"rewrite with uri", "rewrite ^/old(.*)$ /new$1 last;\n", false},
+		{"store off", "proxy_store off;\n", false},
+		{"worker lua", "location /lua {\n  content_by_lua_block {\n    ngx.say(\"ok\")\n  }\n}\n", true},
+		{"worker lua file", "access_by_lua_file /etc/x.lua;\n", true},
+		{"njs handler", "js_content main.handler;\n", true},
+		{"root", "root /etc/resty-auto-ssl;\n", true},
+		{"alias", "location /x/ {\n  alias /etc/resty-auto-ssl/;\n}\n", true},
+		{"autoindex", "autoindex on;\n", true},
+		{"include", "include /etc/nginx/mime.types;\n", true},
+		{"store path", "proxy_store /tmp/$uri;\n", true},
+		{"certificate", "ssl_certificate_key /etc/resty-auto-ssl/storage/key.pem;\n", true},
+		{"cache path", "proxy_cache_path /etc/resty-auto-ssl keys_zone=x:1m;\n", true},
+		{"log outside log dir", "access_log /etc/resty-auto-ssl/x.log;\n", true},
+		{"log traversing out", "access_log /var/log/nginx/../../etc/x.log;\n", true},
+		{"log with request variable", "access_log /var/log/nginx/$arg_p;\n", true},
+		{"proxy to unix socket", "location /d/ {\n  proxy_pass http://unix:/var/run/docker.sock:/;\n}\n", true},
+		{"upstream unix socket", "upstream d {\n  server unix:/var/run/docker.sock;\n}\n", true},
+		{"rewrite with request variable", "rewrite ^ /$arg_p break;\n", true},
+		{"try files with request variable", "try_files /$arg_p =404;\n", true},
+		{"capture from request variable", "if ($args ~ p=(.*)) {\n  rewrite ^ /$1 break;\n}\n", true},
 		{"init lua", "init_by_lua_block {\n  os.execute(\"id\")\n}\n", true},
 		{"init lua file", "init_by_lua_file /tmp/x.lua;\n", true},
 		{"nested perl", "server {\n  perl_require x.pm;\n}\n", true},
@@ -31,7 +53,7 @@ func TestCheckIncludeFile(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			err := CheckIncludeFile(path)
+			err := CheckIncludeFile(path, false)
 			if tt.wantErr && err == nil {
 				t.Errorf("expected an error for %q", tt.content)
 			}
@@ -39,5 +61,25 @@ func TestCheckIncludeFile(t *testing.T) {
 				t.Errorf("unexpected error for %q: %v", tt.content, err)
 			}
 		})
+	}
+}
+
+func TestCheckIncludeFileAllowScripting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.conf")
+	content := "location /lua {\n  content_by_lua_block {\n    ngx.say(\"ok\")\n  }\n}\njs_content main.handler;\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := CheckIncludeFile(path, true); err != nil {
+		t.Fatalf("expected scripting directives to be allowed, got %v", err)
+	}
+
+	if err := os.WriteFile(path, []byte("init_by_lua_block {\n  ngx.say(1)\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := CheckIncludeFile(path, true); err == nil {
+		t.Fatal("expected init_by_lua_block to be rejected even when scripting is allowed")
 	}
 }

@@ -23,6 +23,7 @@ func nginxReportProps() []nginxReportProp {
 	return []nginxReportProp{
 		{"access-log-format", AppAccessLogFormat, ComputedAccessLogFormat, wrapGlobal(GlobalAccessLogFormat)},
 		{"access-log-path", AppAccessLogPath, ComputedAccessLogPath, wrapGlobal(GlobalAccessLogPath)},
+		{"allow-scripting", AppAllowScripting, ComputedAllowScripting, wrapGlobal(GlobalAllowScripting)},
 		{"bind-address-ipv4", AppBindAddressIPv4, ComputedBindAddressIPv4, wrapGlobal(GlobalBindAddressIPv4)},
 		{"bind-address-ipv6", AppBindAddressIPv6, ComputedBindAddressIPv6, wrapGlobal(GlobalBindAddressIPv6)},
 		{"client-body-timeout", AppClientBodyTimeout, ComputedClientBodyTimeout, wrapGlobal(GlobalClientBodyTimeout)},
@@ -107,7 +108,11 @@ func ReportSingleApp(appName string, format string, infoFlag string) error {
 
 func reportLastVisitedAt(appName string) string {
 	logPath := AppAccessLogPath(appName)
-	if logPath == "off" || logPath == "/dev/null" {
+	if logPath == "" || common.IsNginxSpecialLogTarget(logPath) {
+		return ""
+	}
+
+	if err := ValidatePropertyValue("access-log-path", logPath); err != nil {
 		return ""
 	}
 

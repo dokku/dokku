@@ -19,7 +19,7 @@ fn-openresty-vhosts-copy-includes-from-source() {
     [[ -L "$file" ]] && continue
     [[ -f "$file" ]] || continue
     if [[ "$filename" == *.conf ]]; then
-      fn-openresty-check-include-file "$file"
+      fn-openresty-check-include-file "$APP" "$file"
     fi
     cp -f "$file" "$DEST_DIR/"
   done
@@ -42,7 +42,7 @@ fn-openresty-vhosts-sanitize-extracted-includes() {
       continue
     fi
     if [[ "$filename" == *.conf ]]; then
-      fn-openresty-check-include-file "$file"
+      fn-openresty-check-include-file "$APP" "$file"
     fi
   done
 }

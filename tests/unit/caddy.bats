@@ -672,6 +672,36 @@ teardown() {
   assert_failure
 }
 
+@test "(caddy:labels:add) refuses file and socket directives" {
+  run dokku caddy:labels:add "$TEST_APP" "caddy.reverse_proxy" "unix//var/run/docker.sock"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "must not use a unix socket address"
+
+  run dokku caddy:labels:add "$TEST_APP" "caddy.root" "* /data"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "the caddy root directive is not allowed"
+
+  run dokku caddy:labels:add "$TEST_APP" "caddy.handle_path.0_file_server" "browse"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "the caddy file_server directive is not allowed"
+
+  run /bin/bash -c "test -s $DOKKU_LIB_ROOT/config/caddy/$TEST_APP/labels"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run dokku caddy:labels:add "$TEST_APP" "caddy.route.0_reverse_proxy" "{{upstreams 5000}}"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+}
+
 @test "(caddy:labels:add) stores backslashes literally" {
   run dokku caddy:labels:add "$TEST_APP" "caddy.header" 'x\x27 --privileged -v /:/host \n'
   echo "output: $output"

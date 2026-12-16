@@ -72,9 +72,11 @@ nginx_logs() {
   local NGINX_LOGS_TYPE=${NGINX_LOGS_TYPE%-logs}
   local NGINX_LOGS_PATH="$("fn-nginx-computed-${NGINX_LOGS_TYPE}-log-path" "$APP")"
 
-  if [[ "$NGINX_LOGS_PATH" == "off" ]] || [[ "$NGINX_LOGS_PATH" == "/dev/null" ]]; then
-    dokku_log_fail "$NGINX_LOGS_TYPE logs are disabled for this app"
-  fi
+  case "$NGINX_LOGS_PATH" in
+    off | /dev/null | /dev/stdout | /dev/stderr)
+      dokku_log_fail "$NGINX_LOGS_TYPE logs are disabled for this app"
+      ;;
+  esac
 
   proxy_type="$(plugn trigger proxy-type "$APP")"
 
@@ -92,13 +94,13 @@ nginx_logs() {
     return $?
   fi
 
-  if [[ "$tail" == "true" ]]; then
-    local NGINX_LOGS_ARGS="-F"
-  else
-    local NGINX_LOGS_ARGS="-n $num"
-  fi
+  fn-nginx-vhosts-validate-log-paths "$APP"
 
-  tail "$NGINX_LOGS_ARGS" "$NGINX_LOGS_PATH"
+  if [[ "$tail" == "true" ]]; then
+    tail -F -- "$NGINX_LOGS_PATH"
+  else
+    tail -n "$num" -- "$NGINX_LOGS_PATH"
+  fi
 }
 
 validate_ssl_domains() {
@@ -714,6 +716,7 @@ nginx_build_config() {
         fi
       fi
 
+      fn-nginx-vhosts-validate-log-paths "$APP"
       xargs -i echo "-----> Configuring {}...(using $NGINX_TEMPLATE_SOURCE template)" <<<"$(echo "${SSL_VHOSTS}" "${NONSSL_VHOSTS}" | tr ' ' '\n' | sort -u)"
       fn-nginx-vhosts-warn-http2-listener-scope "$APP" "$SSL_INUSE"
       fn-nginx-vhosts-warn-http3-unsupported "$APP" "$SSL_INUSE"

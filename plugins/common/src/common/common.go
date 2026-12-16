@@ -12,6 +12,7 @@ import (
 func main() {
 	quiet := flag.Bool("quiet", false, "--quiet: set DOKKU_QUIET_OUTPUT=1")
 	global := flag.Bool("global", false, "--global: Whether global or app-specific")
+	logRoot := flag.String("log-root", "", "--log-root: directory log path values must be inside")
 	flag.Parse()
 	cmd := flag.Arg(0)
 
@@ -137,6 +138,9 @@ func main() {
 		})
 	case "validate-nginx-property":
 		err = common.ValidateNginxPropertyValue(flag.Arg(1), flag.Arg(2))
+		if err == nil && *logRoot != "" && (flag.Arg(1) == "access-log-path" || flag.Arg(1) == "error-log-path") {
+			err = common.ValidateNginxLogPath(flag.Arg(1), flag.Arg(2), *logRoot)
+		}
 	case "verify-app-name":
 		appName := flag.Arg(1)
 		err = common.VerifyAppName(appName)
