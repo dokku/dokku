@@ -235,6 +235,11 @@ func CommandMount(input CommandMountInput) error {
 		VolumeOptions: input.VolumeOptions,
 		VolumeChown:   input.VolumeChown,
 	}
+	if entry.Scheduler == SchedulerDockerLocal {
+		if err := attachment.ValidateForDockerLocal(); err != nil {
+			return err
+		}
+	}
 
 	// Idempotent contract: same (entry, container_dir, process_type)
 	// tuple updates the mount-time fields in place rather than appending
@@ -274,6 +279,9 @@ func resolveMountSpecEntry(appName string, appScheduler string, spec string, par
 		}
 
 		entry := LegacyMountToEntry(spec)
+		if err := entry.Validate(); err != nil {
+			return nil, false, err
+		}
 		return entry, !EntryExists(entry.Name), nil
 	}
 
@@ -376,6 +384,11 @@ func replaceMounts(input CommandMountInput) error {
 		}
 		if err := attachment.Validate(); err != nil {
 			return err
+		}
+		if entry.Scheduler == SchedulerDockerLocal {
+			if err := attachment.ValidateForDockerLocal(); err != nil {
+				return err
+			}
 		}
 
 		if needsRegister {
@@ -584,10 +597,8 @@ func mountLegacyColon(appName string, mountPath string) error {
 	}
 
 	entry := LegacyMountToEntry(mountPath)
-	if !EntryExists(entry.Name) {
-		if err := SaveEntry(entry); err != nil {
-			return err
-		}
+	if err := entry.Validate(); err != nil {
+		return err
 	}
 
 	attachment := &Attachment{
@@ -597,6 +608,15 @@ func mountLegacyColon(appName string, mountPath string) error {
 		ProcessType:   DefaultProcessType,
 		Readonly:      parsed.Readonly,
 		VolumeOptions: parsed.VolumeOptions,
+	}
+	if err := attachment.ValidateForDockerLocal(); err != nil {
+		return err
+	}
+
+	if !EntryExists(entry.Name) {
+		if err := SaveEntry(entry); err != nil {
+			return err
+		}
 	}
 
 	if err := AddAttachment(appName, attachment); err != nil {

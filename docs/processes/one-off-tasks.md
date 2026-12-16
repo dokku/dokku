@@ -27,6 +27,8 @@ dokku run node-js-app ls -lah
 dokku run --env "NODE_ENV=development" --env "PATH=/custom/path" node-js-app npm run mytask
 ```
 
+Each `--env` value is passed to the container as a single environment variable, including any spaces in its value. The variable name must start with a letter or underscore and contain only letters, numbers and underscores. Flags other than the ones listed above are refused.
+
 One off containers are removed at the end of process execution.
 
 In addition, one-off containers also run for a max of 24 hours (86400 seconds) by default, after which they are reaped. This can be changed by setting the `--ttl-seconds` argument:
@@ -57,7 +59,7 @@ If the argument is not defined in the `Procfile`, it is run as a command. If the
 
 #### Specifying container labels
 
-Containers may have specific labels attached. In order to avoid issues with dokku internals, do not use any labels beginning with either `com.dokku` or `org.label-schema`.
+Containers may have specific labels attached by passing `--label=KEY=VALUE` flags before the `run` command. Labels beginning with either `com.dokku.` or `org.label-schema.`, along with the `dokku` label, are reserved for Dokku internals and are refused, as are other forms such as `--label-file`. Each label is passed to the container as a single argument, so its value may contain spaces.
 
 ```shell
 dokku --label=com.example.test-label=value run node-js-app ls -lah

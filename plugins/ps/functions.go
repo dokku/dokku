@@ -225,7 +225,57 @@ func isValidRestartPolicy(policy string) bool {
 		return true
 	}
 
-	return strings.HasPrefix(policy, "on-failure:")
+	retries, ok := strings.CutPrefix(policy, "on-failure:")
+	if !ok {
+		return false
+	}
+
+	return isPositiveInteger(retries)
+}
+
+// isPositiveInteger reports whether a value is a base-10 integer greater than zero
+func isPositiveInteger(value string) bool {
+	if !isNonNegativeInteger(value) {
+		return false
+	}
+
+	return strings.TrimLeft(value, "0") != ""
+}
+
+// isNonNegativeInteger reports whether a value consists only of ascii digits
+func isNonNegativeInteger(value string) bool {
+	if value == "" || len(value) > 9 {
+		return false
+	}
+
+	for _, r := range value {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+
+	return true
+}
+
+// isValidStopTimeout reports whether a stop-timeout-seconds value is a whole number of seconds
+func isValidStopTimeout(value string) bool {
+	return isNonNegativeInteger(value)
+}
+
+// validatePropertyValue checks a ps property value that is passed to docker
+func validatePropertyValue(property string, value string) error {
+	switch property {
+	case "restart-policy":
+		if !isValidRestartPolicy(value) {
+			return fmt.Errorf("Invalid restart-policy specified: %q must be one of no, always, unless-stopped, on-failure or on-failure:<positive integer>", value)
+		}
+	case "stop-timeout-seconds":
+		if !isValidStopTimeout(value) {
+			return fmt.Errorf("Invalid stop-timeout-seconds %q: must be an integer number of seconds", value)
+		}
+	}
+
+	return nil
 }
 
 func parseProcessTuples(processTuples []string) (FormationSlice, error) {

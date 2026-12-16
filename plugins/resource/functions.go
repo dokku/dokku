@@ -2,14 +2,30 @@ package resource
 
 import (
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/dokku/dokku/plugins/common"
 )
 
+// cpuValueRegexp matches a decimal cpu count, optionally in millicpus
+var cpuValueRegexp = regexp.MustCompile(`^([0-9]+(\.[0-9]*)?|\.[0-9]+)m?$`)
+
+// gpuValueRegexp matches `all`, a gpu count, or a list of gpu device ids
+var gpuValueRegexp = regexp.MustCompile(`^(all|[0-9]+|device=[A-Za-z0-9:_.-]+(,[A-Za-z0-9:_.-]+)*)$`)
+
 // validateResourceValue returns an error if the value is not valid for the given resource key
 func validateResourceValue(key string, value string) error {
 	switch key {
+	case "cpu", "cpus":
+		if !cpuValueRegexp.MatchString(value) {
+			return fmt.Errorf("Invalid cpu value '%s': must be a decimal number of cpus, optionally with an m suffix", value)
+		}
+	case "nvidia-gpu", "gpus":
+		if !gpuValueRegexp.MatchString(value) {
+			return fmt.Errorf("Invalid nvidia-gpu value '%s': must be all, a number of gpus, or device=<id>[,<id>...]", value)
+		}
 	case "memory":
 		if !common.IsValidMemoryValue(value) {
 			return fmt.Errorf("Invalid memory value '%s': must be a number with an optional unit suffix of b, k, m, g, t or p", value)
@@ -34,6 +50,22 @@ func formatResourceValueForDocker(key string, value string) (string, error) {
 		value = value + "m"
 	}
 
+	if key == "cpus" {
+		if millicpus, ok := strings.CutSuffix(value, "m"); ok {
+			cpus, err := strconv.ParseFloat(millicpus, 64)
+			if err != nil {
+				return "", fmt.Errorf("Invalid cpu value '%s': %w", value, err)
+			}
+			value = strconv.FormatFloat(cpus/1000, 'f', -1, 64)
+		}
+	}
+
+	// docker reads --gpus as a csv record, so a device list must be wrapped in
+	// double quotes, which are themselves quoted for the docker args splitter
+	if key == "gpus" && strings.Contains(value, ",") {
+		value = fmt.Sprintf(`'"%s"'`, value)
+	}
+
 	return value, nil
 }
 
@@ -48,7 +80,20 @@ func isResourceTypeKey(key string, resourceType string) bool {
 	return parts[len(parts)-2] == resourceType
 }
 
-func clearByResourceType(appName string, processType string, resourceType string) {
+// validateProcessTypeFlag checks a --process-type value, which may be empty
+func validateProcessTypeFlag(processType string) error {
+	if processType == "" {
+		return nil
+	}
+
+	return common.ValidateProcessType(processType)
+}
+
+func clearByResourceType(appName string, processType string, resourceType string) error {
+	if err := validateProcessTypeFlag(processType); err != nil {
+		return err
+	}
+
 	noun := "limits"
 	if resourceType == "reserve" {
 		noun = "reservation"
@@ -63,7 +108,7 @@ func clearByResourceType(appName string, processType string, resourceType string
 	if processType == "" {
 		resources, err := common.PropertyGetAll("resource", appName)
 		if err != nil {
-			return
+			return nil
 		}
 		for key := range resources {
 			if !isResourceTypeKey(key, resourceType) {
@@ -84,12 +129,20 @@ func clearByResourceType(appName string, processType string, resourceType string
 
 		for _, key := range resources {
 			property := propertyKey(processType, resourceType, key)
-			common.PropertyDelete("resource", appName, property)
+			if err := common.PropertyDelete("resource", appName, property); err != nil {
+				return err
+			}
 		}
 	}
+
+	return nil
 }
 
 func setResourceType(appName string, processType string, r Resource, resourceType string) error {
+	if err := validateProcessTypeFlag(processType); err != nil {
+		return err
+	}
+
 	if len(processType) == 0 {
 		processType = "_default_"
 	}

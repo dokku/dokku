@@ -12,8 +12,8 @@ fn-scheduler-docker-local-stop-container() {
     return 0
   fi
 
-  [[ $DOKKU_DOCKER_STOP_TIMEOUT ]] && DOCKER_STOP_TIME_ARG="-t=${DOKKU_DOCKER_STOP_TIMEOUT}"
-  if "$DOCKER_BIN" container stop $DOCKER_STOP_TIME_ARG "$CONTAINER_ID_OR_NAME"; then
+  is_number "$DOCKER_STOP_TIMEOUT" && DOCKER_STOP_TIME_ARG="-t=${DOCKER_STOP_TIMEOUT}"
+  if "$DOCKER_BIN" container stop ${DOCKER_STOP_TIME_ARG:+"$DOCKER_STOP_TIME_ARG"} "$CONTAINER_ID_OR_NAME"; then
     return
   fi
 

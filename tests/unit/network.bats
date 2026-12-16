@@ -744,3 +744,40 @@ teardown() {
   echo "status: $status"
   assert_failure
 }
+
+@test "(network:set) initial-network format" {
+  run /bin/bash -c "dokku network:set $TEST_APP initial-network 'x --privileged'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid network name"
+
+  run /bin/bash -c "dokku network:set $TEST_APP initial-network container:abc"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "dokku network:set --global initial-network 'x --privileged'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "dokku network:set $TEST_APP initial-network initial-network"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  printf '%s' 'x --privileged' >"/var/lib/dokku/config/network/$TEST_APP/initial-network"
+
+  run_plugn_trigger network-get-property "$TEST_APP" initial-network
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid initial-network"
+
+  run_plugn_trigger docker-args-process-deploy "$TEST_APP" herokuish latest web 1
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid initial-network"
+}

@@ -1852,3 +1852,39 @@ func TestExtractStartCommandSkipsTheLookupForHerokuish(t *testing.T) {
 		t.Fatalf("expected the herokuish start command, got %q", command)
 	}
 }
+
+func TestCronPodSelectorIsScopedToTheApp(t *testing.T) {
+	selector := cronPodSelector("my-app", "abc123")
+	if selector != "app.kubernetes.io/part-of=my-app,dokku.com/cron-hash=abc123" {
+		t.Fatalf("unexpected selector %q", selector)
+	}
+}
+
+func TestActivePodsSkipsFinishedPods(t *testing.T) {
+	pods := []corev1.Pod{
+		{ObjectMeta: metav1.ObjectMeta{Name: "pending"}, Status: corev1.PodStatus{Phase: corev1.PodPending}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "running"}, Status: corev1.PodStatus{Phase: corev1.PodRunning}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "succeeded"}, Status: corev1.PodStatus{Phase: corev1.PodSucceeded}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "failed"}, Status: corev1.PodStatus{Phase: corev1.PodFailed}},
+	}
+
+	active := activePods(pods)
+	if len(active) != 2 || active[0].Name != "pending" || active[1].Name != "running" {
+		t.Fatalf("unexpected active pods %v", active)
+	}
+}
+
+func TestCronPodSelectorMatchesOnlyTheAppsPods(t *testing.T) {
+	clientset := fake.NewSimpleClientset(
+		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "mine", Namespace: "default", Labels: map[string]string{"app.kubernetes.io/part-of": "my-app", "dokku.com/cron-hash": "abc"}}},
+		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "other", Namespace: "default", Labels: map[string]string{"app.kubernetes.io/part-of": "other-app", "dokku.com/cron-hash": "abc"}}},
+	)
+
+	pods, err := clientset.CoreV1().Pods("default").List(context.Background(), metav1.ListOptions{LabelSelector: cronPodSelector("my-app", "abc")})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(pods.Items) != 1 || pods.Items[0].Name != "mine" {
+		t.Fatalf("unexpected pods %v", pods.Items)
+	}
+}

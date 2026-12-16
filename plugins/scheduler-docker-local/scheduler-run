@@ -30,45 +30,24 @@ trigger-scheduler-docker-local-scheduler-run() {
     return 1
   fi
 
-  local DOCKER_ARGS=$(: | plugn trigger docker-args-run "$APP" "$IMAGE_TAG")
+  local DOCKER_ARGS PROCESS_RUN_ARGS
+  DOCKER_ARGS=$(: | plugn trigger docker-args-run "$APP" "$IMAGE_TAG")
   [[ "$DOKKU_TRACE" ]] && DOCKER_ARGS+=" -e TRACE=true "
 
   local PROCESS_TYPE=run
-  local concurrency_policy="allow"
+  declare -a SAFE_ARGS=()
   if [[ -n "$DOKKU_CRON_ID" ]]; then
     PROCESS_TYPE=cron
-    DOCKER_ARGS+=" --label=com.dokku.cron-id=$DOKKU_CRON_ID"
-
-    if [[ -n "$DOKKU_CONCURRENCY_POLICY" ]]; then
-      concurrency_policy="$DOKKU_CONCURRENCY_POLICY"
-    fi
-    DOCKER_ARGS+=" --label=com.dokku.concurrency-policy=$concurrency_policy"
-
-    if [[ "$concurrency_policy" == "forbid" ]]; then
-      # check if there is a running docker container with the same com.dokku.cron-id label
-      local RUNNING_CONTAINERS="$("$DOCKER_BIN" container ls --filter "label=com.dokku.cron-id=$DOKKU_CRON_ID" --filter "status=running" --quiet || true)"
-      if [[ -n "$RUNNING_CONTAINERS" ]]; then
-        dokku_log_warn "$APP currently has a cron lock in place for $DOKKU_CRON_ID. Exiting..."
-        return 1
-      fi
-    fi
-
-    if [[ "$concurrency_policy" == "replace" ]]; then
-      local RUNNING_CONTAINERS="$("$DOCKER_BIN" container ls --filter "label=com.dokku.cron-id=$DOKKU_CRON_ID" --filter "status=running" --quiet || true)"
-      if [[ -n "$RUNNING_CONTAINERS" ]]; then
-        dokku_log_warn "Replacing running container for $DOKKU_CRON_ID"
-        "$DOCKER_BIN" container update --restart=no "$RUNNING_CONTAINERS" &>/dev/null || true
-        "$DOCKER_BIN" container stop "$RUNNING_CONTAINERS" >/dev/null && "$DOCKER_BIN" container kill "$RUNNING_CONTAINERS" &>/dev/null
-        plugn trigger scheduler-register-retired "$APP" "$RUNNING_CONTAINERS"
-      fi
-    fi
+    fn-scheduler-docker-local-cron-concurrency "$APP" "$DOKKU_CRON_ID" "${DOKKU_CONCURRENCY_POLICY:-allow}"
+    SAFE_ARGS+=("--label=com.dokku.cron-id=$DOKKU_CRON_ID" "--label=com.dokku.concurrency-policy=${DOKKU_CONCURRENCY_POLICY:-allow}")
   fi
 
   local DYNO_NUMBER="$RANDOM"
   local IMAGE_SOURCE_TYPE="dockerfile"
   is_image_herokuish_based "$IMAGE" "$APP" && IMAGE_SOURCE_TYPE="herokuish"
   is_image_cnb_based "$IMAGE" && IMAGE_SOURCE_TYPE="pack"
-  DOCKER_ARGS+=" $(: | plugn trigger docker-args-process-run "$APP" "$IMAGE_SOURCE_TYPE" "$IMAGE_TAG")"
+  PROCESS_RUN_ARGS=$(: | plugn trigger docker-args-process-run "$APP" "$IMAGE_SOURCE_TYPE" "$IMAGE_TAG")
+  DOCKER_ARGS+=" $PROCESS_RUN_ARGS"
   DOCKER_ARGS+=" -e DYNO=$PROCESS_TYPE.$DYNO_NUMBER --name $APP.$PROCESS_TYPE.$DYNO_NUMBER"
 
   if [[ "$DOKKU_RM_CONTAINER" ]]; then
@@ -79,17 +58,16 @@ trigger-scheduler-docker-local-scheduler-run() {
     DOCKER_ARGS+=" --tty"
   fi
   for env_pair in "${RUN_ENV[@]}"; do
-    DOCKER_ARGS+=" --env=$env_pair"
+    fn-scheduler-docker-local-run-env-is-valid "$env_pair" || dokku_log_fail "Invalid environment variable: names must start with a letter or underscore and contain only letters, digits and underscores"
+    SAFE_ARGS+=("--env=$env_pair")
   done
 
-  if [[ -n "$DOKKU_GLOBAL_FLAGS" ]]; then
-    read -ra flags <<<"$DOKKU_GLOBAL_FLAGS"
-    for flag in "${flags[@]}"; do
-      if [[ "$flag" =~ ^--label.* ]]; then
-        DOCKER_ARGS+=" $flag"
-      fi
-    done
-  fi
+  local label_flag label_flags
+  label_flags="$(fn-scheduler-docker-local-run-label-flags "$DOKKU_GLOBAL_FLAGS")" || return 1
+  while IFS= read -r label_flag; do
+    [[ -z "$label_flag" ]] && continue
+    SAFE_ARGS+=("$label_flag")
+  done <<<"$label_flags"
 
   local EXEC_CMD=""
   [[ "$IMAGE_SOURCE_TYPE" == "herokuish" ]] && EXEC_CMD="/exec"
@@ -106,7 +84,7 @@ trigger-scheduler-docker-local-scheduler-run() {
 
     if [[ -n "$PROC_CMD" ]]; then
       dokku_log_info1_quiet "Found '$POTENTIAL_PROCFILE_KEY' in Procfile, running that command"
-      DOCKER_ARGS+=" --label=com.dokku.process-type=$POTENTIAL_PROCFILE_KEY"
+      SAFE_ARGS+=("--label=com.dokku.process-type=$POTENTIAL_PROCFILE_KEY")
       fn-split-command "$PROC_CMD" >/dev/null
       local -a proc_array=()
       while IFS= read -r -d '' arg; do
@@ -126,17 +104,14 @@ trigger-scheduler-docker-local-scheduler-run() {
     DOCKER_ARGS+=" --label=com.dokku.active-deadline-seconds=$DOKKU_RUN_TTL_SECONDS"
   fi
 
-  # shellcheck disable=SC2124
-  DOCKER_ARGS+=" --label=com.dokku.container-type=$PROCESS_TYPE"
-  DOCKER_ARGS+=" --label=com.dokku.app-name=$APP"
-  # $DOKKU_GLOBAL_RUN_ARGS"
-  DOCKER_ARGS+=" $IMAGE"
-  DOCKER_ARGS+=" $EXEC_CMD"
-
   declare -a ARG_ARRAY=()
   while IFS= read -r -d '' arg; do
     ARG_ARRAY+=("$arg")
   done < <(fn-docker-args-split "$DOCKER_ARGS")
+
+  ARG_ARRAY+=("--label=dokku" "${SAFE_ARGS[@]}")
+  ARG_ARRAY+=("--label=com.dokku.container-type=$PROCESS_TYPE" "--label=com.dokku.app-name=$APP" "$IMAGE")
+  [[ -n "$EXEC_CMD" ]] && ARG_ARRAY+=("$EXEC_CMD")
 
   RUN_COMMAND=("$@")
   if [[ "${#RUN_COMMAND[@]}" -eq 0 ]]; then

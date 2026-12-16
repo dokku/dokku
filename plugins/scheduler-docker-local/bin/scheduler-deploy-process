@@ -25,7 +25,7 @@ fn-scheduler-deploy-process() {
       # Disable the container restart policy
       "$DOCKER_BIN" container update --restart=no "$cid" &>/dev/null || true
 
-      "$DOCKER_BIN" container stop $DOCKER_STOP_TIME_ARG "$cid" &>/dev/null
+      "$DOCKER_BIN" container stop ${DOCKER_STOP_TIME_ARG:+"$DOCKER_STOP_TIME_ARG"} "$cid" &>/dev/null
     done
   fi
 

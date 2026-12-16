@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/dokku/dokku/plugins/common"
 )
@@ -70,6 +71,18 @@ func (a *Attachment) Validate() error {
 		}
 	}
 	return nil
+}
+
+// ValidateForDockerLocal checks the fields a docker-local attachment renders
+// into a docker -v argument, in addition to the structural rules in Validate
+func (a *Attachment) ValidateForDockerLocal() error {
+	if err := a.Validate(); err != nil {
+		return err
+	}
+	if containsVolumeSeparator(a.ContainerPath) {
+		return fmt.Errorf("attachment container path %q must not contain whitespace, quotes, backslashes or colons", a.ContainerPath)
+	}
+	return ValidateVolumeOptions(a.VolumeOptions)
 }
 
 // EffectiveProcessType returns the process type an attachment is scoped to,
@@ -364,4 +377,46 @@ func AppsUsingEntry(entryName string) ([]string, error) {
 	}
 	sort.Strings(using)
 	return using, nil
+}
+
+// allowedVolumeOptions are the bind mount options docker accepts after the
+// container path of a -v argument
+var allowedVolumeOptions = map[string]bool{
+	"cached":     true,
+	"consistent": true,
+	"delegated":  true,
+	"nocopy":     true,
+	"private":    true,
+	"rprivate":   true,
+	"ro":         true,
+	"rshared":    true,
+	"rslave":     true,
+	"rw":         true,
+	"shared":     true,
+	"slave":      true,
+	"z":          true,
+	"Z":          true,
+}
+
+// ValidateVolumeOptions checks a comma-separated list of bind mount options
+func ValidateVolumeOptions(options string) error {
+	if options == "" {
+		return nil
+	}
+
+	for _, option := range strings.Split(options, ",") {
+		if !allowedVolumeOptions[option] {
+			return fmt.Errorf("volume option %q is not supported, must be one of cached, consistent, delegated, nocopy, private, rprivate, ro, rshared, rslave, rw, shared, slave, z or Z", option)
+		}
+	}
+
+	return nil
+}
+
+// containsVolumeSeparator reports whether a value holds a character that
+// separates arguments or fields of a docker -v argument
+func containsVolumeSeparator(value string) bool {
+	return strings.IndexFunc(value, func(r rune) bool {
+		return unicode.IsSpace(r) || r == '\'' || r == '"' || r == '\\' || r == ':'
+	}) != -1
 }

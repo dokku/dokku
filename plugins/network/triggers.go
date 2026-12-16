@@ -24,6 +24,9 @@ func TriggerDockerArgsProcess(stage string, appName string, imageSourceType stri
 
 	initialNetwork := reportComputedInitialNetwork(appName)
 	if initialNetwork != "" {
+		if !isValidNetworkName(initialNetwork) {
+			return fmt.Errorf("Invalid initial-network %q, set a valid network name with network:set %s initial-network", initialNetwork, appName)
+		}
 		fmt.Printf(" --network=%s ", initialNetwork)
 	}
 
@@ -111,7 +114,12 @@ func TriggerNetworkGetProperty(appName string, property string) error {
 		return fmt.Errorf("Invalid network property specified: %v", property)
 	}
 
-	fmt.Println(fn(appName))
+	value := fn(appName)
+	if property == "initial-network" && value != "" && !isValidNetworkName(value) {
+		return fmt.Errorf("Invalid initial-network %q, set a valid network name with network:set %s initial-network", value, appName)
+	}
+
+	fmt.Println(value)
 	return nil
 }
 

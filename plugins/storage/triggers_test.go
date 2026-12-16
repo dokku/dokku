@@ -48,17 +48,47 @@ func TestBuildDockerVFlagVolumeOptions(t *testing.T) {
 
 	entry := &Entry{HostPath: "/host"}
 
-	plain := buildDockerVFlag(entry, &Attachment{ContainerPath: "/container"})
+	plain, err := buildDockerVFlag(entry, &Attachment{ContainerPath: "/container"})
+	Expect(err).NotTo(HaveOccurred())
 	Expect(plain).To(Equal("-v /host:/container"))
 
-	opts := buildDockerVFlag(entry, &Attachment{ContainerPath: "/container", VolumeOptions: "Z"})
+	opts, err := buildDockerVFlag(entry, &Attachment{ContainerPath: "/container", VolumeOptions: "Z"})
+	Expect(err).NotTo(HaveOccurred())
 	Expect(opts).To(Equal("-v /host:/container:Z"))
 
-	ro := buildDockerVFlag(entry, &Attachment{ContainerPath: "/container", Readonly: true})
+	ro, err := buildDockerVFlag(entry, &Attachment{ContainerPath: "/container", Readonly: true})
+	Expect(err).NotTo(HaveOccurred())
 	Expect(ro).To(Equal("-v /host:/container:ro"))
 
-	roOpts := buildDockerVFlag(entry, &Attachment{ContainerPath: "/container", Readonly: true, VolumeOptions: "noexec,nosuid"})
-	Expect(roOpts).To(Equal("-v /host:/container:ro,noexec,nosuid"))
+	roOpts, err := buildDockerVFlag(entry, &Attachment{ContainerPath: "/container", Readonly: true, VolumeOptions: "z,rslave"})
+	Expect(err).NotTo(HaveOccurred())
+	Expect(roOpts).To(Equal("-v /host:/container:ro,z,rslave"))
+}
+
+// TestBuildDockerVFlagRefusesStoredValuesThatSplit covers attachments and
+// entries stored before their values were validated
+func TestBuildDockerVFlagRefusesStoredValuesThatSplit(t *testing.T) {
+	RegisterTestingT(t)
+
+	cases := []struct {
+		name       string
+		entry      *Entry
+		attachment *Attachment
+	}{
+		{"container path with a space", &Entry{HostPath: "/host"}, &Attachment{ContainerPath: "/data --privileged"}},
+		{"container path with a quote", &Entry{HostPath: "/host"}, &Attachment{ContainerPath: "/data'x"}},
+		{"container path with a colon", &Entry{HostPath: "/host"}, &Attachment{ContainerPath: "/data:/other"}},
+		{"volume options with a space", &Entry{HostPath: "/host"}, &Attachment{ContainerPath: "/data", VolumeOptions: "z --privileged"}},
+		{"unknown volume option", &Entry{HostPath: "/host"}, &Attachment{ContainerPath: "/data", VolumeOptions: "exec"}},
+		{"host path with a space", &Entry{HostPath: "/host --privileged"}, &Attachment{ContainerPath: "/data"}},
+		{"host path with a backslash", &Entry{HostPath: "/host\\ x"}, &Attachment{ContainerPath: "/data"}},
+	}
+
+	for _, tc := range cases {
+		flag, err := buildDockerVFlag(tc.entry, tc.attachment)
+		Expect(err).To(HaveOccurred(), tc.name)
+		Expect(flag).To(BeEmpty(), tc.name)
+	}
 }
 
 func TestBuildDockerVFlagRewritesLibHostRoot(t *testing.T) {
@@ -68,7 +98,8 @@ func TestBuildDockerVFlagRewritesLibHostRoot(t *testing.T) {
 	t.Setenv("DOKKU_LIB_HOST_ROOT", "/host/var/lib/dokku")
 
 	entry := &Entry{HostPath: "/var/lib/dokku/data/storage/demo"}
-	flag := buildDockerVFlag(entry, &Attachment{ContainerPath: "/app/data"})
+	flag, err := buildDockerVFlag(entry, &Attachment{ContainerPath: "/app/data"})
+	Expect(err).NotTo(HaveOccurred())
 	Expect(flag).To(Equal("-v /host/var/lib/dokku/data/storage/demo:/app/data"))
 }
 

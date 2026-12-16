@@ -100,7 +100,7 @@ fn-scheduler-docker-local-retire-container() {
   fi
 
   DOKKU_DOCKER_STOP_TIMEOUT="$(plugn trigger ps-get-property "$APP" stop-timeout-seconds || true)"
-  [[ $DOKKU_DOCKER_STOP_TIMEOUT ]] && DOCKER_STOP_TIME_ARG="--time=${DOKKU_DOCKER_STOP_TIMEOUT}"
+  is_number "$DOKKU_DOCKER_STOP_TIMEOUT" && DOCKER_STOP_TIME_ARG="--time=${DOKKU_DOCKER_STOP_TIMEOUT}"
 
   if [[ "$STATE" == "restarting" ]]; then
     "$DOCKER_BIN" container update --restart=no "$CID" &>/dev/null
@@ -110,7 +110,7 @@ fn-scheduler-docker-local-retire-container() {
     # Attempt to stop, if that fails, then force a kill as docker seems
     # to not send SIGKILL as the docs would indicate. If that fails, move
     # on to the next.
-    "$DOCKER_BIN" container stop $DOCKER_STOP_TIME_ARG "$CID" \
+    "$DOCKER_BIN" container stop ${DOCKER_STOP_TIME_ARG:+"$DOCKER_STOP_TIME_ARG"} "$CID" \
       || "$DOCKER_BIN" container kill "$CID" \
       || dokku_log_warn "Unable to kill container ${CID}"
   fi
@@ -348,4 +348,86 @@ fn-scheduler-docker-local-start-app-container() {
   set -- "${DOCKER_ARGS[@]}"
 
   fn-config-run-with-app-env "$APP" true "$DOCKER_BIN" container create "$@"
+}
+
+fn-scheduler-docker-local-run-env-is-valid() {
+  declare desc="checks that a run env pair is KEY or KEY=value with a valid key"
+  declare ENV_PAIR="$1"
+  local key="${ENV_PAIR%%=*}"
+
+  [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]
+}
+
+fn-scheduler-docker-local-label-key-is-reserved() {
+  declare desc="checks if a label key is reserved for dokku's own use"
+  declare KEY="$1"
+
+  [[ "$KEY" == "dokku" ]] || [[ "$KEY" == com.dokku.* ]] || [[ "$KEY" == org.label-schema.* ]]
+}
+
+fn-scheduler-docker-local-run-label-flags() {
+  declare desc="prints the --label flags from the newline-separated leading global flags, one per line"
+  declare GLOBAL_FLAGS="$1"
+  local flag key
+  local -a flags=()
+
+  [[ -z "$GLOBAL_FLAGS" ]] && return
+  mapfile -t flags <<<"$GLOBAL_FLAGS"
+  for flag in "${flags[@]}"; do
+    [[ "$flag" == --label* ]] || continue
+    if [[ "$flag" != --label=* ]]; then
+      dokku_log_fail "Invalid flag $flag: container labels must be specified as --label=KEY=VALUE"
+    fi
+
+    key="${flag#--label=}"
+    key="${key%%=*}"
+    if [[ -z "$key" ]] || [[ ! "$key" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]]; then
+      dokku_log_fail "Invalid label key in $flag"
+    fi
+
+    if fn-scheduler-docker-local-label-key-is-reserved "$key"; then
+      dokku_log_fail "Invalid label key $key: labels starting with com.dokku. or org.label-schema. are reserved"
+    fi
+
+    echo "$flag"
+  done
+}
+
+fn-scheduler-docker-local-cron-concurrency() {
+  declare desc="applies the concurrency policy of a cron task to the app's running containers for that task"
+  declare APP="$1" CRON_ID="$2" CONCURRENCY_POLICY="$3"
+  local cid
+  local -a running_containers=()
+
+  if [[ ! "$CRON_ID" =~ ^[0-9a-z]+$ ]]; then
+    dokku_log_fail "Invalid cron id $CRON_ID"
+  fi
+
+  case "$CONCURRENCY_POLICY" in
+    allow)
+      return
+      ;;
+    forbid | replace) ;;
+    *)
+      dokku_log_fail "Invalid concurrency policy $CONCURRENCY_POLICY: must be one of allow, forbid or replace"
+      ;;
+  esac
+
+  while IFS= read -r cid; do
+    [[ -n "$cid" ]] && running_containers+=("$cid")
+  done < <("$DOCKER_BIN" container ls --filter "label=com.dokku.app-name=$APP" --filter "label=com.dokku.cron-id=$CRON_ID" --filter "status=running" --quiet || true)
+
+  [[ "${#running_containers[@]}" -eq 0 ]] && return
+
+  if [[ "$CONCURRENCY_POLICY" == "forbid" ]]; then
+    dokku_log_warn "$APP currently has a cron lock in place for $CRON_ID. Exiting..."
+    return 1
+  fi
+
+  dokku_log_warn "Replacing running container for $CRON_ID"
+  for cid in "${running_containers[@]}"; do
+    "$DOCKER_BIN" container update --restart=no "$cid" &>/dev/null || true
+    "$DOCKER_BIN" container stop "$cid" >/dev/null && "$DOCKER_BIN" container kill "$cid" &>/dev/null || true
+    plugn trigger scheduler-register-retired "$APP" "$cid"
+  done
 }

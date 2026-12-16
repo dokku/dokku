@@ -224,6 +224,18 @@ func TestEntryValidateHostPathControlCharacters(t *testing.T) {
 	Expect(dockerLocal.Validate()).To(HaveOccurred())
 }
 
+func TestEntryValidateDockerLocalHostPathSeparators(t *testing.T) {
+	RegisterTestingT(t)
+
+	for _, hostPath := range []string{"/data/foo --privileged -v /", "/data/foo'", "/data/foo\"", "/data/foo\\bar", "/data/foo:/x"} {
+		entry := &Entry{Name: "foo", Scheduler: SchedulerDockerLocal, HostPath: hostPath}
+		Expect(entry.Validate()).To(HaveOccurred(), hostPath)
+	}
+
+	entry := &Entry{Name: "foo", Scheduler: SchedulerDockerLocal, HostPath: "/data/foo-bar_1.2"}
+	Expect(entry.Validate()).To(Succeed())
+}
+
 func TestEntryValidateScheduler(t *testing.T) {
 	RegisterTestingT(t)
 

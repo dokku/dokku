@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -220,4 +221,12 @@ func getNetworks() (map[string]DockerNetwork, error) {
 	}
 
 	return networks, nil
+}
+
+// networkNameRegexp matches the docker network name format
+var networkNameRegexp = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+
+// isValidNetworkName reports whether a value is a valid docker network name
+func isValidNetworkName(networkName string) bool {
+	return len(networkName) <= 128 && networkNameRegexp.MatchString(networkName)
 }

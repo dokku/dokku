@@ -9,21 +9,11 @@ fn-run() {
   shift 1
 
   declare APP=""
-  local CRON_ID CONCURRENCY_POLICY="allow" DOKKU_RUN_TTL_SECONDS="86400"
+  local DOKKU_RUN_TTL_SECONDS="86400"
   declare -a RUN_ENV
   RUN_ENV=()
   while [[ $# -gt 0 ]]; do
     case $1 in
-      --cron-id=*)
-        local arg=$(printf "%s" "$1" | sed -E 's/(^--cron-id=)//g')
-        CRON_ID="$arg"
-        shift
-        ;;
-      --concurrency-policy=*)
-        local arg=$(printf "%s" "$1" | sed -E 's/(^--concurrency-policy=)//g')
-        CONCURRENCY_POLICY="$arg"
-        shift
-        ;;
       --no-tty)
         export DOKKU_DISABLE_TTY=true
         shift
@@ -31,22 +21,6 @@ fn-run() {
       --force-tty)
         export DOKKU_FORCE_TTY=true
         shift
-        ;;
-      --cron-id)
-        if [[ ! $2 ]]; then
-          dokku_log_warn "expected $1 to have an argument"
-          break
-        fi
-        CRON_ID="$2"
-        shift 2
-        ;;
-      --concurrency-policy)
-        if [[ ! $2 ]]; then
-          dokku_log_warn "expected $1 to have an argument"
-          break
-        fi
-        CONCURRENCY_POLICY="$2"
-        shift 2
         ;;
       -e=* | --env=*)
         local arg=$(printf "%s" "$1" | sed -E 's/(^-e=)|(^--env=)//g')
@@ -73,6 +47,9 @@ fn-run() {
         fi
         DOKKU_RUN_TTL_SECONDS="$2"
         shift 2
+        ;;
+      --*)
+        dokku_log_fail "Unknown flag $1"
         ;;
       *)
         APP="$1"
@@ -101,7 +78,7 @@ fn-run() {
   verify_app_name "$APP"
 
   local DOKKU_SCHEDULER=$(get_app_scheduler "$APP")
-  DOKKU_CRON_ID="$CRON_ID" DOKKU_CONCURRENCY_POLICY="$CONCURRENCY_POLICY" DOKKU_RUN_TTL_SECONDS="$DOKKU_RUN_TTL_SECONDS" plugn trigger scheduler-run "$DOKKU_SCHEDULER" "$APP" "${#RUN_ENV[@]}" "${RUN_ENV[@]}" -- "$@"
+  DOKKU_CRON_ID="" DOKKU_CONCURRENCY_POLICY="" DOKKU_RUN_TTL_SECONDS="$DOKKU_RUN_TTL_SECONDS" plugn trigger scheduler-run "$DOKKU_SCHEDULER" "$APP" "${#RUN_ENV[@]}" "${RUN_ENV[@]}" -- "$@"
 }
 
 cmd-run() {

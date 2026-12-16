@@ -7,7 +7,7 @@ source "$PLUGIN_AVAILABLE_PATH/config/functions"
 fn-stop-container() {
   declare APP="$1" CID="$2"
   "$DOCKER_BIN" container update --restart=no "$CID" &>/dev/null || true
-  "$DOCKER_BIN" container stop $DOCKER_STOP_TIME_ARG "$CID" &>/dev/null || true
+  "$DOCKER_BIN" container stop ${DOCKER_STOP_TIME_ARG:+"$DOCKER_STOP_TIME_ARG"} "$CID" &>/dev/null || true
 }
 
 trigger-scheduler-docker-local-scheduler-stop() {
@@ -22,7 +22,7 @@ trigger-scheduler-docker-local-scheduler-stop() {
   local DOKKU_APP_RUNNING_CONTAINER_IDS=$(get_app_running_container_ids "$APP" 2>/dev/null)
   local DOKKU_DOCKER_STOP_TIMEOUT="$(plugn trigger ps-get-property "$APP" stop-timeout-seconds || true)"
 
-  [[ -n "$DOKKU_DOCKER_STOP_TIMEOUT" ]] && DOCKER_STOP_TIME_ARG="-t=${DOKKU_DOCKER_STOP_TIMEOUT}"
+  is_number "$DOKKU_DOCKER_STOP_TIMEOUT" && DOCKER_STOP_TIME_ARG="-t=${DOKKU_DOCKER_STOP_TIMEOUT}"
 
   if [[ -n "$DOKKU_APP_RUNNING_CONTAINER_IDS" ]]; then
     for CID in $DOKKU_APP_RUNNING_CONTAINER_IDS; do

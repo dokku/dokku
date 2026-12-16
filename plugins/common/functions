@@ -655,7 +655,8 @@ parse_args() {
   local next_index=1
   local skip=false
   local args=("$@")
-  local flags
+  local -a flags=()
+  local leading=true
 
   for arg in "$@"; do
     if [[ "$skip" == "true" ]]; then
@@ -663,6 +664,8 @@ parse_args() {
       skip=false
       continue
     fi
+
+    [[ "$arg" =~ ^--.* ]] || leading=false
 
     case "$arg" in
       --quiet)
@@ -680,20 +683,19 @@ parse_args() {
         ;;
     esac
 
-    if [[ "$skip" == "true" ]]; then
-      flags="${flags} ${arg}"
+    if [[ "$leading" != "true" ]]; then
+      :
     elif [[ "$arg" == "--app" ]]; then
-      flags="${flags} ${arg}=${args[$next_index]}"
-    elif [[ "$arg" =~ ^--.* ]]; then
-      flags="${flags} ${arg}"
+      flags+=("${arg}=${args[$next_index]}")
+    else
+      flags+=("$arg")
     fi
 
     next_index=$((next_index + 1))
   done
 
-  if [[ -z "$DOKKU_GLOBAL_FLAGS" ]]; then
-    export DOKKU_GLOBAL_FLAGS="$(echo -e "${flags}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-  fi
+  export DOKKU_GLOBAL_FLAGS=""
+  [[ "${#flags[@]}" -gt 0 ]] && DOKKU_GLOBAL_FLAGS="$(printf "%s\n" "${flags[@]}")"
 
   return 0
 }

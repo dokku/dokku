@@ -102,3 +102,59 @@ teardown() {
   assert_failure
   assert_output_contains "App missing-app does not exist"
 }
+
+@test "(ps:set) restart-policy and stop-timeout-seconds formats" {
+  run /bin/bash -c "dokku ps:set $TEST_APP restart-policy 'on-failure:1 --privileged'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid restart-policy"
+
+  run /bin/bash -c "dokku ps:set $TEST_APP restart-policy on-failure:0"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "dokku ps:set $TEST_APP restart-policy on-failure:5"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku ps:set $TEST_APP stop-timeout-seconds '5 other.web.1'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid stop-timeout-seconds"
+
+  run /bin/bash -c "dokku ps:set --global stop-timeout-seconds abc"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "dokku ps:set $TEST_APP stop-timeout-seconds 45"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+}
+
+@test "(ps) [stored-values] invalid stored values are not passed to docker" {
+  run /bin/bash -c "dokku ps:set $TEST_APP restart-policy always && dokku ps:set $TEST_APP stop-timeout-seconds 5"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  printf '%s' 'on-failure:1 --privileged' >"/var/lib/dokku/config/ps/$TEST_APP/restart-policy"
+  printf '%s' '5 other.web.1' >"/var/lib/dokku/config/ps/$TEST_APP/stop-timeout-seconds"
+
+  run_plugn_trigger docker-args-process-deploy "$TEST_APP" herokuish latest web 1
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid restart-policy"
+
+  run_plugn_trigger ps-get-property "$TEST_APP" stop-timeout-seconds
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid stop-timeout-seconds"
+}

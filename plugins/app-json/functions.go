@@ -404,9 +404,10 @@ func waitForExecution(containerID string) bool {
 func createdContainerID(appName string, dockerArgs []string, image string, command []string, phase string) (string, error) {
 	runLabelArgs := fmt.Sprintf("--label=com.dokku.app-name=%s", appName)
 
-	arguments := strings.Split(common.MustGetEnv("DOKKU_GLOBAL_RUN_ARGS"), " ")
+	arguments := append([]string{}, dockerArgs...)
+	arguments = append(arguments, "--label=dokku")
+	arguments = append(arguments, strings.Split(common.MustGetEnv("DOKKU_GLOBAL_RUN_ARGS"), " ")...)
 	arguments = append(arguments, runLabelArgs)
-	arguments = append(arguments, dockerArgs...)
 
 	arguments = append([]string{"container", "create"}, arguments...)
 	arguments = append(arguments, image)

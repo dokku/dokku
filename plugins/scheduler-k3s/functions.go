@@ -3979,6 +3979,23 @@ func cronIDLabelValue(cronID string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// cronPodSelector returns the label selector matching an app's pods for a cron task
+func cronPodSelector(appName string, cronHash string) string {
+	return fmt.Sprintf("app.kubernetes.io/part-of=%s,dokku.com/cron-hash=%s", appName, cronHash)
+}
+
+// activePods returns the pods that are pending or running
+func activePods(pods []corev1.Pod) []corev1.Pod {
+	active := []corev1.Pod{}
+	for _, pod := range pods {
+		if pod.Status.Phase == corev1.PodPending || pod.Status.Phase == corev1.PodRunning {
+			active = append(active, pod)
+		}
+	}
+
+	return active
+}
+
 // parseMemoryQuantity parses a docker-compatible memory value into a binary memory quantity
 func parseMemoryQuantity(input string) (string, error) {
 	bytes, err := common.ParseMemoryBytes(input)

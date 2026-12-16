@@ -59,7 +59,10 @@ trigger-scheduler-docker-local-scheduler-deploy() {
 
   DOKKU_NETWORK_BIND_ALL="$(plugn trigger network-get-property "$APP" bind-all-interfaces)"
   DOKKU_DOCKER_STOP_TIMEOUT="$(plugn trigger ps-get-property "$APP" stop-timeout-seconds)"
-  [[ $DOKKU_DOCKER_STOP_TIMEOUT ]] && DOCKER_STOP_TIME_ARG="-t=${DOKKU_DOCKER_STOP_TIMEOUT}"
+  if [[ -n "$DOKKU_DOCKER_STOP_TIMEOUT" ]]; then
+    is_number "$DOKKU_DOCKER_STOP_TIMEOUT" || dokku_log_fail "Invalid stop-timeout-seconds value, set an integer number of seconds with ps:set $APP stop-timeout-seconds"
+    DOCKER_STOP_TIME_ARG="-t=${DOKKU_DOCKER_STOP_TIMEOUT}"
+  fi
 
   DOKKU_START_CMD="$(fn-plugin-property-get-default "ps" "$APP" "start-cmd" "")"
 
@@ -131,7 +134,7 @@ trigger-scheduler-docker-local-scheduler-deploy() {
         # Attempt to stop, if that fails, then force a kill as docker seems
         # to not send SIGKILL as the docs would indicate. If that fails, move
         # on to the next.
-        "$DOCKER_BIN" container stop $DOCKER_STOP_TIME_ARG "$oldid" \
+        "$DOCKER_BIN" container stop ${DOCKER_STOP_TIME_ARG:+"$DOCKER_STOP_TIME_ARG"} "$oldid" \
           || "$DOCKER_BIN" container kill "$oldid" \
           || plugn trigger retire-container-failed "$APP" "$oldid" # plugin trigger for event logging
       done

@@ -73,8 +73,7 @@ func TriggerDockerArgs(phase, appName, imageSourceType, processType string) erro
 		return err
 	}
 
-	emitFilteredOptions(phase, imageSourceType, options)
-	return nil
+	return emitFilteredOptions(appName, phase, imageSourceType, options)
 }
 
 // TriggerDockerArgsProcessDeploy implements docker-args-process-deploy. It
@@ -101,19 +100,22 @@ func TriggerDockerArgsProcessDeploy(appName, imageSourceType, processType string
 		return err
 	}
 
-	emitFilteredOptions("deploy", imageSourceType, options)
-	return nil
+	return emitFilteredOptions(appName, "deploy", imageSourceType, options)
 }
 
 // emitFilteredOptions writes filtered docker options to stdout, prefixed with
 // a single space so concatenation with prior output stays well-formed. It
 // reproduces the filtering historically performed by the bash docker-args-*
 // triggers.
-func emitFilteredOptions(phase, imageSourceType string, options []string) {
+func emitFilteredOptions(appName, phase, imageSourceType string, options []string) error {
 	for _, option := range options {
 		option = strings.TrimSpace(option)
 		if option == "" || strings.HasPrefix(option, "#") {
 			continue
+		}
+
+		if err := validateOptionLabels(option); err != nil {
+			return fmt.Errorf("%w, remove the option with docker-options:remove %s %s", err, appName, phase)
 		}
 
 		if strings.HasPrefix(option, "--restart") {
@@ -136,6 +138,8 @@ func emitFilteredOptions(phase, imageSourceType string, options []string) {
 
 		fmt.Printf(" %s", option)
 	}
+
+	return nil
 }
 
 func hasAnyPrefix(s string, prefixes ...string) bool {

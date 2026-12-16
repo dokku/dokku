@@ -67,7 +67,7 @@ dokku storage:list node-js-app --format json
 ]
 ```
 
-Each entry mirrors the underlying attachment. `readonly` (boolean) and `volume_options` (string) reflect `Attachment.Readonly` and `Attachment.VolumeOptions` directly and are only present when set, so external tooling can drift-detect attachments against the raw attachment fields. For example, a mount created with `--volume-options noexec,nosuid --volume-readonly` renders as:
+Each entry mirrors the underlying attachment. `readonly` (boolean) and `volume_options` (string) reflect `Attachment.Readonly` and `Attachment.VolumeOptions` directly and are only present when set, so external tooling can drift-detect attachments against the raw attachment fields. For example, a mount created with `--volume-options z,rslave --volume-readonly` renders as:
 
 ```
 [
@@ -76,7 +76,7 @@ Each entry mirrors the underlying attachment. `readonly` (boolean) and `volume_o
     "host_path": "/var/lib/dokku/data/storage/node-js-data",
     "container_path": "/app/storage",
     "readonly": true,
-    "volume_options": "noexec,nosuid"
+    "volume_options": "z,rslave"
   }
 ]
 ```
@@ -253,14 +253,14 @@ In the first example, Dokku will then mount the shared contents of `/var/lib/dok
 
 > If the `/storage` path within the container had pre-existing content, the container files will be over-written. This may be an issue for users that create assets at build time but then mount a directory at the same place during runtime. Files are not merged.
 
-For named storage entries, additional Docker mount options can be passed via `--volume-options`. The value is a comma-separated mount-options string stored verbatim on the attachment and rendered into the `-v` flag at deploy time. This is useful for SELinux labels (`Z`, `z`) or hardening flags (`noexec,nosuid`):
+For named storage entries, additional Docker mount options can be passed via `--volume-options`. The value is a comma-separated list of Docker bind mount options stored on the attachment and rendered into the `-v` flag at deploy time. Each option must be one of `cached`, `consistent`, `delegated`, `nocopy`, `private`, `rprivate`, `ro`, `rshared`, `rslave`, `rw`, `shared`, `slave`, `z` or `Z`. This is useful for SELinux labels (`Z`, `z`) or mount propagation (`rslave`):
 
 ```shell
 dokku storage:create node-js-data
 dokku storage:mount node-js-app node-js-data --container-dir /app/storage --volume-options Z
 ```
 
-When combined with `--volume-readonly`, the rendered options become `ro,<volume-options>` - for example, `--volume-options noexec,nosuid --volume-readonly` renders as `:ro,noexec,nosuid`.
+When combined with `--volume-readonly`, the rendered options become `ro,<volume-options>` - for example, `--volume-options z,rslave --volume-readonly` renders as `:ro,z,rslave`.
 
 Re-running `storage:mount` against a named entry with the same `--container-dir` and `--process-type` updates the existing attachment's mount-time attributes (`--phase`, `--volume-subpath`, `--volume-readonly`, `--volume-chown`, `--volume-options`) in place rather than appending a duplicate. This is the idempotent equivalent of `storage:set` for entries, and lets declarative tooling change a mount-time attribute without an unmount-then-remount dance that would briefly drop the volume from `storage:report`. Mount-time fields are rewritten wholesale, not merged - omitting a flag on a re-mount clears any previously-set value. The legacy `host:container[:opts]` form still rejects duplicates with `Mount path already exists.`.
 
@@ -320,7 +320,7 @@ Anything previously mounted and not named in the call is unmounted. Each pair ta
 ```shell
 dokku storage:mount --replace node-js-app \
   node-js-data:/app/storage:ro,Z,volume-subpath=uploads,volume-chown=herokuish \
-  node-js-cache:/cache:phase=deploy,phase=run,noexec
+  node-js-cache:/cache:phase=deploy,phase=run,z
 ```
 
 | Token | Meaning |

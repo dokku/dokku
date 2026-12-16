@@ -385,3 +385,34 @@ func TestGetProcfileCommand(t *testing.T) {
 		})
 	}
 }
+
+func TestValidatePropertyValue(t *testing.T) {
+	valid := map[string][]string{
+		"restart-policy":       {"no", "always", "unless-stopped", "on-failure", "on-failure:1", "on-failure:10"},
+		"stop-timeout-seconds": {"0", "5", "30", "600"},
+	}
+	invalid := map[string][]string{
+		"restart-policy":       {"", "sometimes", "on-failure:", "on-failure:0", "on-failure:-1", "on-failure:1 --privileged", "on-failure:x", "always --privileged"},
+		"stop-timeout-seconds": {"", "-1", "1.5", "5 other.web.1", "5 --signal=KILL", "ten", "9999999999"},
+	}
+
+	for property, values := range valid {
+		for _, value := range values {
+			if err := validatePropertyValue(property, value); err != nil {
+				t.Fatalf("expected %s=%q to be accepted: %v", property, value, err)
+			}
+		}
+	}
+
+	for property, values := range invalid {
+		for _, value := range values {
+			if err := validatePropertyValue(property, value); err == nil {
+				t.Fatalf("expected %s=%q to be refused", property, value)
+			}
+		}
+	}
+
+	if err := validatePropertyValue("procfile-path", "a b"); err != nil {
+		t.Fatalf("expected other properties to be left to their own checks: %v", err)
+	}
+}

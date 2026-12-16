@@ -1080,27 +1080,30 @@ func TriggerSchedulerRun(scheduler string, appName string, envCount int, args []
 		labels["dokku.com/cron-hash"] = cronHash
 		annotations["dokku.com/cron-hash"] = cronHash
 		annotations["dokku.com/cron-id"] = cronID
-		concurrencyPolicy := strings.ToUpper(os.Getenv("DOKKU_CONCURRENCY_POLICY"))
+		concurrencyPolicy := strings.ToLower(os.Getenv("DOKKU_CONCURRENCY_POLICY"))
 		switch concurrencyPolicy {
+		case "", "allow":
 		case "forbid":
 			pods, err := clientset.ListPods(context.Background(), ListPodsInput{
 				Namespace:     namespace,
-				LabelSelector: fmt.Sprintf("dokku.com/cron-hash=%s", cronHash),
+				LabelSelector: cronPodSelector(appName, cronHash),
 			})
 			if err != nil {
 				return fmt.Errorf("Error listing pods: %w", err)
 			}
-			if len(pods) > 0 {
+			if len(activePods(pods)) > 0 {
 				return fmt.Errorf("There is a running pod with the same dokku.com/cron-hash label")
 			}
 		case "replace":
 			err := clientset.DeletePod(context.Background(), DeletePodInput{
 				Namespace:     namespace,
-				LabelSelector: fmt.Sprintf("dokku.com/cron-hash=%s", cronHash),
+				LabelSelector: cronPodSelector(appName, cronHash),
 			})
 			if err != nil {
 				return fmt.Errorf("Error deleting pod: %w", err)
 			}
+		default:
+			return fmt.Errorf("Invalid concurrency policy %q: must be one of allow, forbid or replace", concurrencyPolicy)
 		}
 	}
 
