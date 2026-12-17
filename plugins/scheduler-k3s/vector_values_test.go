@@ -206,3 +206,58 @@ func TestUpdateVectorValuesInvalidCustomConfig(t *testing.T) {
 		t.Fatal("updateVectorValues() expected an error for missing customConfig")
 	}
 }
+
+// TestUpdateVectorValuesSkipsUnparseableSinks covers stored global values the
+// DSN parser refuses: each is skipped and the other still applies
+func TestUpdateVectorValuesSkipsUnparseableSinks(t *testing.T) {
+	bad := "http://?a=1&a=2"
+	good := "console://?encoding[codec]=json"
+
+	t.Run("bad sink, good cron sink", func(t *testing.T) {
+		updated, err := updateVectorValues(setupVectorValuesTest(t, bad, good))
+		if err != nil {
+			t.Fatalf("updateVectorValues() error = %v", err)
+		}
+		sinks := vectorSinks(t, updated)
+		if _, ok := sinks[kubernetesGlobalSink]; ok {
+			t.Error("the unparseable vector-sink should be skipped")
+		}
+		if _, ok := sinks[kubernetesDefaultSink]; !ok {
+			t.Error("default_global_sink should remain when vector-sink is skipped")
+		}
+		if _, ok := sinks[kubernetesCronSink]; !ok {
+			t.Error("the cron sink should still apply")
+		}
+	})
+
+	t.Run("good sink, bad cron sink", func(t *testing.T) {
+		updated, err := updateVectorValues(setupVectorValuesTest(t, good, bad))
+		if err != nil {
+			t.Fatalf("updateVectorValues() error = %v", err)
+		}
+		sinks := vectorSinks(t, updated)
+		if _, ok := sinks[kubernetesCronSink]; ok {
+			t.Error("the unparseable vector-cron-sink should be skipped")
+		}
+		if got := sinkInput(t, sinks, kubernetesGlobalSink); got != kubernetesLogsTransform {
+			t.Errorf("global sink input = %v, want %v", got, kubernetesLogsTransform)
+		}
+	})
+
+	t.Run("both bad", func(t *testing.T) {
+		updated, err := updateVectorValues(setupVectorValuesTest(t, bad, bad))
+		if err != nil {
+			t.Fatalf("updateVectorValues() error = %v", err)
+		}
+		sinks := vectorSinks(t, updated)
+		if _, ok := sinks[kubernetesGlobalSink]; ok {
+			t.Error("the unparseable vector-sink should be skipped")
+		}
+		if _, ok := sinks[kubernetesCronSink]; ok {
+			t.Error("the unparseable vector-cron-sink should be skipped")
+		}
+		if _, ok := sinks[kubernetesDefaultSink]; !ok {
+			t.Error("default_global_sink should remain")
+		}
+	})
+}

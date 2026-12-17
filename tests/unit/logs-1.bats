@@ -331,7 +331,7 @@ teardown() {
   assert_success
   assert_output "https://loggerservice.com:1234/?token=abc1234&type=vector&key=value+value2"
 
-  run /bin/bash -c "dokku logs:set $TEST_APP vector-sink 'aws_cloudwatch_logs://?create_missing_group=true&create_missing_stream=true&group_name=groupname&encoding[codec]=json&region=sa-east-1&stream_name={{ host }}&auth[access_key_id]=KSDSIDJSAJD&auth[secret_access_key]=2932JSDJ%252BKSDSDJ'"
+  run /bin/bash -c "dokku logs:set $TEST_APP vector-sink 'aws_cloudwatch_logs://?create_missing_group=true&create_missing_stream=true&group_name=groupname&encoding[codec]=json&region=sa-east-1&stream_name={{ host }}&auth[access_key_id]=KSDSIDJSAJD&auth[secret_access_key]=2932JSDJ%2BKSDSDJ'"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -342,7 +342,7 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output "aws_cloudwatch_logs://?create_missing_group=true&create_missing_stream=true&group_name=groupname&encoding[codec]=json&region=sa-east-1&stream_name={{ host }}&auth[access_key_id]=KSDSIDJSAJD&auth[secret_access_key]=2932JSDJ%252BKSDSDJ"
+  assert_output "aws_cloudwatch_logs://?create_missing_group=true&create_missing_stream=true&group_name=groupname&encoding[codec]=json&region=sa-east-1&stream_name={{ host }}&auth[access_key_id]=KSDSIDJSAJD&auth[secret_access_key]=2932JSDJ%2BKSDSDJ"
 
   run /bin/bash -c "jq -r '.sinks[\"docker-sink:$TEST_APP\"].auth.secret_access_key' /var/lib/dokku/data/logs/vector.json"
   echo "output: $output"
@@ -1054,6 +1054,113 @@ teardown() {
   assert_failure
 
   TEST_APP="$RENAMED_APP"
+}
+
+@test "(logs:set) app vector-sink options" {
+  run create_app
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku logs:set $TEST_APP vector-sink 'file://?path=/tmp/x.log'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "file sink path must be within /var/log/dokku/apps/$TEST_APP/"
+
+  run /bin/bash -c "dokku logs:set $TEST_APP vector-sink 'socket://?mode=unix&path=/tmp/none.sock'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "socket sink mode must be tcp or udp"
+
+  run /bin/bash -c "dokku logs:set $TEST_APP vector-sink 'file://?path=/var/log/dokku/apps/$TEST_APP/cron-{{ dokku_cron_id }}.log'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "file sink path may not use template fields in vector-sink"
+
+  run /bin/bash -c "dokku logs:set --global vector-sink 'file://?path=/tmp/x.log'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku logs:set --global vector-sink 'socket://?mode=unix&path=/tmp/none.sock'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku logs:set --global vector-sink 'file://?path=/var/log/dokku/apps/$TEST_APP/cron-{{ dokku_cron_id }}.log'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku logs:set --global vector-sink"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku logs:set $TEST_APP vector-sink 'file://?path=/var/log/dokku/apps/$TEST_APP/app.log'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+}
+
+@test "(logs) vector.json skips a refused stored app sink" {
+  run create_app
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "mkdir -p /var/lib/dokku/config/logs/$TEST_APP && echo 'file://?path=/tmp/refused-sink.log' > /var/lib/dokku/config/logs/$TEST_APP/vector-sink && chown -R dokku:dokku /var/lib/dokku/config/logs/$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku logs:set --global vector-sink 'console://?encoding[codec]=json' 2>&1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "Skipping vector-sink for $TEST_APP"
+  assert_output_not_contains "refused-sink"
+
+  run /bin/bash -c "jq -r '.sinks[\"docker-sink:$TEST_APP\"]' /var/lib/dokku/data/logs/vector.json"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "null"
+}
+
+@test "(logs) vector.json follows a renamed app file sink" {
+  local RENAMED_APP="${TEST_APP}-renamed"
+
+  run create_app
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku logs:set $TEST_APP vector-sink 'file://?path=/var/log/dokku/apps/$TEST_APP/app.log'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku apps:rename --skip-deploy $TEST_APP $RENAMED_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  TEST_APP="$RENAMED_APP"
+
+  run /bin/bash -c "dokku logs:report $TEST_APP --logs-vector-sink"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "file://?path=/var/log/dokku/apps/$TEST_APP/app.log"
+
+  run /bin/bash -c "jq -r '.sinks[\"docker-sink:$TEST_APP\"].path' /var/lib/dokku/data/logs/vector.json"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "/var/log/dokku/apps/$TEST_APP/app.log"
 }
 
 @test "(logs) vector.json adds a source for a cloned app" {

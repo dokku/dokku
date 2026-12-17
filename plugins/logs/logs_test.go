@@ -2,7 +2,9 @@ package logs
 
 import (
 	"encoding/base64"
+	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -104,5 +106,60 @@ func TestSinkValueToConfigTemplatedFilePath(t *testing.T) {
 	}
 	if encoding["codec"] != "text" {
 		t.Errorf("encoding.codec = %v, want text", encoding["codec"])
+	}
+}
+
+// sinkConfigCase is one DSN with the sink options SinkValueToConfig should produce.
+type sinkConfigCase struct {
+	name  string
+	value string
+	want  map[string]interface{}
+}
+
+func TestSinkValueToConfigValues(t *testing.T) {
+	avro := `{"type":"record","name":"log","fields":[]}`
+	cases := []sinkConfigCase{
+		{name: "single decode", value: "http://?a[b]=%2525", want: map[string]interface{}{"a": map[string]interface{}{"b": "%25"}}},
+		{name: "avro schema", value: "kafka://?encoding[avro][schema]=" + url.QueryEscape(avro), want: map[string]interface{}{"encoding": map[string]interface{}{"avro": map[string]interface{}{"schema": avro}}}},
+		{name: "payload prefix", value: "http://?payload_prefix=" + url.QueryEscape(`{"data":`), want: map[string]interface{}{"payload_prefix": `{"data":`}},
+		{name: "csv tab delimiter", value: "file://?encoding[csv][delimiter]=%09", want: map[string]interface{}{"encoding": map[string]interface{}{"csv": map[string]interface{}{"delimiter": "\t"}}}},
+		{name: "forced string option", value: `kafka://?librdkafka_options[x]="5000"`, want: map[string]interface{}{"librdkafka_options": map[string]interface{}{"x": "5000"}}},
+		{name: "forced string version", value: `influxdb_logs://?version="2"`, want: map[string]interface{}{"version": "2"}},
+		{name: "indexed buffer", value: "http://?buffer[0][type]=memory&buffer[1][type]=disk", want: map[string]interface{}{"buffer": []interface{}{map[string]interface{}{"type": "memory"}, map[string]interface{}{"type": "disk"}}}},
+		{name: "empty map", value: "loki://?labels={}", want: map[string]interface{}{"labels": map[string]interface{}{}}},
+		{name: "trailing ampersand", value: "http://?a=1&", want: map[string]interface{}{"a": float64(1)}},
+		{name: "numeric table keys", value: "http://?labels[1]=x&tags[2024]=x", want: map[string]interface{}{"labels": map[string]interface{}{"1": "x"}, "tags": map[string]interface{}{"2024": "x"}}},
+		{name: "quoted backslash", value: `http://?x="a\b"`, want: map[string]interface{}{"x": `"a\b"`}},
+		{name: "nested base64", value: "http://?request[headers][x]=" + url.QueryEscape("base64enc:"+base64.StdEncoding.EncodeToString([]byte("{{ pod }}"))), want: map[string]interface{}{"request": map[string]interface{}{"headers": map[string]interface{}{"x": "{{ pod }}"}}}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sink, err := SinkValueToConfig(SinkValueToConfigInput{SinkValue: tc.value})
+			if err != nil {
+				t.Fatalf("SinkValueToConfig(%q) error = %v", tc.value, err)
+			}
+			delete(sink, "type")
+			if !reflect.DeepEqual(map[string]interface{}(sink), tc.want) {
+				t.Fatalf("SinkValueToConfig(%q) = %#v, want %#v", tc.value, sink, tc.want)
+			}
+		})
+	}
+}
+
+func TestSinkValueToConfigErrors(t *testing.T) {
+	for _, value := range []string{
+		"http://?a=SECRET&a=SECRET",
+		"http://?a[x]=SECRET&a=SECRET",
+		"http://?a[=SECRET",
+	} {
+		_, err := SinkValueToConfig(SinkValueToConfigInput{SinkValue: value})
+		if err == nil {
+			t.Errorf("SinkValueToConfig(%q) expected an error", value)
+			continue
+		}
+		if strings.Contains(err.Error(), "SECRET") {
+			t.Errorf("SinkValueToConfig(%q) error %q includes the value", value, err.Error())
+		}
 	}
 }

@@ -256,7 +256,31 @@ As with app-specific sink settings, the global value may also be cleared by sett
 dokku logs:set --global vector-sink
 ```
 
-The generated vector configuration is also rewritten whenever an app is renamed, cloned or destroyed. A renamed app keeps shipping to its sink under the new name, a cloned app gets a source of its own for the sink it inherited, and a destroyed app's source and sink are removed rather than left pointing at an endpoint that was decommissioned with the app.
+The generated vector configuration is also rewritten whenever an app is renamed, cloned or destroyed. A renamed app keeps shipping to its sink under the new name, a cloned app gets a source of its own for the sink it inherited, and a destroyed app's source and sink are removed rather than left pointing at an endpoint that was decommissioned with the app. When an app is renamed, a `file` sink path in the old app's log directory is rewritten to the new app's directory. A clone keeps the original path, so its file sink is skipped with a warning until it is set again.
+
+##### App sink values
+
+A `vector-sink` or `vector-cron-sink` set for an app may only use the following options. Global values set with `--global` are not restricted.
+
+- A `file` sink path must be within the app's own log directory, `/var/log/dokku/apps/APP/`, and be in clean form, with no `.` or `..` segments.
+    - In a `vector-cron-sink` file path, the only template fields allowed are `dokku_app` and `dokku_cron_id`. A `vector-sink` file path may not use template fields. Templates in other options are unchanged.
+    - `dokku_cron_id` may be empty, so a segment that would then render as empty, `.` or `..` is refused, such as `{{ dokku_cron_id }}.` or a bare `{{ dokku_cron_id }}`.
+    - Every `%` must start a supported strftime specifier, such as `%Y`, `%m`, `%d`, `%F` or `%H`, or `%%` for a literal percent sign. The `-`, `_` and `0` pad flags are allowed only on numeric specifiers. `%#z` and the dot-prefixed fractional seconds forms `%.f`, `%.3f`, `%.6f` and `%.9f` are not allowed, while `%f`, `%3f`, `%6f` and `%9f` are.
+- A `socket` or `statsd` sink must set `mode` to `tcp` or `udp`, and may not set `path`.
+- No option may be a unix socket address, such as `unix:///path` or `redis+unix:///path`.
+- A `postgres` endpoint must name a network host, and no `host=` query value may be a socket path. Its query must be well formed, with no `;` and no invalid escapes.
+- `librdkafka_options` may not be set.
+- Option names may not contain `$`.
+
+When the vector configuration is written, a stored app value that these rules refuse is left out with a warning, as is a value in either scope that no longer parses. If only `vector-cron-sink` is left out, cron output goes to `vector-sink`. If only `vector-sink` is left out, the app's other output is no longer sent to its own sink, though a global `vector-sink`, if set, still receives it. The default `logs:report` output redacts sink values, so use `dokku logs:report APP --logs-vector-sink` and `--logs-vector-cron-sink` to see the stored values.
+
+Some options are allowed for an app and still reach the vector container's filesystem or network:
+
+- options that read a file, such as `tls.crt_file` and the other `tls.*_file` options, `credentials_path`, `auth.credentials_file`, `encoding.protobuf.desc_file`, a Pulsar `auth.oauth2.credentials_url` set to a `file://` URL, and the `sslrootcert`, `sslcert` and `sslkey` query parameters of a `postgres` endpoint;
+- listening sinks such as `prometheus_exporter` and `websocket_server`, which bind ports on the vector container's network;
+- an option Vector rejects, which stops the shared vector configuration from loading for every app.
+
+If `vector-image` is set to a Vector release older than 0.57, `${VAR}` references in app sink values are interpolated again.
 
 ##### Log Sink DSN Format
 
@@ -274,6 +298,21 @@ Valid values for `SINK_TYPE` include all log vector log sinks, while `SINK_OPTIO
 - `[string]`: form: `key[]=string`
 - `[int]`: form: `key[]=int`
 - `table`: form: `option[key]=value`
+- `[table]`: form: `option[N][key]=value`, where `N` is the element's index
+
+Each key and value is url decoded once. Values are taken literally, except for these:
+
+- A JSON number, `true`, `false` or `null` keeps its type.
+- A value in double quotes with no `"` or `\` inside, such as `"5000"`, is a string. Use this for options that must be strings but look like numbers, such as `librdkafka_options` values, the influxdb `version`, or numeric header values and ids. Any other quoted value is taken literally, quotes included.
+- An exact `{}` or `[]` is an empty table or array. It can't be combined with any other pair for the same key.
+
+Any literal value can also be sent as a `base64enc:` value, described below, including one that is itself quoted or looks like a number. Leading and trailing whitespace is trimmed from the decoded value.
+
+A literal `+` must be sent as `%2B`, since `+` decodes to a space. A literal `%` must be sent as `%25`, and a `#` as `%23`.
+
+`option[N][key]=value` writes element `N` of an array of tables, for options such as a chained `buffer`. Indexes start at 0, have no gaps, go up to 1023, and can't be mixed with `[]`. `option[N]=value`, with nothing after the index, is a table key, so a table keyed by numbers can still be written, but a table of tables keyed by numbers, such as `tags[2024][x]=y`, can't.
+
+Repeated keys, a key given as both a value and a table or array, malformed or too deep (over 32) brackets, and invalid array indexes are errors.
 
 For some sinks - such as the `http` sink - it may be useful to use special characters such as `&`. These characters must be url escaped as per [RFC 3986](https://datatracker.ietf.org/doc/html/rfc3986.html).
 
@@ -284,7 +323,7 @@ For some sinks - such as the `http` sink - it may be useful to use special chara
 dokku logs:set test vector-sink "http://?uri=https%3A//loggerservice.com%3A1234/%3Ftoken%3Dabc1234%26type%3Dvector"
 ```
 
-For kubernetes, it may be necessary to use template syntax - `{{ .parent.child }}` - in the sink configuration. Naively using brackets will fail due to the Helm chart install process assuming that the template should be interpreted at Helm install time vs by Vector itself. To avoid this, use `base64enc:` values (available only for top-level properties at this time). The following example shows how to use `{{ pod }}` as a value.
+For kubernetes, it may be necessary to use template syntax - `{{ .parent.child }}` - in the sink configuration. Naively using brackets will fail due to the Helm chart install process assuming that the template should be interpreted at Helm install time vs by Vector itself. To avoid this, use `base64enc:` values, which work at any depth. The following example shows how to use `{{ pod }}` as a value.
 
 ```shell
 # encode the value with a Helm `print` statement wrapper
@@ -333,7 +372,7 @@ Events on the cron branch have two extra fields added to them, so that they can 
 
 ##### Writing cron output to a file on disk
 
-The `file` sink writes to a path within the vector container. The `/var/log/dokku/apps` directory is mounted into that container from the host at the same path, so it is the correct destination for output that should survive on the host.
+The `file` sink writes to a path within the vector container. The `/var/log/dokku/apps` directory is mounted into that container from the host at the same path, so it is the correct destination for output that should survive on the host. An app's file sink must write within that app's own directory, as described in [App sink values](#app-sink-values).
 
 ```shell
 dokku logs:set node-js-app vector-cron-sink "file://?path=/var/log/dokku/apps/node-js-app/cron.log&encoding[codec]=text"
@@ -348,7 +387,7 @@ dokku logs:set node-js-app vector-cron-sink "file://?path=/var/log/dokku/apps/no
 Quoting the value is required, both for the `&` separators and for the spaces inside the template.
 
 > [!WARNING]
-> Vector drops any event whose templated `path` references a field it cannot resolve. Only `dokku_app` and `dokku_cron_id` are guaranteed to exist on cron events - referencing anything else risks silently discarding log lines.
+> Vector drops any event whose templated `path` references a field it cannot resolve. Only `dokku_app` and `dokku_cron_id` are guaranteed to exist on cron events, so an app's `vector-cron-sink` path may only use those two fields, and an app's `vector-sink` path may use none.
 
 Vector creates missing parent directories, and buffers writes before flushing. Set `idle_timeout_secs` to shorten that delay for infrequent tasks:
 

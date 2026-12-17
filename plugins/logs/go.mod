@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/dokku/dokku/plugins/common v0.0.0-00010101000000-000000000000
 	github.com/dokku/dokku/plugins/docker-options v0.0.0-00010101000000-000000000000
-	github.com/fastfishio/qson v1.0.2
+	github.com/dokku/qson v1.1.0
 	github.com/spf13/pflag v1.1.0
 )
 
@@ -35,5 +35,3 @@ require (
 replace github.com/dokku/dokku/plugins/common => ../common
 
 replace github.com/dokku/dokku/plugins/docker-options => ../docker-options
-
-replace github.com/fastfishio/qson => github.com/fastfishio/qson v1.0.1

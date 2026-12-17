@@ -542,3 +542,176 @@ func TestRelabelVRLGlobalOverrides(t *testing.T) {
 		}
 	}
 }
+
+// namedAppScope is appScope for an app named myapp, so the app sink rules apply
+func namedAppScope(sink string, cronSink string) vectorAppSinks {
+	scope := appScope(sink, cronSink)
+	scope.AppName = "myapp"
+	return scope
+}
+
+func TestDropRefusedAppSinks(t *testing.T) {
+	refused := "file://?path=/tmp/x.log&token=SECRET"
+	allowed := "console://?encoding[codec]=json"
+	unparseable := "http://?a=SECRET&a=SECRET"
+
+	t.Run("refused app sink dropped, global kept", func(t *testing.T) {
+		scopes, warnings := dropRefusedAppSinks([]vectorAppSinks{namedAppScope(refused, ""), globalScope(refused, "")})
+		if scopes[0].Sink != "" {
+			t.Errorf("app sink = %q, want it dropped", scopes[0].Sink)
+		}
+		if scopes[1].Sink != refused {
+			t.Errorf("global sink = %q, want it kept", scopes[1].Sink)
+		}
+		want := "Skipping vector-sink for myapp: Invalid vector sink, file sink path must be within /var/log/dokku/apps/myapp/"
+		if len(warnings) != 1 || warnings[0] != want {
+			t.Errorf("warnings = %q, want [%q]", warnings, want)
+		}
+	})
+
+	t.Run("refused cron sink falls back to plain routing", func(t *testing.T) {
+		scopes, _ := dropRefusedAppSinks([]vectorAppSinks{namedAppScope(allowed, refused)})
+		data, err := buildVectorConfig(scopes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := data.Sinks["docker-cron-sink:myapp"]; ok {
+			t.Error("cron sink should be dropped")
+		}
+		if data.Transforms != nil {
+			t.Errorf("transforms = %v, want none without a cron sink", data.Transforms)
+		}
+		inputs := data.Sinks["docker-sink:myapp"]["inputs"]
+		if got := inputs.([]string); len(got) != 1 || got[0] != "docker-source:myapp" {
+			t.Errorf("sink inputs = %v, want the plain source", inputs)
+		}
+	})
+
+	t.Run("refused vector-sink keeps cron-only routing", func(t *testing.T) {
+		scopes, _ := dropRefusedAppSinks([]vectorAppSinks{namedAppScope(refused, allowed)})
+		data, err := buildVectorConfig(scopes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := data.Sinks["docker-sink:myapp"]; ok {
+			t.Error("non-cron sink should be dropped")
+		}
+		if _, ok := data.Sinks["docker-cron-sink:myapp"]; !ok {
+			t.Error("cron sink should be kept")
+		}
+		router := data.Transforms["docker-router:myapp"].(vectorRouteTransform)
+		if router.RerouteUnmatched {
+			t.Error("non-cron output should not be rerouted without a non-cron sink")
+		}
+	})
+
+	t.Run("unparseable values dropped in every scope", func(t *testing.T) {
+		scopes, warnings := dropRefusedAppSinks([]vectorAppSinks{namedAppScope("", unparseable), globalScope(unparseable, "")})
+		if scopes[0].CronSink != "" || scopes[1].Sink != "" {
+			t.Errorf("unparseable values were kept: %+v", scopes)
+		}
+		want := []string{
+			"Skipping vector-cron-sink for myapp, the stored value could not be parsed; set it again with logs:set",
+			"Skipping vector-sink for --global, the stored value could not be parsed; set it again with logs:set",
+		}
+		if strings.Join(warnings, "\n") != strings.Join(want, "\n") {
+			t.Errorf("warnings = %q, want %q", warnings, want)
+		}
+		for _, warning := range warnings {
+			if strings.Contains(warning, "SECRET") {
+				t.Errorf("warning includes the value: %q", warning)
+			}
+		}
+	})
+}
+
+// TestWriteVectorConfigKeepsEscapeLikeValues covers values holding a literal
+// backslash followed by u0026 or u002B, which must stay valid JSON
+func TestWriteVectorConfigKeepsEscapeLikeValues(t *testing.T) {
+	setupScopesTest(t, []string{})
+	for _, escape := range []string{"u0026", "u002B"} {
+		setLogsProperty(t, "--global", "vector-sink", "http://?token=a%5C"+escape+"b")
+
+		token := lookup(t, readVectorConfig(t), "sinks", "docker-global-sink", "token")
+		if want := "a\\" + escape + "b"; token != want {
+			t.Errorf("token = %q, want %q", token, want)
+		}
+	}
+}
+
+func TestTriggerInstallRegeneratesExistingVectorConfig(t *testing.T) {
+	setupScopesTest(t, []string{"appa"})
+	t.Setenv("DOKKU_LOGS_DIR", t.TempDir())
+	setLogsProperty(t, "appa", "vector-sink", "console://?encoding[codec]=json")
+	if err := common.PropertyWrite("logs", "appa", "vector-cron-sink", "file://?path=/tmp/x.log"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := TriggerInstall(); err != nil {
+		t.Fatalf("TriggerInstall: %v", err)
+	}
+
+	sinks := lookup(t, readVectorConfig(t), "sinks").(map[string]interface{})
+	if _, ok := sinks["docker-cron-sink:appa"]; ok {
+		t.Error("the refused cron sink should be left out after install")
+	}
+	if _, ok := sinks["docker-sink:appa"]; !ok {
+		t.Error("the allowed sink should be kept after install")
+	}
+}
+
+func TestTriggerInstallWithoutVectorConfigWritesNone(t *testing.T) {
+	setupScopesTest(t, []string{"appa"})
+	t.Setenv("DOKKU_LOGS_DIR", t.TempDir())
+
+	if err := TriggerInstall(); err != nil {
+		t.Fatalf("TriggerInstall: %v", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(common.GetDataDirectory("logs"), "vector.json")); !os.IsNotExist(err) {
+		t.Errorf("vector.json should not be created by install, stat error = %v", err)
+	}
+}
+
+func TestTriggerPostAppRenameSetupRewritesFileSinkPath(t *testing.T) {
+	setupScopesTest(t, []string{"appa", "appa-renamed"})
+	setLogsProperty(t, "appa", "vector-cron-sink", "file://?path=/var/log/dokku/apps/appa/cron-{{ dokku_cron_id }}.log")
+
+	if err := TriggerPostAppRenameSetup("appa", "appa-renamed"); err != nil {
+		t.Fatalf("TriggerPostAppRenameSetup: %v", err)
+	}
+
+	want := "file://?path=/var/log/dokku/apps/appa-renamed/cron-{{ dokku_cron_id }}.log"
+	if got := common.PropertyGet("logs", "appa-renamed", "vector-cron-sink"); got != want {
+		t.Errorf("vector-cron-sink = %q, want %q", got, want)
+	}
+
+	path := lookup(t, readVectorConfig(t), "sinks", "docker-cron-sink:appa-renamed", "path")
+	if path != "/var/log/dokku/apps/appa-renamed/cron-{{ dokku_cron_id }}.log" {
+		t.Errorf("vector.json path = %v", path)
+	}
+}
+
+func TestTriggerPostAppCloneSetupSkipsInheritedFileSink(t *testing.T) {
+	setupScopesTest(t, []string{"appa", "appa-clone"})
+	setLogsProperty(t, "appa", "vector-sink", "file://?path=/var/log/dokku/apps/appa/app.log")
+
+	var err error
+	warnings := captureStderr(t, func() {
+		err = TriggerPostAppCloneSetup("appa", "appa-clone")
+	})
+	if err != nil {
+		t.Fatalf("TriggerPostAppCloneSetup: %v", err)
+	}
+
+	sinks := lookup(t, readVectorConfig(t), "sinks").(map[string]interface{})
+	if _, ok := sinks["docker-sink:appa"]; !ok {
+		t.Error("the original app's file sink should be kept")
+	}
+	if _, ok := sinks["docker-sink:appa-clone"]; ok {
+		t.Error("the clone's inherited file sink should be skipped")
+	}
+	if !strings.Contains(warnings, "Skipping vector-sink for appa-clone") {
+		t.Errorf("missing the clone warning in %q", warnings)
+	}
+}
