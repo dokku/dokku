@@ -101,8 +101,11 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_failure
+  assert_output_contains "Custom nginx.conf.sigil failed validation"
   assert_output_contains "the content_by_lua_block directive is not allowed unless allow-scripting is enabled"
+}
 
+@test "(nginx-vhosts) app nginx.conf.sigil script handlers with allow-scripting" {
   run /bin/bash -c "dokku nginx:set $TEST_APP allow-scripting true"
   echo "output: $output"
   echo "status: $status"
