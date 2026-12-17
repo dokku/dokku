@@ -643,7 +643,7 @@ dokku certs:remove "$APP"
 
 ### `certs-set`
 
-- Description: Installs an SSL cert/key pair onto an app and fires the `post-certs-update` and `post-domains-update` triggers. `$CRT_FILE` and `$KEY_FILE` must be paths to readable PEM-encoded files.
+- Description: Installs an SSL cert/key pair onto an app and fires the `post-certs-update` and `post-domains-update` triggers. `$CRT_FILE` and `$KEY_FILE` must be paths to readable PEM-encoded files, holding a certificate and its matching private key. The trigger fails without changing the app's certificate otherwise.
 - Invoked by:
 - Arguments: `$APP $CRT_FILE $KEY_FILE`
 - Example:

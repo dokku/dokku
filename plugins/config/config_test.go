@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dokku/dokku/plugins/common"
 	. "github.com/onsi/gomega"
 )
 
@@ -116,6 +117,7 @@ func TestConfigUnsetMany(t *testing.T) {
 func TestConfigImport(t *testing.T) {
 	RegisterTestingT(t)
 	setupTestApp(t)
+	t.Setenv("SSH_USER", "root")
 
 	tempFile, err := os.CreateTemp("", "test-config-import-*.env")
 	Expect(err).To(Succeed())
@@ -148,11 +150,16 @@ testKey2=TESTING-updated2
 	expectValue(testAppName, "testKey", "TESTING-updated1")
 	expectValue(testAppName, "testKey2", "TESTING-updated2")
 	expectNoValue(testAppName, "testKey3")
+
+	t.Setenv("SSH_USER", "dokku")
+	Expect(CommandImport(testAppName, false, false, true, "envfile", tempFile.Name())).To(MatchError(common.ErrImportPathNotAllowed))
+	Expect(CommandImport("", true, false, true, "envfile", tempFile.Name())).To(MatchError(common.ErrImportPathNotAllowed))
 }
 
 func TestConfigImportJSON(t *testing.T) {
 	RegisterTestingT(t)
 	setupTestApp(t)
+	t.Setenv("SSH_USER", "root")
 
 	tempFile, err := os.CreateTemp("", "test-config-import-*.json")
 	Expect(err).To(Succeed())

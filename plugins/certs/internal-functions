@@ -21,6 +21,8 @@ fn-certs-set() {
     dokku_log_fail "KEY file specified not found, please check file paths"
   fi
 
+  fn-certs-validate-pair "$CRT_FILE" "$KEY_FILE"
+
   mkdir -p "$APP_SSL_PATH"
   rm -f "$APP_SSL_PATH/server.crt" "$APP_SSL_PATH/server.key"
   cp "$CRT_FILE" "$APP_SSL_PATH/server.crt"
@@ -29,6 +31,24 @@ fn-certs-set() {
   chmod 640 "$APP_SSL_PATH/server.crt" "$APP_SSL_PATH/server.key"
   plugn trigger post-certs-update "$APP"
   plugn trigger post-domains-update "$APP"
+}
+
+fn-certs-validate-pair() {
+  declare desc="fails unless the files hold a certificate and its matching private key"
+  declare CRT_FILE="$1" KEY_FILE="$2"
+  local CRT_PUBLIC_KEY KEY_PUBLIC_KEY
+
+  if ! CRT_PUBLIC_KEY="$(openssl x509 -in "$CRT_FILE" -noout -pubkey 2>/dev/null)" || [[ -z "$CRT_PUBLIC_KEY" ]]; then
+    dokku_log_fail "CRT file does not contain a valid certificate"
+  fi
+
+  if ! KEY_PUBLIC_KEY="$(openssl pkey -in "$KEY_FILE" -passin pass: -pubout 2>/dev/null)" || [[ -z "$KEY_PUBLIC_KEY" ]]; then
+    dokku_log_fail "KEY file does not contain a valid private key"
+  fi
+
+  if [[ "$CRT_PUBLIC_KEY" != "$KEY_PUBLIC_KEY" ]]; then
+    dokku_log_fail "CRT and KEY files do not match"
+  fi
 }
 
 fn-certs-remove() {

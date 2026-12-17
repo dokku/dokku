@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/dokku/dokku/plugins/common"
 	. "github.com/onsi/gomega"
 )
 
@@ -215,4 +216,91 @@ func pairs(vars ...string) map[string]string {
 		i += 2
 	}
 	return res
+}
+
+// TestLoadImportEnvLeavesSourceUnchanged covers an imported file with lines
+// that are dropped on import. The imported file is read, never rewritten.
+func TestLoadImportEnvLeavesSourceUnchanged(t *testing.T) {
+	RegisterTestingT(t)
+	setupIsolatedEnv(t)
+	t.Setenv("SSH_USER", "root")
+
+	filename := filepath.Join(t.TempDir(), "import.env")
+	original := []byte("GOOD=value\nnot a valid line\n1BAD=value\n")
+	Expect(os.WriteFile(filename, original, 0644)).To(Succeed())
+
+	env, err := LoadImportEnv(LoadImportEnvInput{Name: "alpha", Filename: filename, AppName: "alpha"})
+	Expect(err).To(Succeed())
+	Expect(env.Map()).To(Equal(pairs("GOOD", "value")))
+	Expect(os.ReadFile(filename)).To(Equal(original))
+}
+
+func TestLoadImportEnvFilePaths(t *testing.T) {
+	RegisterTestingT(t)
+	dokkuRoot, _ := setupIsolatedEnv(t)
+	t.Setenv("SSH_USER", "dokku")
+
+	Expect(os.MkdirAll(filepath.Join(dokkuRoot, "alpha"), 0755)).To(Succeed())
+	inside := filepath.Join(dokkuRoot, "alpha", "import.env")
+	Expect(os.WriteFile(inside, []byte("INSIDE=value\n"), 0644)).To(Succeed())
+	insideJSON := filepath.Join(dokkuRoot, "alpha", "import.json")
+	Expect(os.WriteFile(insideJSON, []byte(`{"INSIDE":"value"}`), 0644)).To(Succeed())
+
+	outsideDir := t.TempDir()
+	outside := filepath.Join(outsideDir, "import.env")
+	Expect(os.WriteFile(outside, []byte("OUTSIDE=value\n"), 0644)).To(Succeed())
+	outsideJSON := filepath.Join(outsideDir, "import.json")
+	Expect(os.WriteFile(outsideJSON, []byte(`{"OUTSIDE":"value"}`), 0644)).To(Succeed())
+
+	env, err := LoadImportEnv(LoadImportEnvInput{Name: "alpha", Filename: inside, AppName: "alpha"})
+	Expect(err).To(Succeed())
+	Expect(env.Map()).To(Equal(pairs("INSIDE", "value")))
+
+	env, err = LoadImportEnv(LoadImportEnvInput{Name: "alpha", Filename: insideJSON, Format: "json", AppName: "alpha"})
+	Expect(err).To(Succeed())
+	Expect(env.Map()).To(Equal(pairs("INSIDE", "value")))
+
+	for _, input := range []LoadImportEnvInput{
+		{Name: "alpha", Filename: outside, AppName: "alpha"},
+		{Name: "alpha", Filename: outsideJSON, Format: "json", AppName: "alpha"},
+		{Name: "", Filename: inside, AppName: ""},
+		{Name: "group", Filename: inside, AppName: ""},
+	} {
+		_, err := LoadImportEnv(input)
+		Expect(err).To(MatchError(common.ErrImportPathNotAllowed), input.Filename)
+	}
+}
+
+func TestLoadImportEnvStdin(t *testing.T) {
+	RegisterTestingT(t)
+	setupIsolatedEnv(t)
+	t.Setenv("SSH_USER", "dokku")
+
+	for format, contents := range map[string]string{
+		"envfile": "STDIN=value\n",
+		"json":    `{"STDIN":"value"}`,
+	} {
+		reader, writer, err := os.Pipe()
+		Expect(err).To(Succeed())
+		_, err = writer.WriteString(contents)
+		Expect(err).To(Succeed())
+		Expect(writer.Close()).To(Succeed())
+
+		stdin := os.Stdin
+		os.Stdin = reader
+		env, err := LoadImportEnv(LoadImportEnvInput{Name: "", Filename: "-", Format: format})
+		os.Stdin = stdin
+		reader.Close()
+
+		Expect(err).To(Succeed(), format)
+		Expect(env.Map()).To(Equal(pairs("STDIN", "value")), format)
+	}
+}
+
+func TestLoadImportEnvUnknownFormat(t *testing.T) {
+	RegisterTestingT(t)
+	setupIsolatedEnv(t)
+
+	_, err := LoadImportEnv(LoadImportEnvInput{Name: "alpha", Filename: "-", Format: "yaml"})
+	Expect(err).To(MatchError("Unknown format: yaml"))
 }

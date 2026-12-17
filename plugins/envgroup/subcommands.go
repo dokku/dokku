@@ -182,7 +182,11 @@ func CommandImport(groupName string, filename string, format string, replace boo
 		common.LogInfo1Quiet("Reading config vars from stdin")
 	}
 
-	env, err := config.LoadImportEnv(groupName, filename, format)
+	env, err := config.LoadImportEnv(config.LoadImportEnvInput{
+		Name:     groupName,
+		Filename: filename,
+		Format:   format,
+	})
 	if err != nil {
 		return err
 	}

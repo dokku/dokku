@@ -300,6 +300,8 @@ cmd-git-sync() {
   local APP_ROOT="$DOKKU_ROOT/$APP"
   local APP_DEPLOY_LOCK_FILE="$(app_deploy_lock_file "$APP")"
   local fetch_exit_code=0
+  local RESTRICT_LOCAL=true
+  [[ "$SSH_USER" == "root" ]] && RESTRICT_LOCAL=false
 
   dokku_setup_build_capture "$APP" "git:sync"
 
@@ -319,10 +321,10 @@ cmd-git-sync() {
     set -e
     if ! fn-git-cmd "$APP_ROOT" rev-parse "$DOKKU_DEPLOY_BRANCH" &>/dev/null; then
       dokku_log_info1_quiet "Cloning $APP from $GIT_REMOTE#$GIT_REF"
-      fn-git-clone "$APP" "$GIT_REMOTE" "$GIT_REF" "$SKIP_DEPLOY_BRANCH"
+      fn-git-clone "$APP" "$GIT_REMOTE" "$GIT_REF" "$SKIP_DEPLOY_BRANCH" "$RESTRICT_LOCAL"
     else
       dokku_log_verbose "Fetching remote code for $APP from $GIT_REMOTE#$GIT_REF"
-      fn-git-fetch "$APP" "$GIT_REMOTE" "$GIT_REF"
+      fn-git-fetch "$APP" "$GIT_REMOTE" "$GIT_REF" "$RESTRICT_LOCAL"
     fi
   )
   fetch_exit_code="$?"
@@ -434,8 +436,10 @@ EOF
 
 fn-git-clone() (
   declare desc="creates an app from remote git repo, in a subshell so its cleanup trap does not replace the caller's"
-  declare APP="$1" GIT_REMOTE="$2" GIT_REF="$3" SKIP_DEPLOY_BRANCH="$4"
+  declare APP="$1" GIT_REMOTE="$2" GIT_REF="$3" SKIP_DEPLOY_BRANCH="$4" RESTRICT_LOCAL="$5"
   local APP_ROOT="$DOKKU_ROOT/$APP"
+  local -a GIT_REMOTE_ARGS
+  read -ra GIT_REMOTE_ARGS <<<"$(fn-git-remote-config-args "$RESTRICT_LOCAL")"
   [[ -z "$APP" ]] && dokku_log_fail "Please specify an app to run the command on"
 
   local DOKKU_DEPLOY_BRANCH
@@ -456,17 +460,17 @@ fn-git-clone() (
   trap "rm -rf '$TMP_IS_REF_DIR' '$TMP_CLONE_DIR' >/dev/null" INT TERM EXIT
 
   local is_ref=true
-  if GIT_TERMINAL_PROMPT=0 git clone --depth 1 -n --branch "$GIT_REF" -- "$GIT_REMOTE" "$TMP_IS_REF_DIR" 2>/dev/null; then
+  if GIT_TERMINAL_PROMPT=0 git "${GIT_REMOTE_ARGS[@]}" clone --depth 1 -n --branch "$GIT_REF" -- "$GIT_REMOTE" "$TMP_IS_REF_DIR" 2>/dev/null; then
     is_ref=false
   fi
   rm -rf "$TMP_IS_REF_DIR"
 
   local FSCK_OBJECTS="$(fn-git-computed-fsck-objects "$APP")"
   if [[ "$is_ref" == "true" ]]; then
-    GIT_TERMINAL_PROMPT=0 suppress_output git -c "transfer.fsckObjects=$FSCK_OBJECTS" clone -n -- "$GIT_REMOTE" "$TMP_CLONE_DIR"
+    GIT_TERMINAL_PROMPT=0 suppress_output git "${GIT_REMOTE_ARGS[@]}" -c "transfer.fsckObjects=$FSCK_OBJECTS" clone -n -- "$GIT_REMOTE" "$TMP_CLONE_DIR"
     fn-git-cmd "$TMP_CLONE_DIR" checkout -qq "$GIT_REF"
   else
-    GIT_TERMINAL_PROMPT=0 suppress_output git -c "transfer.fsckObjects=$FSCK_OBJECTS" clone -n --branch "$GIT_REF" -- "$GIT_REMOTE" "$TMP_CLONE_DIR"
+    GIT_TERMINAL_PROMPT=0 suppress_output git "${GIT_REMOTE_ARGS[@]}" -c "transfer.fsckObjects=$FSCK_OBJECTS" clone -n --branch "$GIT_REF" -- "$GIT_REMOTE" "$TMP_CLONE_DIR"
     if fn-git-cmd "$TMP_CLONE_DIR" show-ref --verify "refs/heads/$GIT_REF" &>/dev/null; then
       if [[ "$SKIP_DEPLOY_BRANCH" != "true" ]]; then
         dokku_log_verbose "Detected branch, setting deploy-branch to $GIT_REF"
@@ -504,9 +508,11 @@ fn-git-cmd() {
 }
 
 fn-git-fetch() {
-  declare APP="$1" GIT_REMOTE="$2" GIT_REF="$3"
+  declare APP="$1" GIT_REMOTE="$2" GIT_REF="$3" RESTRICT_LOCAL="$4"
   local DOKKU_DEPLOY_BRANCH
   local APP_ROOT="$DOKKU_ROOT/$APP"
+  local -a GIT_REMOTE_ARGS
+  read -ra GIT_REMOTE_ARGS <<<"$(fn-git-remote-config-args "$RESTRICT_LOCAL")"
 
   fn-git-validate-value "git remote" "$GIT_REMOTE"
   fn-git-validate-value "git ref" "$GIT_REF"
@@ -520,13 +526,22 @@ fn-git-fetch() {
   fn-git-cmd "$APP_ROOT" remote rm remote &>/dev/null || true
   fn-git-cmd "$APP_ROOT" remote add --mirror=fetch --no-tags -- remote "$GIT_REMOTE"
   if [[ -z "$GIT_REF" ]]; then
-    GIT_TERMINAL_PROMPT=0 fn-git-cmd "$APP_ROOT" fetch --update-head-ok remote "$DOKKU_DEPLOY_BRANCH"
+    GIT_TERMINAL_PROMPT=0 fn-git-cmd "$APP_ROOT" "${GIT_REMOTE_ARGS[@]}" fetch --update-head-ok remote "$DOKKU_DEPLOY_BRANCH"
   else
-    GIT_TERMINAL_PROMPT=0 fn-git-cmd "$APP_ROOT" fetch --update-head-ok remote
+    GIT_TERMINAL_PROMPT=0 fn-git-cmd "$APP_ROOT" "${GIT_REMOTE_ARGS[@]}" fetch --update-head-ok remote
     fn-git-cmd "$APP_ROOT" update-ref "refs/heads/$DOKKU_DEPLOY_BRANCH" "$GIT_REF^{commit}"
   fi
 
   fn-git-cmd "$APP_ROOT" config --add core.bare true
+}
+
+fn-git-remote-config-args() {
+  declare desc="outputs the git config arguments used when reading from a remote"
+  declare RESTRICT_LOCAL="$1"
+
+  if [[ "$RESTRICT_LOCAL" == "true" ]]; then
+    echo "-c protocol.file.allow=never"
+  fi
 }
 
 fn-git-has-code() {
@@ -726,8 +741,8 @@ fn-git-setup-build-dir-submodules() {
   # unset the git quarantine path to allow us to use 2.13.0+
   # See this issue for more information: https://github.com/dokku/dokku/issues/2796
   unset GIT_QUARANTINE_PATH
-  suppress_output fn-git-cmd "$GIT_WORKDIR" submodule sync --recursive
-  suppress_output fn-git-cmd "$GIT_WORKDIR" submodule update --init --recursive
+  suppress_output fn-git-cmd "$GIT_WORKDIR" -c protocol.file.allow=never submodule sync --recursive
+  suppress_output fn-git-cmd "$GIT_WORKDIR" -c protocol.file.allow=never submodule update --init --recursive
 
   if [[ "$DOKKU_KEEP_GIT_DIR" != "true" ]]; then
     fn-git-remove-git-dirs "$GIT_WORKDIR"

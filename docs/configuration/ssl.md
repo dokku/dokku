@@ -41,6 +41,14 @@ dokku certs:add node-js-app < cert-key.tar
 cat yourdomain_com.crt yourdomain_com.ca-bundle > server.crt
 ```
 
+A certificate and key can also be added from files on the Dokku server. File paths can be used by `root` on the server. Other users, including users running commands over ssh, can only use file paths within the app's directory (`/home/dokku/node-js-app` by default), and should otherwise use the `tar` form above. `certs:update` accepts the same arguments.
+
+```shell
+dokku certs:add node-js-app /root/server.crt /root/server.key
+```
+
+The certificate must be a PEM-encoded certificate, and the key must be the matching unencrypted PEM-encoded private key. `certs:add` and `certs:update` fail without changing the app's certificate otherwise.
+
 > [!NOTE]
 > Archives passed to `certs:add` are validated before extraction to prevent path traversal and symlink escape attacks. Archives containing absolute paths, parent directory traversal entries, or symlinks pointing outside the extraction directory will be rejected.
 

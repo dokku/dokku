@@ -85,7 +85,12 @@ func SubImport(appName string, replace bool, noRestart bool, format string, file
 		format = "envfile"
 	}
 
-	env, err := LoadImportEnv(appName, filename, format)
+	env, err := LoadImportEnv(LoadImportEnvInput{
+		Name:     appName,
+		Filename: filename,
+		Format:   format,
+		AppName:  appName,
+	})
 	if err != nil {
 		return err
 	}

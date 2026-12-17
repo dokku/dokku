@@ -116,6 +116,7 @@ func TestGroupVars(t *testing.T) {
 func TestGroupImport(t *testing.T) {
 	RegisterTestingT(t)
 	_, libRoot := setupTestEnv(t)
+	t.Setenv("SSH_USER", "root")
 	Expect(CommandCreate("dev")).To(Succeed())
 	Expect(CommandSet("dev", []string{"EXISTING=1"}, false, false)).To(Succeed())
 
@@ -135,6 +136,10 @@ func TestGroupImport(t *testing.T) {
 	Expect(os.WriteFile(emptyfile, []byte(""), 0600)).To(Succeed())
 	Expect(CommandImport("dev", emptyfile, "envfile", false, false)).To(MatchError("No config vars to set"))
 	Expect(CommandImport("dev", envfile, "yaml", false, false)).To(MatchError("Unknown format: yaml"))
+
+	t.Setenv("SSH_USER", "dokku")
+	Expect(CommandImport("dev", envfile, "envfile", false, false)).To(MatchError(common.ErrImportPathNotAllowed))
+	Expect(CommandImport("dev", jsonfile, "json", false, false)).To(MatchError(common.ErrImportPathNotAllowed))
 }
 
 func TestMembership(t *testing.T) {

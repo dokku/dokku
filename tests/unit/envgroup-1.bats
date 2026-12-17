@@ -524,6 +524,38 @@ teardown() {
   dokku apps:rename "$TEST_APP-renamed" "$TEST_APP"
 }
 
+@test "(envgroup:import) file path as non-root" {
+  dokku envgroup:create bats-dev
+  local IMPORT_FILE
+  IMPORT_FILE="$(mktemp "/tmp/envgroup-import.XXXXXX")"
+  echo "IMPORT_KEY=import-value" >"$IMPORT_FILE"
+  chown dokku:dokku "$IMPORT_FILE"
+  chmod 644 "$IMPORT_FILE"
+
+  run /bin/bash -c "sudo -u dokku -H dokku envgroup:import bats-dev $IMPORT_FILE"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "File paths must be within the app directory, pass the contents on stdin instead"
+
+  run /bin/bash -c "echo 'IMPORT_KEY=import-value' | sudo -u dokku -H dokku envgroup:import bats-dev -"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku envgroup:get bats-dev IMPORT_KEY"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "import-value"
+
+  run /bin/bash -c "dokku envgroup:import bats-dev $IMPORT_FILE"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  rm -f "$IMPORT_FILE"
+}
+
 destroy_bats_envgroups() {
   declare desc="destroys every env group created by these tests"
   local group

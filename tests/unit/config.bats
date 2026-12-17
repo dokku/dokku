@@ -971,6 +971,145 @@ teardown() {
   assert_output_not_contains "Restarting app"
 }
 
+@test "(config:import) file outside the app directory as non-root" {
+  local IMPORT_FILE
+  IMPORT_FILE="$(mktemp "/tmp/config-import.XXXXXX")"
+  echo "IMPORT_KEY=import-value" >"$IMPORT_FILE"
+  chown dokku:dokku "$IMPORT_FILE"
+  chmod 644 "$IMPORT_FILE"
+
+  run /bin/bash -c "sudo -u dokku -H dokku config:import $TEST_APP $IMPORT_FILE"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "File paths must be within the app directory, pass the contents on stdin instead"
+
+  run /bin/bash -c "sudo -u dokku -H dokku config:import --format json $TEST_APP $IMPORT_FILE"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "File paths must be within the app directory, pass the contents on stdin instead"
+
+  run /bin/bash -c "dokku config:get $TEST_APP IMPORT_KEY"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "dokku config:import $TEST_APP $IMPORT_FILE"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku config:get $TEST_APP IMPORT_KEY"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "import-value"
+  rm -f "$IMPORT_FILE"
+}
+
+@test "(config:import) file within the app directory as non-root" {
+  echo "IMPORT_KEY=import-value" >"$DOKKU_ROOT/$TEST_APP/import.env"
+  chown dokku:dokku "$DOKKU_ROOT/$TEST_APP/import.env"
+  chmod 644 "$DOKKU_ROOT/$TEST_APP/import.env"
+
+  run /bin/bash -c "sudo -u dokku -H dokku config:import $TEST_APP $DOKKU_ROOT/$TEST_APP/import.env"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku config:get $TEST_APP IMPORT_KEY"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "import-value"
+}
+
+@test "(config:import) symlink in the app directory" {
+  local IMPORT_FILE
+  IMPORT_FILE="$(mktemp "/tmp/config-import.XXXXXX")"
+  echo "IMPORT_KEY=import-value" >"$IMPORT_FILE"
+  chown dokku:dokku "$IMPORT_FILE"
+  chmod 644 "$IMPORT_FILE"
+  ln -s "$IMPORT_FILE" "$DOKKU_ROOT/$TEST_APP/link.env"
+
+  run /bin/bash -c "sudo -u dokku -H dokku config:import $TEST_APP $DOKKU_ROOT/$TEST_APP/link.env"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "File paths must be within the app directory, pass the contents on stdin instead"
+
+  run /bin/bash -c "sudo -u dokku -H dokku config:import $TEST_APP $DOKKU_ROOT/$TEST_APP/../$TEST_APP/link.env"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "File paths must be within the app directory, pass the contents on stdin instead"
+
+  run /bin/bash -c "dokku config:get $TEST_APP IMPORT_KEY"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  rm -f "$IMPORT_FILE"
+}
+
+@test "(config:import) stdin as non-root" {
+  run /bin/bash -c "echo 'IMPORT_KEY=import-value' | sudo -u dokku -H dokku config:import $TEST_APP -"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku config:get $TEST_APP IMPORT_KEY"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "import-value"
+}
+
+@test "(config:import) global file path as non-root" {
+  echo "IMPORT_KEY=import-value" >"$DOKKU_ROOT/$TEST_APP/import.env"
+  chown dokku:dokku "$DOKKU_ROOT/$TEST_APP/import.env"
+  chmod 644 "$DOKKU_ROOT/$TEST_APP/import.env"
+
+  run /bin/bash -c "sudo -u dokku -H dokku config:import --global $DOKKU_ROOT/$TEST_APP/import.env"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "File paths must be within the app directory, pass the contents on stdin instead"
+
+  run /bin/bash -c "dokku config:get --global IMPORT_KEY"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+}
+
+@test "(config:import) source file is unchanged" {
+  local IMPORT_FILE
+  IMPORT_FILE="$(mktemp "/tmp/config-import.XXXXXX")"
+  printf 'IMPORT_KEY=import-value\nnot a valid line\n1INVALID=value\n' >"$IMPORT_FILE"
+  chown dokku:dokku "$IMPORT_FILE"
+  chmod 644 "$IMPORT_FILE"
+  local CHECKSUM
+  CHECKSUM="$(sha256sum "$IMPORT_FILE")"
+
+  run /bin/bash -c "dokku config:import $TEST_APP $IMPORT_FILE"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku config:get $TEST_APP IMPORT_KEY"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "import-value"
+
+  run /bin/bash -c "sha256sum $IMPORT_FILE"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "$CHECKSUM"
+  rm -f "$IMPORT_FILE"
+}
+
 block_app_config_dir() {
   declare desc="makes the app config directory unwritable for the dokku user"
 
