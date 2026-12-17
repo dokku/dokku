@@ -1,1 +1,1 @@
-FROM byjg/easy-haproxy:6.5.3
+FROM byjg/easy-haproxy:6.6.0
