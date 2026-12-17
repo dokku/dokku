@@ -144,7 +144,7 @@ The above command will show logs continually from the openresty container, with 
 
 #### OpenResty Properties
 
-The OpenResty plugin supports all properties supported by the `nginx:set` command via `openresty:set`. At this time, please consult the nginx documentation for more information on what properties are available. Values are checked against the same formats as `nginx:set`, and a deploy fails if a stored value does not match its format.
+The OpenResty plugin supports all properties supported by the `nginx:set` command via `openresty:set`. At this time, please consult the nginx documentation for more information on what properties are available. Values are checked against the same formats as `nginx:set`, and a deploy fails if a stored value does not match its format. `access-log-path` and `error-log-path` must be `off`, `/dev/null`, `/dev/stdout`, `/dev/stderr`, or a file in `/var/log/nginx` inside the OpenResty container.
 
 Please note that the oldest running container will be used for OpenResty configuration, and thus newer config may not apply until older app containers are retired during/after a deploy, depending on your zero-downtime settings.
 
@@ -165,7 +165,22 @@ Custom snippets filenames may only include alphanumeric, underscore, and dot cha
 
 For apps deployed from an image via `git:from-image` or `git:load-image`, the folders are read from the image's `WORKDIR`. Either folder must not be a symlink in the image, or the deploy will fail.
 
-Snippets may not use directives that load code or modules into the OpenResty master process: `init_by_lua*`, `perl*`, `load_module` and `ssl_engine`. A deploy fails if a snippet uses one of these directives or cannot be parsed.
+Snippets may not use directives that load code or modules into the OpenResty master process: `init_by_lua*`, `perl*`, `load_module` and `ssl_engine`. Snippets are also checked against these rules:
+
+- `include`, `root`, `alias`, `autoindex`, the `*_store` directives, the `*_cache_path` and `*_temp_path` directives, and directives that load files when the config is loaded, such as `ssl_certificate`, `ssl_certificate_key` and `js_import`, are not allowed.
+- `access_log` and `error_log` may only write to `/var/log/nginx`, or to `off`, `stderr`, `syslog:`, `memory:`, `/dev/null`, `/dev/stdout` and `/dev/stderr`.
+- Variables in log paths, `rewrite` replacements, `try_files`, `index` and `error_page` targets may only be `$host`, `$server_name`, `$uri`, `$document_uri` and the regex captures `$1` to `$9`. Captures are refused when an `if` condition matches a regex against any other variable.
+- `proxy_pass`, `fastcgi_pass`, `uwsgi_pass`, `scgi_pass`, `grpc_pass`, `memcached_pass` and `server` entries in `upstream` blocks may not use a `unix:` socket.
+- Directives that run Lua or njs code in worker processes, such as `content_by_lua_block`, `access_by_lua_file` and `js_content`, are not allowed unless the `allow-scripting` property is `true`.
+
+A deploy fails if a snippet does not follow these rules or cannot be parsed.
+
+Lua and njs handlers in snippets can be allowed per app or globally with the `allow-scripting` property. Any user that can run `openresty:set` for an app can enable it for that app.
+
+```shell
+dokku openresty:set node-js-app allow-scripting true
+dokku openresty:set --global allow-scripting true
+```
 
 > [!IMPORTANT]
 > New as of 0.39.0
@@ -358,6 +373,7 @@ App-or-global properties expose three report flags: `--openresty-<property>` ret
 | --- | --- | --- | --- | --- |
 | `access-log-format` | app or global | none | `--openresty-access-log-format`, `--openresty-global-access-log-format`, `--openresty-computed-access-log-format` | Custom nginx `log_format` directive used for the access log |
 | `access-log-path` | app or global | _`/var/log/nginx/{app}-access.log`_ | `--openresty-access-log-path`, `--openresty-global-access-log-path`, `--openresty-computed-access-log-path` | Path inside the openresty container where access logs are written |
+| `allow-scripting` | app or global | `false` | `--openresty-allow-scripting`, `--openresty-global-allow-scripting`, `--openresty-computed-allow-scripting` | When `true`, snippets from the app may use Lua and njs handlers |
 | `allowed-letsencrypt-domains-func-base64` | global only | _allow-all stub_ | `--openresty-global-allowed-letsencrypt-domains-func-base64`, `--openresty-computed-allowed-letsencrypt-domains-func-base64` | Base64-encoded Lua function deciding which domains may request a letsencrypt certificate |
 | `bind-address-ipv4` | app or global | none | `--openresty-bind-address-ipv4`, `--openresty-global-bind-address-ipv4`, `--openresty-computed-bind-address-ipv4` | IPv4 address the openresty server block binds to |
 | `bind-address-ipv6` | app or global | `::` | `--openresty-bind-address-ipv6`, `--openresty-global-bind-address-ipv6`, `--openresty-computed-bind-address-ipv6` | IPv6 address the openresty server block binds to |

@@ -73,7 +73,7 @@ trigger-openresty-vhosts-docker-args-process-deploy() {
         continue
       fi
 
-      fn-openresty-check-include-file "$include_dir/$filename"
+      fn-openresty-check-include-file "$APP" "$include_dir/$filename"
       DATA="$(base64 -w 0 <"$include_dir/$filename")"
       output="$output '--label=openresty.include-http-$filename=$DATA'"
     done
@@ -104,7 +104,7 @@ trigger-openresty-vhosts-docker-args-process-deploy() {
         continue
       fi
 
-      fn-openresty-check-include-file "$include_dir/$filename"
+      fn-openresty-check-include-file "$APP" "$include_dir/$filename"
       DATA="$(base64 -w 0 <"$include_dir/$filename")"
       output="$output '--label=openresty.include-location-http-$filename=$DATA'"
     done

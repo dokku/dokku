@@ -151,6 +151,27 @@ fn-nginx-global-client-max-body-size() {
   fn-get-property --app "$APP" --global "client-max-body-size"
 }
 
+fn-nginx-allow-scripting() {
+  declare desc="get the configured allow-scripting value"
+  declare APP="$1"
+
+  fn-get-property --app "$APP" "allow-scripting"
+}
+
+fn-nginx-computed-allow-scripting() {
+  declare desc="get the computed allow-scripting value"
+  declare APP="$1"
+
+  fn-get-property --app "$APP" --computed "allow-scripting"
+}
+
+fn-nginx-global-allow-scripting() {
+  declare desc="get the global allow-scripting value"
+  declare APP="$1"
+
+  fn-get-property --app "$APP" --global "allow-scripting"
+}
+
 fn-nginx-disable-custom-config() {
   declare desc="get the configured disable-custom-config value"
   declare APP="$1"
@@ -421,12 +442,36 @@ fn-nginx-vhosts-http3-listeners-render() {
 }
 
 fn-nginx-vhosts-last-visited-at() {
+  declare desc="output the modification time of the app's access log"
   declare APP="$1"
   local LOG_PATH=$(fn-nginx-access-log-path "$APP")
+
+  if ! "$PLUGIN_CORE_AVAILABLE_PATH/nginx-vhosts/nginx-property" --validate "access-log-path" "$LOG_PATH" >/dev/null 2>&1; then
+    return
+  fi
 
   if [[ "$LOG_PATH" != "off" ]] && [[ "$LOG_PATH" != "/dev/null" ]] && [[ -f "$LOG_PATH" ]]; then
     stat -c %Y "$LOG_PATH"
   fi
+}
+
+fn-nginx-vhosts-validate-log-paths() {
+  declare desc="fails if an app's computed access or error log path is not allowed"
+  declare APP="$1"
+  local key value scope
+
+  for key in "access-log-path" "error-log-path"; do
+    value="$(fn-get-property --app "$APP" --computed "$key")"
+    if "$PLUGIN_CORE_AVAILABLE_PATH/nginx-vhosts/nginx-property" --validate "$key" "$value"; then
+      continue
+    fi
+
+    scope="$APP"
+    if [[ -z "$(fn-get-property --app "$APP" "$key")" ]]; then
+      scope="--global"
+    fi
+    dokku_log_fail "Invalid nginx ${key} value for ${scope}. Update it with: dokku nginx:set ${scope} ${key} <value>"
+  done
 }
 
 fn-nginx-log-root() {

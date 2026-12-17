@@ -101,6 +101,7 @@ assert_nginx_property_set_get() {
 }
 
 @test "(nginx:report) misc properties raw/global/computed" {
+  assert_nginx_property_set_get "allow-scripting" "false" "true"
   assert_nginx_property_set_get "disable-custom-config" "false" "true"
   assert_nginx_property_set_get "http2" "false" "true"
   assert_nginx_property_set_get "http3" "true" "false"
@@ -211,4 +212,74 @@ assert_nginx_property_set_get() {
   echo "output: $output"
   echo "status: $status"
   assert_failure
+}
+
+@test "(nginx:set) rejects log paths outside the log directory" {
+  run /bin/bash -c "dokku nginx:set $TEST_APP access-log-path $DOKKU_ROOT/$TEST_APP/ENV"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid value for access-log-path: must be off or a file in /var/log/nginx"
+
+  run /bin/bash -c "dokku nginx:set $TEST_APP error-log-path /var/log/nginx/../../../etc/passwd"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid value for error-log-path: must be off or a file in /var/log/nginx"
+
+  run /bin/bash -c "dokku nginx:set --global access-log-path /tmp/global-access.log"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid value for access-log-path: must be off or a file in /var/log/nginx"
+
+  run /bin/bash -c "dokku nginx:set $TEST_APP access-log-path /var/log/nginx/$TEST_APP-custom-access.log"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku nginx:report $TEST_APP --nginx-access-log-path"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "/var/log/nginx/$TEST_APP-custom-access.log"
+}
+
+@test "(nginx:access-logs) refuses a stored log path outside the log directory" {
+  echo "logpathsentinelvalue" >/tmp/dokku-log-path-sentinel
+  chown dokku:dokku /tmp/dokku-log-path-sentinel
+  write_stored_nginx_property "$TEST_APP" access-log-path /tmp/dokku-log-path-sentinel
+
+  run /bin/bash -c "dokku nginx:access-logs $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  rm -f /tmp/dokku-log-path-sentinel
+  assert_failure
+  assert_output_contains "Invalid nginx access-log-path value for $TEST_APP"
+  assert_output_not_contains "logpathsentinelvalue"
+}
+
+@test "(nginx:error-logs) refuses a stored global log path outside the log directory" {
+  echo "logpathsentinelvalue" >/tmp/dokku-log-path-sentinel
+  chown dokku:dokku /tmp/dokku-log-path-sentinel
+  write_stored_nginx_property "--global" error-log-path /tmp/dokku-log-path-sentinel
+
+  run /bin/bash -c "dokku nginx:error-logs $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  rm -f /tmp/dokku-log-path-sentinel
+  rm -f "$DOKKU_LIB_ROOT/config/nginx/--global/error-log-path"
+  assert_failure
+  assert_output_contains "Invalid nginx error-log-path value for --global"
+  assert_output_not_contains "logpathsentinelvalue"
+}
+
+write_stored_nginx_property() {
+  declare desc="writes an nginx property file directly, bypassing nginx:set"
+  declare APP="$1" KEY="$2" VALUE="$3"
+  local PROPERTY_DIR="$DOKKU_LIB_ROOT/config/nginx/$APP"
+
+  mkdir -p "$PROPERTY_DIR"
+  echo -n "$VALUE" >"$PROPERTY_DIR/$KEY"
+  chown -R dokku:dokku "$PROPERTY_DIR"
 }

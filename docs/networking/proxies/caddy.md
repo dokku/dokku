@@ -192,7 +192,7 @@ This will add the label `caddy.header=X-Frame-Options DENY` to the app's contain
 dokku ps:rebuild node-js-app
 ```
 
-Label names must start with `caddy.` and may only contain letters, numbers, `.`, `_`, `@`, `/` and `-`. The `caddy` and `caddy_<n>` labels are refused, as the app's site addresses are set from its domains and redirects. Label values may not contain single quotes or control characters such as newlines. Custom labels are only applied when the app has a Caddy site label. A deploy fails if a stored label does not follow these rules. The error names the label to remove with `caddy:labels:remove`.
+Label names must start with `caddy.` and may only contain letters, numbers, `.`, `_`, `@`, `/` and `-`. The `caddy` and `caddy_<n>` labels are refused, as the app's site addresses are set from its domains and redirects. Labels may not use the `root`, `file_server`, `import`, `templates`, `fs` or `php_fastcgi` directives, in any part of the label name and with or without an `_<n>` suffix or `<n>_` order prefix, as they serve or read files inside the Caddy container. Label values may not contain single quotes, control characters such as newlines, or a `unix/` socket address. Custom labels are only applied when the app has a Caddy site label. A deploy fails if a stored label does not follow these rules. The error names the label to remove with `caddy:labels:remove`.
 
 Labels whose names start with `caddy`, `traefik.`, `haproxy.` or `openresty.` that are set on the app's image, such as with a Dockerfile `LABEL` instruction or inherited from a base image, are checked against the same rules when the app is released, and the deploy fails if one does not follow them.
 

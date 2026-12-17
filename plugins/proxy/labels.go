@@ -12,7 +12,21 @@ var (
 	traefikRedirectRegex   = regexp.MustCompile(`^-redirect-[0-9]+-(http|https)$`)
 	openrestyUnsafeValue   = regexp.MustCompile("[;{}\"`\\\\]")
 	traefikRefusedSuffixes = []string{".rule", ".priority"}
+	caddySocketValue       = regexp.MustCompile(`(?i)unix(\+h2c)?/`)
+	caddyOrderPrefix       = regexp.MustCompile(`^[0-9]+_`)
+	caddyIndexSuffix       = regexp.MustCompile(`_[0-9]+$`)
+	traefikInternalValue   = regexp.MustCompile(`(?i)@internal`)
 )
+
+// caddyRefusedDirectives are caddy directives that serve or read files inside the caddy container
+var caddyRefusedDirectives = map[string]bool{
+	"file_server": true,
+	"fs":          true,
+	"import":      true,
+	"php_fastcgi": true,
+	"root":        true,
+	"templates":   true,
+}
 
 // labelPrefixes maps each proxy type to the label key prefix its proxy reads
 var labelPrefixes = map[string]string{
@@ -54,13 +68,13 @@ func ValidateLabel(proxyType string, appName string, key string, value string) e
 
 	switch proxyType {
 	case "caddy":
-		return validateCaddyLabel(key)
+		return validateCaddyLabel(key, value)
 	case "haproxy":
 		return validateHaproxyLabel(appName, key)
 	case "openresty":
 		return validateOpenrestyLabel(key, value)
 	case "traefik":
-		return validateTraefikLabel(appName, key)
+		return validateTraefikLabel(appName, key, value)
 	}
 
 	return nil
@@ -81,10 +95,21 @@ func validateLabelValue(key string, value string) error {
 	return nil
 }
 
-// validateCaddyLabel checks that a caddy label configures the app's own site and does not define a new one
-func validateCaddyLabel(key string) error {
+// validateCaddyLabel checks that a caddy label configures the app's own site and does not define a new one, serve files or use unix sockets
+func validateCaddyLabel(key string, value string) error {
 	if !strings.HasPrefix(key, "caddy.") {
 		return fmt.Errorf("Invalid label name %q: caddy labels must start with \"caddy.\", as site addresses are set from the app's domains", key)
+	}
+
+	for _, segment := range strings.Split(strings.TrimPrefix(key, "caddy."), ".") {
+		directive := caddyIndexSuffix.ReplaceAllString(caddyOrderPrefix.ReplaceAllString(segment, ""), "")
+		if caddyRefusedDirectives[directive] {
+			return fmt.Errorf("Invalid label name %q: the caddy %s directive is not allowed", key, directive)
+		}
+	}
+
+	if caddySocketValue.MatchString(value) {
+		return fmt.Errorf("Invalid value for label %q: must not use a unix socket address", key)
 	}
 
 	return nil
@@ -129,7 +154,11 @@ func validateOpenrestyLabel(key string, value string) error {
 }
 
 // validateTraefikLabel checks that a traefik label configures one of the app's own http routers, services or middlewares and does not set routing rules
-func validateTraefikLabel(appName string, key string) error {
+func validateTraefikLabel(appName string, key string, value string) error {
+	if traefikInternalValue.MatchString(value) && value != "noop@internal" {
+		return fmt.Errorf("Invalid value for label %q: must not refer to a traefik internal service", key)
+	}
+
 	if key == "traefik.enable" || strings.HasPrefix(key, "traefik.docker.") {
 		return nil
 	}

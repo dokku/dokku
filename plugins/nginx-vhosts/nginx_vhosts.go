@@ -45,6 +45,30 @@ func GlobalAccessLogPath() string {
 	return common.PropertyGet("nginx", "--global", "access-log-path")
 }
 
+// AppAllowScripting returns the app-specific allow-scripting value
+func AppAllowScripting(appName string) string {
+	return common.PropertyGet("nginx", appName, "allow-scripting")
+}
+
+// ComputedAllowScripting returns the allow-scripting value for an app, falling back to the global value and then false
+func ComputedAllowScripting(appName string) string {
+	appValue := AppAllowScripting(appName)
+	if appValue != "" {
+		return appValue
+	}
+
+	value := GlobalAllowScripting()
+	if value == "" {
+		value = "false"
+	}
+	return value
+}
+
+// GlobalAllowScripting returns the global allow-scripting value
+func GlobalAllowScripting() string {
+	return common.PropertyGet("nginx", "--global", "allow-scripting")
+}
+
 func AppBindAddressIPv4(appName string) string {
 	return common.PropertyGet("nginx", appName, "bind-address-ipv4")
 }

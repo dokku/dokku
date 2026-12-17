@@ -1130,6 +1130,94 @@ teardown() {
   assert_output_contains "include file is not allowed: test.conf"
 }
 
+@test "(openresty) [includes] include files that serve paths or use sockets stop the deploy" {
+  local INCLUDE_DIR="$DOKKU_LIB_ROOT/data/openresty-vhosts/app-$TEST_APP/openresty-http-includes"
+  dokku proxy:set "$TEST_APP" openresty
+  dokku ports:set "$TEST_APP" http:80:5000
+  mkdir -p "$INCLUDE_DIR"
+  printf 'location /served/ {\n  alias /etc/resty-auto-ssl/;\n  autoindex on;\n}\n' >"$INCLUDE_DIR/test.conf"
+  chown -R dokku:dokku "$DOKKU_LIB_ROOT/data/openresty-vhosts/app-$TEST_APP"
+
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains 'directive "alias" is not allowed in include files'
+
+  printf 'location /upstream/ {\n  proxy_pass http://unix:/var/run/docker.sock:/;\n}\n' >"$INCLUDE_DIR/test.conf"
+  chown dokku:dokku "$INCLUDE_DIR/test.conf"
+
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains 'directive "proxy_pass" may not use a unix socket'
+}
+
+@test "(openresty) [includes] script handlers need allow-scripting" {
+  local INCLUDE_DIR="$DOKKU_LIB_ROOT/data/openresty-vhosts/app-$TEST_APP/openresty-http-includes"
+  dokku proxy:set "$TEST_APP" openresty
+  dokku ports:set "$TEST_APP" http:80:5000
+  mkdir -p "$INCLUDE_DIR"
+  printf 'location /handler {\n  content_by_lua_block {\n    ngx.say("ok")\n  }\n}\n' >"$INCLUDE_DIR/test.conf"
+  chown -R dokku:dokku "$DOKKU_LIB_ROOT/data/openresty-vhosts/app-$TEST_APP"
+
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains 'directive "content_by_lua_block" is not allowed in include files unless allow-scripting is enabled'
+
+  run dokku openresty:set "$TEST_APP" allow-scripting true
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  local fields="$output"
+
+  run /bin/bash -c 'grep -c "^--label=openresty.include-http-test.conf=" <<<"$1"' _ "$fields"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "1"
+}
+
+@test "(openresty:set) refuses log paths outside the log directory" {
+  run dokku openresty:set "$TEST_APP" access-log-path /etc/resty-auto-ssl/app.log
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid value for access-log-path: must be off or a file in /var/log/nginx"
+
+  run dokku openresty:set --global error-log-path /var/log/nginx/../../etc/app.log
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid value for error-log-path: must be off or a file in /var/log/nginx"
+
+  run dokku openresty:set "$TEST_APP" access-log-path /var/log/nginx/custom-access.log
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+}
+
+@test "(openresty) [settings] stored log paths outside the log directory stop the deploy" {
+  dokku proxy:set "$TEST_APP" openresty
+  dokku ports:set "$TEST_APP" http:80:5000
+  mkdir -p "$DOKKU_LIB_ROOT/config/openresty/$TEST_APP"
+  printf '%s' "/etc/resty-auto-ssl/app.log" >"$DOKKU_LIB_ROOT/config/openresty/$TEST_APP/access-log-path"
+  chown -R dokku:dokku "$DOKKU_LIB_ROOT/config/openresty/$TEST_APP"
+
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid openresty access-log-path value"
+}
+
 add_openresty_include() {
   local APP="$1"
   local APP_REPO_DIR="$2"

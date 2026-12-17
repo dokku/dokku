@@ -1,6 +1,7 @@
 package nginxvhosts
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -25,89 +26,95 @@ type appConfigPolicy struct {
 	// LogDir is the directory log files may be written to
 	LogDir string
 
-	// LogPaths are additional log file paths that are allowed as-is
-	LogPaths []string
-
 	// CacheDirs are the directories cache and temp paths may be created in
 	CacheDirs []string
-}
 
-// readDirectives are directives whose path argument is opened by the nginx master process when the config is loaded
-var readDirectives = map[string]bool{
-	"geoip2":                         true,
-	"geoip_city":                     true,
-	"geoip_country":                  true,
-	"geoip_org":                      true,
-	"grpc_ssl_certificate":           true,
-	"grpc_ssl_certificate_key":       true,
-	"grpc_ssl_crl":                   true,
-	"grpc_ssl_password_file":         true,
-	"grpc_ssl_trusted_certificate":   true,
-	"js_import":                      true,
-	"js_include":                     true,
-	"js_path":                        true,
-	"proxy_ssl_certificate":          true,
-	"proxy_ssl_certificate_key":      true,
-	"proxy_ssl_crl":                  true,
-	"proxy_ssl_password_file":        true,
-	"proxy_ssl_trusted_certificate":  true,
-	"ssl_certificate":                true,
-	"ssl_certificate_key":            true,
-	"ssl_client_certificate":         true,
-	"ssl_crl":                        true,
-	"ssl_dhparam":                    true,
-	"ssl_password_file":              true,
-	"ssl_session_ticket_key":         true,
-	"ssl_stapling_file":              true,
-	"ssl_trusted_certificate":        true,
-	"uwsgi_ssl_certificate":          true,
-	"uwsgi_ssl_certificate_key":      true,
-	"uwsgi_ssl_crl":                  true,
-	"uwsgi_ssl_password_file":        true,
-	"uwsgi_ssl_trusted_certificate":  true,
-	"xslt_stylesheet":                true,
-}
+	// ServeDirs are the directories files may be served from or stored in while handling requests
+	ServeDirs []string
 
-// logDirectives are directives whose path argument is a log file opened by the nginx master process
-var logDirectives = map[string]bool{
-	"access_log": true,
-	"error_log":  true,
-}
+	// AllowScripting allows directives that run Lua or njs code in nginx worker processes
+	AllowScripting bool
 
-// cacheDirectives are directives whose path argument is a directory created by the nginx master process
-var cacheDirectives = map[string]bool{
-	"client_body_temp_path": true,
-	"fastcgi_cache_path":    true,
-	"fastcgi_temp_path":     true,
-	"proxy_cache_path":      true,
-	"proxy_temp_path":       true,
-	"scgi_cache_path":       true,
-	"scgi_temp_path":        true,
-	"uwsgi_cache_path":      true,
-	"uwsgi_temp_path":       true,
+	// unsafeCaptures is set when an if condition captures from a variable that may hold parent path segments
+	unsafeCaptures bool
 }
 
 // specialLogTargets are log targets that do not refer to a file in the nginx log directory
-var specialLogTargets = []string{"off", "stderr", "/dev/null", "/dev/stdout", "/dev/stderr"}
+var specialLogTargets = append([]string{"stderr"}, common.NginxSpecialLogTargets...)
 
 // CheckAppConfig checks that a rendered app nginx config only uses allowed paths
 func CheckAppConfig(appName string, configPath string) error {
 	dokkuRoot := common.GetenvWithDefault("DOKKU_ROOT", "/home/dokku")
+	dokkuLibRoot := common.GetenvWithDefault("DOKKU_LIB_ROOT", "/var/lib/dokku")
 	confRoot := getConfRoot()
 	cacheDirs := []string{"/var/cache/nginx", "/var/lib/nginx"}
 	if isOpenRestyInstalled() {
 		cacheDirs = append(cacheDirs, "/var/cache/openresty", "/var/lib/openresty")
 	}
 
+	serveDirs := []string{
+		filepath.Join(dokkuLibRoot, "data", "nginx-vhosts", "dokku-errors"),
+		filepath.Join(dokkuLibRoot, "data", "nginx-vhosts", "app-"+appName),
+	}
+	mountDirs, err := appMountHostPaths(appName)
+	if err != nil {
+		return err
+	}
+	serveDirs = append(serveDirs, mountDirs...)
+
 	policy := appConfigPolicy{
-		ConfRoot:    confRoot,
-		IncludeDirs: []string{confRoot, filepath.Join(dokkuRoot, appName, "nginx.conf.d")},
-		LogDir:      getLogRoot(),
-		LogPaths:    []string{ComputedAccessLogPath(appName), ComputedErrorLogPath(appName)},
-		CacheDirs:   cacheDirs,
+		ConfRoot:       confRoot,
+		IncludeDirs:    []string{confRoot, filepath.Join(dokkuRoot, appName, "nginx.conf.d")},
+		LogDir:         getLogRoot(),
+		CacheDirs:      cacheDirs,
+		ServeDirs:      serveDirs,
+		AllowScripting: ComputedAllowScripting(appName) == "true",
 	}
 
 	return policy.check(configPath)
+}
+
+// appMountHostPaths returns the absolute host paths of the storage mounts attached to an app's deployed containers
+func appMountHostPaths(appName string) ([]string, error) {
+	if !common.PlugnTriggerExists("storage-app-mounts") {
+		return []string{}, nil
+	}
+
+	result, err := common.CallPlugnTrigger(common.PlugnTriggerInput{
+		Trigger: "storage-app-mounts",
+		Args:    []string{appName, "deploy"},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("unable to list storage mounts: %w", err)
+	}
+
+	return parseMountHostPaths(result.StdoutContents())
+}
+
+// parseMountHostPaths returns the absolute host paths in the output of the storage-app-mounts trigger
+func parseMountHostPaths(output string) ([]string, error) {
+	output = strings.TrimSpace(output)
+	paths := []string{}
+	if output == "" {
+		return paths, nil
+	}
+
+	var mounts []struct {
+		Entry struct {
+			HostPath string `json:"host_path"`
+		} `json:"entry"`
+	}
+	if err := json.Unmarshal([]byte(output), &mounts); err != nil {
+		return nil, fmt.Errorf("unable to parse storage mounts: %w", err)
+	}
+
+	for _, mount := range mounts {
+		if filepath.IsAbs(mount.Entry.HostPath) {
+			paths = append(paths, filepath.Clean(mount.Entry.HostPath))
+		}
+	}
+
+	return paths, nil
 }
 
 // check parses a config file and checks every directive in it
@@ -143,7 +150,13 @@ func (p appConfigPolicy) checkFile(configPath string, seen map[string]bool, dept
 	}
 
 	for _, config := range payload.Config {
-		if err := p.checkDirectives(configPath, config.Parsed, seen, depth); err != nil {
+		if hasUnsafeCaptures(config.Parsed) {
+			p.unsafeCaptures = true
+		}
+	}
+
+	for _, config := range payload.Config {
+		if err := p.checkDirectives(configPath, config.Parsed, "", seen, depth); err != nil {
 			return err
 		}
 	}
@@ -152,13 +165,13 @@ func (p appConfigPolicy) checkFile(configPath string, seen map[string]bool, dept
 }
 
 // checkDirectives checks a list of directives and their blocks
-func (p appConfigPolicy) checkDirectives(configPath string, directives crossplane.Directives, seen map[string]bool, depth int) error {
+func (p appConfigPolicy) checkDirectives(configPath string, directives crossplane.Directives, parent string, seen map[string]bool, depth int) error {
 	for _, directive := range directives {
-		if err := p.checkDirective(configPath, directive, seen, depth); err != nil {
+		if err := p.checkDirective(configPath, directive, parent, seen, depth); err != nil {
 			return fmt.Errorf("%s:%d: %w", configPath, directive.Line, err)
 		}
 
-		if err := p.checkDirectives(configPath, directive.Block, seen, depth); err != nil {
+		if err := p.checkDirectives(configPath, directive.Block, directive.Directive, seen, depth); err != nil {
 			return err
 		}
 	}
@@ -167,7 +180,7 @@ func (p appConfigPolicy) checkDirectives(configPath string, directives crossplan
 }
 
 // checkDirective checks a single directive against the policy
-func (p appConfigPolicy) checkDirective(configPath string, directive *crossplane.Directive, seen map[string]bool, depth int) error {
+func (p appConfigPolicy) checkDirective(configPath string, directive *crossplane.Directive, parent string, seen map[string]bool, depth int) error {
 	name := directive.Directive
 	if name == "include" {
 		return p.checkInclude(directive, seen, depth)
@@ -181,11 +194,29 @@ func (p appConfigPolicy) checkDirective(configPath string, directive *crossplane
 		return fmt.Errorf("the %s directive is not allowed", name)
 	}
 
+	if !p.AllowScripting && common.IsScriptingNginxDirective(name) {
+		return fmt.Errorf("the %s directive is not allowed unless allow-scripting is enabled", name)
+	}
+
+	if common.NginxDirectiveTargetsUnixSocket(name, directive.Args, parent) {
+		return fmt.Errorf("%s may not use a unix socket", name)
+	}
+
 	if len(directive.Args) == 0 {
 		return nil
 	}
 
-	if readDirectives[name] {
+	if common.NginxServeDirectives[name] {
+		return p.checkServePath(name, directive.Args[0])
+	}
+
+	for _, arg := range common.NginxUriArgs(name, directive.Args) {
+		if err := common.CheckNginxUriVariables(name, arg, p.unsafeCaptures); err != nil {
+			return err
+		}
+	}
+
+	if common.NginxReadDirectives[name] {
 		value := directive.Args[0]
 		if name == "js_import" {
 			value = directive.Args[len(directive.Args)-1]
@@ -193,11 +224,11 @@ func (p appConfigPolicy) checkDirective(configPath string, directive *crossplane
 		return p.checkReadPath(name, value)
 	}
 
-	if logDirectives[name] {
+	if common.NginxLogDirectives[name] {
 		return p.checkLogPath(name, directive.Args[0])
 	}
 
-	if cacheDirectives[name] {
+	if common.NginxCacheDirectives[name] {
 		return p.checkCachePath(name, directive.Args[0])
 	}
 
@@ -278,12 +309,6 @@ func (p appConfigPolicy) checkLogPath(name string, value string) error {
 		return nil
 	}
 
-	for _, logPath := range p.LogPaths {
-		if logPath != "" && value == logPath {
-			return nil
-		}
-	}
-
 	if !filepath.IsAbs(value) {
 		return fmt.Errorf("%s path %s is not in an allowed directory", name, value)
 	}
@@ -298,7 +323,7 @@ func (p appConfigPolicy) checkLogPath(name string, value string) error {
 		if !isWithinAny(resolvePath(dir), []string{p.LogDir}, false) {
 			return fmt.Errorf("%s path %s is not in an allowed directory", name, value)
 		}
-		return nil
+		return common.CheckNginxUriVariables(name, value, p.unsafeCaptures)
 	}
 
 	if !isWithinAny(resolvePath(value), []string{p.LogDir}, true) {
@@ -321,6 +346,46 @@ func (p appConfigPolicy) checkCachePath(name string, value string) error {
 	return nil
 }
 
+// checkServePath checks that a path used while handling requests is inside an allowed directory and only uses safe variables
+func (p appConfigPolicy) checkServePath(name string, value string) error {
+	if common.IsNginxStoreToggle(name, value) {
+		return nil
+	}
+
+	if !filepath.IsAbs(value) {
+		return fmt.Errorf("%s path %s is not in an allowed directory", name, value)
+	}
+
+	if err := common.CheckNginxUriVariables(name, value, p.unsafeCaptures); err != nil {
+		return err
+	}
+
+	static := value
+	if index := strings.Index(value, "$"); index >= 0 {
+		static = value[:index]
+		if !strings.HasSuffix(static, "/") {
+			static = filepath.Dir(static)
+		}
+	}
+
+	if common.HasNginxDotSegment(static) || !isWithinAny(resolvePath(static), p.ServeDirs, false) {
+		return fmt.Errorf("%s path %s is not in an allowed directory", name, value)
+	}
+
+	return nil
+}
+
+// hasUnsafeCaptures returns whether an if condition sets regex captures from a variable that may hold parent path segments
+func hasUnsafeCaptures(directives crossplane.Directives) bool {
+	for _, directive := range directives {
+		if common.NginxIfSetsUnsafeCaptures(directive.Directive, directive.Args) || hasUnsafeCaptures(directive.Block) {
+			return true
+		}
+	}
+
+	return false
+}
+
 // absolutePath resolves a path relative to the nginx config root, the way nginx does
 func (p appConfigPolicy) absolutePath(value string) string {
 	if filepath.IsAbs(value) {
@@ -340,8 +405,16 @@ func checkReadable(path string) error {
 	return f.Close()
 }
 
-// resolvePath resolves symlinks in the longest existing prefix of a path and appends the rest
+// maxSymlinkDepth is the longest chain of dangling symlinks resolvePath follows
+const maxSymlinkDepth = 40
+
+// resolvePath resolves symlinks in the longest existing prefix of a path, including dangling symlinks, and appends the rest
 func resolvePath(path string) string {
+	return resolvePathDepth(path, 0)
+}
+
+// resolvePathDepth resolves a path, following at most maxSymlinkDepth dangling symlinks
+func resolvePathDepth(path string, depth int) string {
 	path = filepath.Clean(path)
 	rest := ""
 	current := path
@@ -349,6 +422,15 @@ func resolvePath(path string) string {
 		resolved, err := filepath.EvalSymlinks(current)
 		if err == nil {
 			return filepath.Join(resolved, rest)
+		}
+
+		if info, lerr := os.Lstat(current); lerr == nil && info.Mode()&os.ModeSymlink != 0 && depth < maxSymlinkDepth {
+			if target, rerr := os.Readlink(current); rerr == nil {
+				if !filepath.IsAbs(target) {
+					target = filepath.Join(filepath.Dir(current), target)
+				}
+				return resolvePathDepth(filepath.Join(target, rest), depth+1)
+			}
 		}
 
 		parent := filepath.Dir(current)

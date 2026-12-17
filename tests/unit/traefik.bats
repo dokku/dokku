@@ -986,6 +986,24 @@ teardown() {
   assert_failure
 }
 
+@test "(traefik:labels:add) refuses internal services" {
+  run dokku traefik:labels:add "$TEST_APP" "traefik.http.routers.$TEST_APP-web-http.service" "api@internal"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "must not refer to a traefik internal service"
+
+  run /bin/bash -c "test -s $DOKKU_LIB_ROOT/config/traefik/$TEST_APP/labels"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run dokku traefik:labels:add "$TEST_APP" "traefik.http.routers.$TEST_APP-redirect-0-https.service" "noop@internal"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+}
+
 @test "(traefik:labels:add) stores backslashes literally" {
   run dokku traefik:labels:add "$TEST_APP" "traefik.http.middlewares.$TEST_APP-web-http.headers.customresponseheaders.X-Test" 'x\x27 --privileged -v /:/host \n'
   echo "output: $output"
