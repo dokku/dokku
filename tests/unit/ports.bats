@@ -2,24 +2,22 @@
 
 load test_helper
 
+SERVICE_NAME="db-${UUID:0:8}"
+
 setup() {
   global_setup
   [[ -f "$DOKKU_ROOT/VHOST" ]] && cp -fp "$DOKKU_ROOT/VHOST" "$DOKKU_ROOT/VHOST.bak"
   create_app
 
-  dokku postgres:destroy $TEST_APP --force 2>/dev/null || true
-  dokku redis:destroy $TEST_APP --force 2>/dev/null || true
-  dokku postgres:destroy $TEST_APP-other --force 2>/dev/null || true
-  dokku redis:destroy $TEST_APP-other --force 2>/dev/null || true
+  dokku postgres:destroy $SERVICE_NAME --force 2>/dev/null || true
+  dokku redis:destroy $SERVICE_NAME --force 2>/dev/null || true
 }
 
 teardown() {
   destroy_app
 
-  dokku postgres:destroy $TEST_APP --force 2>/dev/null || true
-  dokku redis:destroy $TEST_APP --force 2>/dev/null || true
-  dokku postgres:destroy $TEST_APP-other --force 2>/dev/null || true
-  dokku redis:destroy $TEST_APP-other --force 2>/dev/null || true
+  dokku postgres:destroy $SERVICE_NAME --force 2>/dev/null || true
+  dokku redis:destroy $SERVICE_NAME --force 2>/dev/null || true
 
   [[ -f "$DOKKU_ROOT/VHOST.bak" ]] && mv "$DOKKU_ROOT/VHOST.bak" "$DOKKU_ROOT/VHOST" && chown dokku:dokku "$DOKKU_ROOT/VHOST"
   global_teardown
@@ -274,22 +272,22 @@ teardown() {
   echo "status: $status"
   assert_success
 
-  run /bin/bash -c "dokku postgres:create $TEST_APP"
+  run /bin/bash -c "dokku postgres:create $SERVICE_NAME"
   echo "output: $output"
   echo "status: $status"
   assert_success
 
-  run /bin/bash -c "dokku postgres:link $TEST_APP $TEST_APP"
+  run /bin/bash -c "dokku postgres:link $SERVICE_NAME $TEST_APP"
   echo "output: $output"
   echo "status: $status"
   assert_success
 
-  run /bin/bash -c "dokku redis:create $TEST_APP"
+  run /bin/bash -c "dokku redis:create $SERVICE_NAME"
   echo "output: $output"
   echo "status: $status"
   assert_success
 
-  run /bin/bash -c "dokku redis:link $TEST_APP $TEST_APP"
+  run /bin/bash -c "dokku redis:link $SERVICE_NAME $TEST_APP"
   echo "output: $output"
   echo "status: $status"
   assert_success

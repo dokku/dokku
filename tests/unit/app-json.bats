@@ -125,6 +125,8 @@ teardown() {
 }
 
 @test "(app-json) tini test" {
+  local SERVICE_NAME="db-${UUID:0:8}"
+
   if ! dokku plugin:installed postgres; then
     run /bin/bash -c "dokku plugin:install https://github.com/dokku/dokku-postgres.git"
     echo "output: $output"
@@ -144,22 +146,22 @@ teardown() {
   echo "status: $status"
   assert_success
 
-  run /bin/bash -c "dokku postgres:create $TEST_APP"
+  run /bin/bash -c "dokku postgres:create $SERVICE_NAME"
   echo "output: $output"
   echo "status: $status"
   assert_success
 
-  run /bin/bash -c "dokku postgres:link $TEST_APP $TEST_APP"
+  run /bin/bash -c "dokku postgres:link $SERVICE_NAME $TEST_APP"
   echo "output: $output"
   echo "status: $status"
   assert_success
 
-  run /bin/bash -c "dokku redis:create $TEST_APP"
+  run /bin/bash -c "dokku redis:create $SERVICE_NAME"
   echo "output: $output"
   echo "status: $status"
   assert_success
 
-  run /bin/bash -c "dokku redis:link $TEST_APP $TEST_APP"
+  run /bin/bash -c "dokku redis:link $SERVICE_NAME $TEST_APP"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -169,22 +171,22 @@ teardown() {
   echo "status: $status"
   assert_success
 
-  run /bin/bash -c "dokku postgres:unlink $TEST_APP $TEST_APP"
+  run /bin/bash -c "dokku postgres:unlink $SERVICE_NAME $TEST_APP"
   echo "output: $output"
   echo "status: $status"
   assert_success
 
-  run /bin/bash -c "dokku redis:unlink $TEST_APP $TEST_APP"
+  run /bin/bash -c "dokku redis:unlink $SERVICE_NAME $TEST_APP"
   echo "output: $output"
   echo "status: $status"
   assert_success
 
-  run /bin/bash -c "dokku postgres:destroy $TEST_APP --force"
+  run /bin/bash -c "dokku postgres:destroy $SERVICE_NAME --force"
   echo "output: $output"
   echo "status: $status"
   assert_success
 
-  run /bin/bash -c "dokku redis:destroy $TEST_APP --force"
+  run /bin/bash -c "dokku redis:destroy $SERVICE_NAME --force"
   echo "output: $output"
   echo "status: $status"
   assert_success
