@@ -46,6 +46,6 @@ Tag your questions with `dokku` to enable existing users of Stack Overflow to fi
 
 ### IRC (on libera.chat)
 
-- [irc.libera.chat/#dokku](https://webchat.libera.chat/?channels=dokku)
+- [irc.libera.chat/#dokku](https://web.libera.chat/?channels=dokku)
 
 This location isn't as well monitored as Slack, and loses history. Chat is synced to Discord and Slack

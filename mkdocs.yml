@@ -38,7 +38,7 @@ extra:
     - icon: fontawesome/brands/slack
       link: https://slack.dokku.com/
     - icon: fontawesome/solid/hashtag
-      link: https://webchat.libera.chat/?channels=dokku
+      link: https://web.libera.chat/?channels=dokku
     - icon: fontawesome/brands/twitter
       link: https://twitter.com/dokku
     - icon: fontawesome/solid/comments
