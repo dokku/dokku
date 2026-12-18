@@ -111,7 +111,7 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_failure
-  assert_output_contains "transport 'file' not allowed"
+  assert_output_contains "transport 'file' not allowed" -1
 
   run test -f "$WORK_DIR/build/sub/README"
   echo "output: $output"
