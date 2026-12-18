@@ -9,7 +9,7 @@
       "namespace": "cert-manager",
       "create_namespace": true,
       "repo_url": "https://charts.jetstack.io",
-      "version": "v1.21.3",
+      "version": "v1.22.0",
       "kube_version": ">=1.33.0-0",
       "default_enabled": true,
       "fallbacks": [
