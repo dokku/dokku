@@ -16,6 +16,10 @@ import (
 // finished tarball is the only thing written to stdout; all logging goes to
 // stderr so callers can capture the path.
 func CommandExport(appNames []string, serviceSpecs []string, backupDir string, includeStorage bool) error {
+	if err := validateBackupDirForCaller(backupDir); err != nil {
+		return err
+	}
+
 	createdAt := time.Now().UTC()
 	if backupDir == "" {
 		backupDir = os.TempDir()

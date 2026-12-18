@@ -221,6 +221,12 @@ func CommandSet(appName string, property string, value string, values []string) 
 		return fmt.Errorf("Invalid network name specified: %s", value)
 	}
 
+	if property == "initial-network" {
+		if err := validateInitialNetworkForCaller(value); err != nil {
+			return err
+		}
+	}
+
 	if attachProperties[property] {
 		for _, networkName := range values {
 			if !isValidNetworkName(networkName) {

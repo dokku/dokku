@@ -59,7 +59,7 @@ For users that require further customization in the `build` phase, you may use b
 dokku docker-options:add node-js-app build '--env NODE_ENV=production'
 ```
 
-Variables set by the `config` plugin take precedence over an `--env` value for the same key. Values may be given as `--option value` or `--option=value`, flags must be given without a value, and any other option is ignored.
+Variables set by the `config` plugin take precedence over an `--env` value for the same key. Values may be given as `--option value` or `--option=value`, flags must be given without a value, and any other option is ignored. The `--env-file`, `--lifecycle-image`, `--trust-builder`, `--trust-extra-buildpacks` and `--userns-host` options, `--volume` bind mounts, `--cache` values with `format=bind` or a named volume, `--network host` or `container:<name>`, and `--buildpack`, `--pre-buildpack`, `--post-buildpack` and `--extension` values that refer to a path outside of the app source can only be added by `root` on the Dokku server. See [Options that require root](/docs/advanced-usage/docker-options.md#options-that-require-root).
 
 ### Changing the `project.toml` location
 

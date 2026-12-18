@@ -382,3 +382,46 @@ EOF
   assert_success
   assert_output "--label com.example.owner=team"
 }
+
+@test "(docker-options:add) host options as non-root" {
+  for option in "-v /:/h" "--privileged" "--use-api-socket" "--network host" "--network name=host"; do
+    run /bin/bash -c "sudo -u dokku -H dokku docker-options:add $TEST_APP deploy '$option'"
+    echo "option: $option"
+    echo "output: $output"
+    echo "status: $status"
+    assert_failure
+    assert_output_contains "option can only be added as root on the Dokku server"
+  done
+
+  run /bin/bash -c "sudo -u dokku -H dokku docker-options:add $TEST_APP build '--secret id=a,src=/etc/passwd'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "The --secret option can only be added as root on the Dokku server"
+
+  run /bin/bash -c "dokku docker-options:report $TEST_APP --docker-options-deploy"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output ""
+
+  run /bin/bash -c "sudo -u dokku -H dokku docker-options:add $TEST_APP deploy '-v /data'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku docker-options:add $TEST_APP deploy '-v /tmp/host:/h'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku docker-options:add $TEST_APP deploy '--privileged'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku docker-options:add $TEST_APP build '--secret id=a,src=/etc/passwd'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+}

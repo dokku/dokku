@@ -19,6 +19,10 @@ import (
 // a failed or access-denied item is skipped and reported in the closing
 // summary; the rest of the import proceeds.
 func CommandImport(backupFile string, appNames []string, serviceSpecs []string, force bool, installPlugins bool) error {
+	if err := requireRootCaller("backup:import"); err != nil {
+		return err
+	}
+
 	if !common.FileExists(backupFile) {
 		return fmt.Errorf("backup file does not exist: %s", backupFile)
 	}
