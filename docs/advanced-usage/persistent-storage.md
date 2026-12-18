@@ -118,7 +118,7 @@ Users deploying via Dockerfile will want to specify `--chown false` and manually
 
 The `--chown` flag - whether on `storage:create` or `storage:ensure-directory` - only manages the default `/var/lib/dokku/data/storage/<name>` location. If a custom `<path>` is passed to `storage:create`, the chown call is refused and the operator must chown the path themselves.
 
-Setting ownership or permissions on, and removing, a directory in the default location is done by helpers that act on the storage directory recorded in `/etc/dokku/storage-directory` when the storage plugin is installed. After changing `DOKKU_LIB_PATH`, run `dokku plugin:install` to update it. If `/var/lib/dokku/data/storage` is itself a symlink, the recorded directory is its target. The helpers refuse a storage directory entry that is a symlink. To keep storage for an app on another disk, pass that path to `storage:create` instead of linking an entry under the default location.
+Setting ownership or permissions on, and removing, a directory in the default location is done by helpers that act on the storage directory recorded in `/etc/dokku/storage-directory` when the storage plugin is installed. After changing `DOKKU_LIB_PATH`, run `dokku plugin:install` to update it. If `/var/lib/dokku/data/storage` is itself a symlink, the recorded directory is its target. The helpers refuse a storage directory entry that is a symlink. To keep storage for an app on another disk, pass that path to `storage:create` as `root` on the Dokku server instead of linking an entry under the default location. See [Host paths outside the storage directory](#host-paths-outside-the-storage-directory).
 
 > [!WARNING]
 > Failing to set the correct directory ownership may result in issues in persisting files written to the mounted storage directory.
@@ -247,9 +247,11 @@ Dokku supports mounting both explicit host paths as well as docker volumes via t
 dokku storage:mount node-js-app /var/lib/dokku/data/storage/node-js-app:/app/storage
 
 # mount the docker volume into your container's /app/storage directory, relative to the container root (/)
-# docker volumes _must_ exist prior to usage.
+# docker volumes _must_ exist prior to usage, and can only be mounted by root on the Dokku server.
 dokku storage:mount node-js-app some-docker-volume:/app/storage
 ```
+
+Host paths other than a directory directly inside `/var/lib/dokku/data/storage`, and docker volumes, can only be mounted by `root` on the Dokku server. See [Host paths outside the storage directory](#host-paths-outside-the-storage-directory).
 
 In the first example, Dokku will then mount the shared contents of `/var/lib/dokku/data/storage/node-js-app` to `/app/storage` inside the container.  The mount point is *not* relative to your app's working directory, and is instead relative to the root (`/`) of the container. Mounts are only available for containers created via `run` and by the deploy process, and not during the build process. A mount is bound into every process type unless `--process-type` narrows it - see [scoping a mount to a process type](#scoping-a-mount-to-a-process-type). In addition, the host path is never auto-created by either Dokku or Docker, and should be an explicit path, not one relative to the current working directory.
 
@@ -474,6 +476,26 @@ dokku storage:destroy node-js-data --force
 
 `--destroy-host-dir` is docker-local only. On a k3s entry the underlying volume is already governed by the reclaim policy recorded on the entry, so passing the flag is an error.
 
+### Host paths outside the storage directory
+
+Mounting a host path gives an app's containers read and write access to it, as `root` through the Docker daemon. Unless the command is run by `root` on the Dokku server, `storage:create`, `storage:mount` and `storage:exec` only accept a host path that is a directory directly inside the storage directory (`/var/lib/dokku/data/storage` by default):
+
+- The directory name may contain letters, numbers, `_`, `.` and `-`, and may not start with `.`.
+- Deeper paths such as `/var/lib/dokku/data/storage/node-js-app/uploads` are refused, as is a directory that is a symlink.
+- Docker volumes are refused.
+- A directory in the storage directory may be used by more than one app, so any caller allowed to run these commands can mount a directory another app uses.
+
+Users running commands over ssh, including the default `dokku` user, are not `root`. To use another path, a docker volume or a symlinked directory, run the command as `root` on the Dokku server:
+
+```shell
+sudo dokku storage:create node-js-data /mnt/data/node-js-app
+sudo dokku storage:mount node-js-app node-js-data --container-dir /app/storage
+```
+
+The same applies to mounting an existing storage entry by name, including the `legacy-<hash>` entries created from `host:container` mounts, and to `storage:exec`, when the entry's host path does not follow these rules. Re-declaring a mount that the app already has, with the same container path, process type, phases, subpath, read-only flag, volume options and chown option, is still allowed, so declarative tooling can keep converging an app's mounts. A mount created with the `:rw` option cannot be re-declared with `--replace`, which drops that option, but can be re-declared with `storage:mount <app> <entry> --container-dir <path> --volume-options rw`.
+
+Mounts created before this check was added keep working. Review them with `storage:list <app>` and `storage:list-entries`.
+
 ### HostPath volumes on k3s
 
 A hostPath-backed entry on the `k3s` scheduler, created by passing a `<path>` without a `--storage-class-name`, stores its data in a directory on a single node. After a successful deploy of an app that mounts such an entry, Dokku pins its PersistentVolume to the node the app's running pods use, not counting pods started by `storage:exec`, by adding a required node affinity on `kubernetes.io/hostname`. Pods that mount the entry later, such as those moved by a node drain, are then only scheduled on that node instead of mounting an empty directory on another one. Only entries with the `ReadWriteOnce` or `ReadWriteOncePod` access mode are pinned. A `ReadWriteMany` or `ReadOnlyMany` entry is expected to use a path shared between nodes, such as a network mount present on every node, and is never pinned.
@@ -608,6 +630,8 @@ By default, Dokku will only bind storage mounts during the deploy and run phases
 ```shell
 dokku docker-options:add node-js-app build "-v /tmp/python-test:/opt/test"
 ```
+
+Bind mounts added with `docker-options:add` can only be added by `root` on the Dokku server. See [Options that require root](/docs/advanced-usage/docker-options.md#options-that-require-root).
 
 You cannot use mounted volumes during the build phase of a Dockerfile deploy. This is because Docker does not support volumes when executing `docker build`.
 

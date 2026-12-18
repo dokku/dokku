@@ -54,6 +54,7 @@ func TestCommandMountRejectsSchedulerMismatch(t *testing.T) {
 func TestCommandMountAcceptsMatchingScheduler(t *testing.T) {
 	RegisterTestingT(t)
 	setupTestApp(t, "demo")
+	t.Setenv("SSH_USER", "root")
 
 	Expect(SaveEntry(&Entry{
 		Name:      "demo-data",

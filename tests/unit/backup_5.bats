@@ -77,3 +77,24 @@ teardown() {
   echo "output: $output"
   assert_output "original"
 }
+
+@test "(backup:import) import and --backup-dir as non-root" {
+  run /bin/bash -c "dokku backup:export --app $TEST_APP --backup-dir /tmp 2>/dev/null"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  local backup_file="$output"
+  chmod 644 "$backup_file"
+
+  run /bin/bash -c "sudo -u dokku -H dokku backup:import --force '$backup_file'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "backup:import can only be run as root on the Dokku server"
+
+  run /bin/bash -c "sudo -u dokku -H dokku backup:export --app $TEST_APP --backup-dir /var/lib/dokku"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "--backup-dir can only be set to a directory other than /tmp as root on the Dokku server"
+}

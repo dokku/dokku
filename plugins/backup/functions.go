@@ -258,3 +258,22 @@ func setOwnership(path string) error {
 		})
 	})
 }
+
+// requireRootCaller refuses a command unless it is run by root on the Dokku server
+func requireRootCaller(command string) error {
+	if common.IsRootCaller() {
+		return nil
+	}
+
+	return fmt.Errorf("%s can only be run as root on the Dokku server", command)
+}
+
+// validateBackupDirForCaller refuses a backup directory other than the default
+// unless the command is run by root on the Dokku server
+func validateBackupDirForCaller(dir string) error {
+	if common.IsRootCaller() || dir == "" || filepath.Clean(dir) == "/tmp" {
+		return nil
+	}
+
+	return fmt.Errorf("--backup-dir can only be set to a directory other than /tmp as root on the Dokku server")
+}

@@ -40,6 +40,14 @@ func CommandCreate(input CommandCreateInput) error {
 	}
 
 	hostPath := input.Path
+	if hostPath != "" {
+		if filepath.IsAbs(hostPath) {
+			hostPath = filepath.Clean(hostPath)
+		}
+		if err := ValidateHostPathForCaller(hostPath); err != nil {
+			return err
+		}
+	}
 	if scheduler == SchedulerDockerLocal && hostPath == "" {
 		hostPath = filepath.Join(GetStorageDirectory(), input.Name)
 	}
@@ -377,6 +385,12 @@ func CommandExec(input CommandExecInput) error {
 	entry, err := LoadEntry(input.Name)
 	if err != nil {
 		return err
+	}
+
+	if entry.HostPath != "" {
+		if err := ValidateHostPathForCaller(entry.HostPath); err != nil {
+			return err
+		}
 	}
 
 	image := input.Image

@@ -230,3 +230,13 @@ var networkNameRegexp = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 func isValidNetworkName(networkName string) bool {
 	return len(networkName) <= 128 && networkNameRegexp.MatchString(networkName)
 }
+
+// validateInitialNetworkForCaller refuses the host network as an initial
+// network unless the command is run by root on the Dokku server
+func validateInitialNetworkForCaller(value string) error {
+	if strings.EqualFold(value, "host") && !common.IsRootCaller() {
+		return errors.New("The host network can only be set as the initial-network as root on the Dokku server")
+	}
+
+	return nil
+}

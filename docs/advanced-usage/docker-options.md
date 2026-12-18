@@ -52,6 +52,32 @@ dokku docker-options:add node-js-app deploy "--sysctl net.ipv4.ip_unprivileged_p
 
 Docker supports volume and host directory mounting via the `-v` or `--volume` flags. In order to simplify usage, Dokku provides a `storage` plugin as an abstraction to interact with persistent storage. In most cases, the Dokku project recommends using the persistent storage plugin over directly manipulating docker options at different phases. See the [persistent storage documentation](/docs/advanced-usage/persistent-storage.md) for more information on how to attach persistent storage to your app.
 
+Bind mounts and docker volumes added with `-v` or `--volume` can only be added by `root` on the Dokku server. Anonymous volumes, given as a single container path such as `-v /data`, can be added by any caller.
+
+#### Options that require root
+
+Some options give an app's containers or builds access to the Dokku host, such as its files, devices, namespaces or Docker socket. Unless `docker-options:add` is run by `root` on the Dokku server, it refuses these options for every phase. Users running commands over ssh, including the default `dokku` user, are not `root`, and should run the command with `sudo dokku docker-options:add ...` on the server instead.
+
+The following options are refused in any form, including `--option=value` and bundled single-letter flags such as `-tv /:/host`:
+
+- `--allow`, `--cap-add`, `--cgroup-parent`, `--cidfile`, `--device` and every option starting with `--device`, `--env-file`, `--label-file`, `--mount`, `--privileged`, `--runtime`, `--secret`, `--ssh`, `--use-api-socket`, `--volume-driver` and `--volumes-from`
+- the `pack` options `--lifecycle-image`, `--trust-builder`, `--trust-extra-buildpacks` and `--userns-host`
+
+The following options are refused for some values:
+
+- `-v` and `--volume`: any value containing `:`, such as a bind mount or a named volume.
+- `--network` and `--net`: `host` or `container:<name>`, including as the `name=` field of the `--network name=<network>,alias=<alias>` form.
+- `--ipc` and `--pid`: `host` or `container:<name>`.
+- `--uts`, `--userns` and `--cgroupns`: `host`.
+- `--security-opt`: any value other than `no-new-privileges`, `no-new-privileges:true` or `no-new-privileges=true`.
+- `--cache-to` and `--cache-from`: `type=local`.
+- the `pack` option `--cache`: `format=bind`, or `format=volume` with a `name`.
+- `--buildpack`, `-b`, `--pre-buildpack`, `--post-buildpack` and `--extension`: a value starting with `/`, `~` or `file:`, or with a `..` path segment. The `nixpacks` builder reads `-b` as `--build-cmd`, so a build command starting with an absolute path must use `--build-cmd` or be added by `root`.
+
+An option that is checked by value is also refused when its value is not part of the same option, such as `docker-options:add node-js-app deploy "--network"`, and a value that cannot be parsed is refused.
+
+Options added before this check was added keep working. Review them with `docker-options:report <app>`, and remove them with `docker-options:remove`.
+
 ### Commands
 
 #### Add Docker options
@@ -259,6 +285,8 @@ Multiple `--process` flags can be combined to apply the same option to several p
 ```shell
 dokku docker-options:add --process web --process api node-js-app deploy "-v /shared:/shared"
 ```
+
+As this example adds a bind mount, it must be run by `root` on the Dokku server. See [Options that require root](#options-that-require-root).
 
 If `--process` names a process type that is not currently declared in the app's `Procfile`, the command succeeds but emits a warning. This allows configuring options ahead of a deploy that adds the new process type.
 

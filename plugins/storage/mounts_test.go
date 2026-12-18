@@ -632,6 +632,7 @@ func TestCommandMountReplaceRejectsUnregisteredEntry(t *testing.T) {
 func TestCommandMountReplaceAcceptsLegacyHostPath(t *testing.T) {
 	RegisterTestingT(t)
 	setupTestApp(t, "demo")
+	t.Setenv("SSH_USER", "root")
 
 	Expect(CommandMount(CommandMountInput{
 		AppName: "demo",
@@ -656,6 +657,7 @@ func TestCommandMountReplaceAcceptsLegacyHostPath(t *testing.T) {
 func TestCommandMountReplaceAcceptsLegacyHostPathWithTokens(t *testing.T) {
 	RegisterTestingT(t)
 	setupTestApp(t, "demo")
+	t.Setenv("SSH_USER", "root")
 
 	Expect(CommandMount(CommandMountInput{
 		AppName: "demo",

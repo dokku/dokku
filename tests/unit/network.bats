@@ -781,3 +781,33 @@ teardown() {
   assert_failure
   assert_output_contains "Invalid initial-network"
 }
+
+@test "(network:set) initial-network host as non-root" {
+  run /bin/bash -c "sudo -u dokku -H dokku network:set $TEST_APP initial-network host"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "The host network can only be set as the initial-network as root on the Dokku server"
+
+  run /bin/bash -c "sudo -u dokku -H dokku network:set --global initial-network host"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "The host network can only be set as the initial-network as root on the Dokku server"
+
+  run /bin/bash -c "dokku network:report $TEST_APP --network-initial-network"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output ""
+
+  run /bin/bash -c "dokku network:set $TEST_APP initial-network host"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku network:set $TEST_APP initial-network"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+}

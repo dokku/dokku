@@ -45,6 +45,9 @@ func CommandAdd(appName string, processes []string, phasesArg string, option str
 		if err := validateOptionLabels(opt); err != nil {
 			return err
 		}
+		if err := validateOptionHostAccess(opt); err != nil {
+			return err
+		}
 	}
 
 	processes = dedupeProcesses(append(processes, extractedProcesses...))
