@@ -94,7 +94,7 @@
       "namespace": "keda",
       "create_namespace": true,
       "repo_url": "https://kedacore.github.io/charts",
-      "version": "2.21.1",
+      "version": "2.21.2",
       "kube_version": ">=1.34.0-0",
       "default_enabled": true,
       "fallbacks": [
