@@ -26,7 +26,7 @@ import (
 
 func TestBuiltinChartHookVersions(t *testing.T) {
 	cases := map[string][]string{
-		"cert-manager": {"v1.14.7", "v1.15.5", "v1.16.5", "v1.17.4", "v1.18.6", "v1.19.6", "v1.20.5"},
+		"cert-manager": {"v1.14.7", "v1.15.5", "v1.16.5", "v1.17.4", "v1.18.6", "v1.19.6", "v1.20.5", "v1.21.4"},
 		"longhorn":     {"1.6.4", "1.7.3", "1.8.2", "1.9.2", "1.10.5", "1.11.2", "1.12.2"},
 		"traefik":      {"28.0.0"},
 	}
@@ -54,23 +54,23 @@ func TestBuiltinChartHookVersions(t *testing.T) {
 }
 
 func TestCertManagerUpgradeFromCurrentRelease(t *testing.T) {
-	hooks, err := selectChartHooks("cert-manager", "v1.13.3", "v1.21.3")
+	hooks, err := selectChartHooks("cert-manager", "v1.13.3", "v1.22.0")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
 	steps := summarizeSteps(chartUpgradeSteps(ChartInstallPlan{
-		Chart:             HelmChart{ReleaseName: "cert-manager", Version: "v1.21.3"},
+		Chart:             HelmChart{ReleaseName: "cert-manager", Version: "v1.22.0"},
 		Hooks:             hooks,
 		InstalledRevision: Release{Name: "cert-manager", Version: "v1.13.3"},
-		Target:            ChartTarget{Version: "v1.21.3"},
+		Target:            ChartTarget{Version: "v1.22.0"},
 	}))
 
 	versions := []string{}
 	for _, step := range steps {
 		versions = append(versions, step.Version)
 	}
-	want := []string{"v1.14.7", "v1.15.5", "v1.16.5", "v1.17.4", "v1.18.6", "v1.19.6", "v1.20.5", "v1.21.3"}
+	want := []string{"v1.14.7", "v1.15.5", "v1.16.5", "v1.17.4", "v1.18.6", "v1.19.6", "v1.20.5", "v1.21.4", "v1.22.0"}
 	if !equalStrings(versions, want) {
 		t.Errorf("steps = %v, want %v", versions, want)
 	}

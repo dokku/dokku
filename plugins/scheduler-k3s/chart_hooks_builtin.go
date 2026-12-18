@@ -22,10 +22,11 @@ import (
 )
 
 // certManagerStepHooks steps cert-manager through every minor release, as
-// cert-manager only supports upgrading one minor version at a time
+// cert-manager only supports upgrading one minor version at a time. See
+// https://cert-manager.io/docs/installation/upgrade/
 func certManagerStepHooks() []ChartHook {
 	hooks := []ChartHook{{TargetVersion: "v1.14.7", Values: certManagerLegacyCRDValues}}
-	for _, version := range []string{"v1.15.5", "v1.16.5", "v1.17.4", "v1.18.6", "v1.19.6", "v1.20.5"} {
+	for _, version := range []string{"v1.15.5", "v1.16.5", "v1.17.4", "v1.18.6", "v1.19.6", "v1.20.5", "v1.21.4"} {
 		hooks = append(hooks, ChartHook{TargetVersion: version})
 	}
 	return hooks

@@ -10,9 +10,13 @@
       "create_namespace": true,
       "repo_url": "https://charts.jetstack.io",
       "version": "v1.22.0",
-      "kube_version": ">=1.33.0-0",
+      "kube_version": ">=1.34.0-0",
       "default_enabled": true,
       "fallbacks": [
+        {
+          "version": "v1.21.4",
+          "kube_version": ">=1.33.0-0"
+        },
         {
           "version": "v1.20.5",
           "kube_version": ">=1.32.0-0"
