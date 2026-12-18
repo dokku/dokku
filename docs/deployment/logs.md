@@ -306,6 +306,8 @@ Each key and value is url decoded once. Values are taken literally, except for t
 - A value in double quotes with no `"` or `\` inside, such as `"5000"`, is a string. Use this for options that must be strings but look like numbers, such as `librdkafka_options` values, the influxdb `version`, or numeric header values and ids. Any other quoted value is taken literally, quotes included.
 - An exact `{}` or `[]` is an empty table or array. It can't be combined with any other pair for the same key.
 
+The `healthcheck` and `acknowledgements` options of a sink, and the `jetstream` option of the `nats` sink, are tables with an `enabled` key. Set them as `healthcheck[enabled]=false`, not `healthcheck=false`, which Vector `0.64` and later [reject](https://vector.dev/deprecations/#boolean-configuration-shorthand).
+
 Any literal value can also be sent as a `base64enc:` value, described below, including one that is itself quoted or looks like a number. Leading and trailing whitespace is trimmed from the decoded value.
 
 A literal `+` must be sent as `%2B`, since `+` decodes to a space. A literal `%` must be sent as `%25`, and a `#` as `%23`.
