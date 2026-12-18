@@ -86,12 +86,12 @@ dokku envgroup:keys dev
 dokku envgroup:show dev
 dokku envgroup:export --format envfile dev
 dokku envgroup:bundle dev > dev.tar
-dokku envgroup:import dev ./dev.env
+dokku envgroup:import dev - < dev.env
 dokku envgroup:import --format json --replace dev - < dev.json
 dokku envgroup:clear dev
 ```
 
-`envgroup:export` supports the same formats as `config:export`, and `envgroup:import` supports the same `envfile` and `json` formats as `config:import`. With `--replace`, `envgroup:import` unsets every key not in the file, and leaves the group and its apps untouched when the group already holds exactly the imported keys.
+`envgroup:export` supports the same formats as `config:export`, and `envgroup:import` supports the same `envfile` and `json` formats as `config:import`. A file path is read on the Dokku server, and can only be used by `root` on the server. Other users, including users running commands over ssh, must pass the contents on stdin with `-`. The imported file is never modified. With `--replace`, `envgroup:import` unsets every key not in the file, and leaves the group and its apps untouched when the group already holds exactly the imported keys.
 
 ### Adding apps to groups
 

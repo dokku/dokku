@@ -102,6 +102,12 @@ func main() {
 		if err == nil {
 			fmt.Println(path)
 		}
+	case "resolve-import-path":
+		var path string
+		path, err = common.ResolveImportPath(flag.Arg(1), flag.Arg(2))
+		if err == nil {
+			fmt.Println(path)
+		}
 	case "scheduler-detect":
 		appName := flag.Arg(1)
 		if *global {

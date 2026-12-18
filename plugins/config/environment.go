@@ -137,17 +137,60 @@ func LoadEnvFile(name string, filename string) (*Env, error) {
 	return loadFromFile(name, filename)
 }
 
-// LoadImportEnv reads an environment to import from filename, or from stdin
-// when filename is "-", in the given format. The format defaults to envfile.
-func LoadImportEnv(name string, filename string, format string) (*Env, error) {
-	switch format {
-	case "", "envfile":
-		return loadFromFile(name, filename)
-	case "json":
-		return loadFromFileJSON(name, filename)
-	default:
-		return nil, fmt.Errorf("Unknown format: %s", format)
+// LoadImportEnvInput is the input for the LoadImportEnv function
+type LoadImportEnvInput struct {
+	// Name is the name of the environment being imported into
+	Name string
+
+	// Filename is the file to read, or "-" for stdin
+	Filename string
+
+	// Format is the format of the imported environment, envfile or json
+	Format string
+
+	// AppName is the app whose directory non-root callers may read files from,
+	// empty when importing into a global or group environment
+	AppName string
+}
+
+// LoadImportEnv reads an environment to import from a file, or from stdin when
+// the filename is "-", in the given format. The format defaults to envfile.
+// File paths are checked with common.ResolveImportPath, and the file read is
+// never modified.
+func LoadImportEnv(input LoadImportEnvInput) (*Env, error) {
+	if input.Format != "" && input.Format != "envfile" && input.Format != "json" {
+		return nil, fmt.Errorf("Unknown format: %s", input.Format)
 	}
+
+	var reader io.Reader = os.Stdin
+	if input.Filename != "-" {
+		path, err := common.ResolveImportPath(input.AppName, input.Filename)
+		if err != nil {
+			return nil, err
+		}
+
+		file, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
+		reader = file
+	}
+
+	envMap := map[string]string{}
+	if input.Format == "json" {
+		if err := json.NewDecoder(reader).Decode(&envMap); err != nil {
+			return nil, err
+		}
+	} else {
+		contents, err := io.ReadAll(reader)
+		if err != nil {
+			return nil, err
+		}
+		envMap, _ = parseEnvContents(input.Name, string(contents))
+	}
+
+	return NewEnvFromMap(input.Name, envMap), nil
 }
 
 // ParseExportFormat returns the ExportFormat for its command-line name
@@ -515,34 +558,15 @@ func prettyPrintEnvEntries(prefix string, entries map[string]string) string {
 func loadFromFile(name string, filename string) (env *Env, err error) {
 	envMap := make(map[string]string)
 	dirty := false
-	if filename == "-" {
-		envMap, err = godotenv.Parse(os.Stdin)
-		if err != nil {
-			return nil, err
-		}
-	}
 	if _, statErr := os.Stat(filename); statErr == nil {
 		contents, readErr := os.ReadFile(filename)
 		if readErr != nil {
 			return nil, readErr
 		}
 
-		parsed, parseErr := godotenv.Unmarshal(string(contents))
-		if parseErr != nil {
-			common.LogInfo1(fmt.Sprintf("Discarding unparseable entries from config for %s: %s", name, parseErr))
-			parsed = parseLineByLine(string(contents))
-			dirty = true
-		}
-		envMap = parsed
+		envMap, dirty = parseEnvContents(name, string(contents))
 	}
 
-	for k := range envMap {
-		if err := ValidateKey(k); err != nil {
-			common.LogInfo1(fmt.Sprintf("Deleting invalid key %s from config for %s", k, name))
-			delete(envMap, k)
-			dirty = true
-		}
-	}
 	if dirty {
 		if err := godotenv.Write(envMap, filename); err != nil {
 			common.LogFail(fmt.Sprintf("Error writing back config for %s after removing invalid keys", name))
@@ -555,6 +579,28 @@ func loadFromFile(name string, filename string) (env *Env, err error) {
 		env:      envMap,
 	}
 	return
+}
+
+// parseEnvContents parses ENVFILE contents, discarding unparseable lines and
+// invalid keys, and returns whether anything was discarded
+func parseEnvContents(name string, contents string) (map[string]string, bool) {
+	dirty := false
+	envMap, err := godotenv.Unmarshal(contents)
+	if err != nil {
+		common.LogInfo1(fmt.Sprintf("Discarding unparseable entries from config for %s: %s", name, err))
+		envMap = parseLineByLine(contents)
+		dirty = true
+	}
+
+	for k := range envMap {
+		if err := ValidateKey(k); err != nil {
+			common.LogInfo1(fmt.Sprintf("Deleting invalid key %s from config for %s", k, name))
+			delete(envMap, k)
+			dirty = true
+		}
+	}
+
+	return envMap, dirty
 }
 
 // parseLineByLine parses ENVFILE contents a line at a time, discarding the
@@ -574,31 +620,6 @@ func parseLineByLine(contents string) map[string]string {
 	return envMap
 }
 
-func loadFromFileJSON(name string, filename string) (env *Env, err error) {
-	envMap := make(map[string]string)
-	if filename == "-" {
-		err = json.NewDecoder(os.Stdin).Decode(&envMap)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		file, err := os.Open(filename)
-		if err != nil {
-			return nil, err
-		}
-		defer file.Close()
-		err = json.NewDecoder(file).Decode(&envMap)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	return &Env{
-		name:     name,
-		filename: "",
-		env:      envMap,
-	}, nil
-}
 func getAppFile(appName string) (string, error) {
 	return filepath.Join(common.MustGetEnv("DOKKU_LIB_ROOT"), "config", appName, "ENV"), nil
 }

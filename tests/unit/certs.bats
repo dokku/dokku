@@ -417,3 +417,140 @@ teardown() {
   assert_output_contains "-----END PRIVATE KEY-----"
   assert_success
 }
+
+@test "(certs:add) files outside the app directory as non-root" {
+  run /bin/bash -c "sudo -u dokku -H dokku certs:add $TEST_APP $BATS_TMPDIR/tls/server.crt $BATS_TMPDIR/tls/server.key"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "File paths must be within the app directory, pass the contents on stdin instead"
+  assert_output_not_contains "not found"
+
+  run /bin/bash -c "sudo -u dokku -H dokku certs:add $TEST_APP /nonexistent/server.crt /nonexistent/server.key"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "File paths must be within the app directory, pass the contents on stdin instead"
+  assert_output_not_contains "not found"
+  [[ ! -f "$DOKKU_ROOT/$TEST_APP/tls/server.key" ]]
+}
+
+@test "(certs:update) files outside the app directory as non-root" {
+  run /bin/bash -c "dokku certs:add $TEST_APP < $BATS_TEST_DIRNAME/server_ssl.tar"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "sudo -u dokku -H dokku certs:update $TEST_APP $BATS_TMPDIR/tls/domain.com.crt $BATS_TMPDIR/tls/domain.com.key"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "File paths must be within the app directory, pass the contents on stdin instead"
+
+  run /bin/bash -c "cmp $BATS_TMPDIR/tls/server.key $DOKKU_ROOT/$TEST_APP/tls/server.key"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+}
+
+@test "(certs:add) files within the app directory as non-root" {
+  cp "$BATS_TMPDIR/tls/server.crt" "$DOKKU_ROOT/$TEST_APP/in.crt"
+  cp "$BATS_TMPDIR/tls/server.key" "$DOKKU_ROOT/$TEST_APP/in.key"
+  chown dokku:dokku "$DOKKU_ROOT/$TEST_APP/in.crt" "$DOKKU_ROOT/$TEST_APP/in.key"
+  chmod 644 "$DOKKU_ROOT/$TEST_APP/in.crt" "$DOKKU_ROOT/$TEST_APP/in.key"
+
+  run /bin/bash -c "sudo -u dokku -H dokku certs:add $TEST_APP $DOKKU_ROOT/$TEST_APP/in.crt $DOKKU_ROOT/$TEST_APP/in.key"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "cmp $BATS_TMPDIR/tls/server.key $DOKKU_ROOT/$TEST_APP/tls/server.key"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+}
+
+@test "(certs:add) tar on stdin as non-root" {
+  run /bin/bash -c "sudo -u dokku -H dokku certs:add $TEST_APP < $BATS_TEST_DIRNAME/server_ssl.tar"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  [[ -f "$DOKKU_ROOT/$TEST_APP/tls/server.crt" ]]
+  [[ -f "$DOKKU_ROOT/$TEST_APP/tls/server.key" ]]
+}
+
+@test "(certs:add) mismatched key" {
+  openssl genpkey -algorithm RSA -out "$BATS_TMPDIR/tls/other.key" 2>/dev/null
+  chown dokku:dokku "$BATS_TMPDIR/tls/other.key"
+
+  run /bin/bash -c "dokku certs:add $TEST_APP $BATS_TMPDIR/tls/server.crt $BATS_TMPDIR/tls/other.key"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "CRT and KEY files do not match"
+  [[ ! -f "$DOKKU_ROOT/$TEST_APP/tls/server.key" ]]
+}
+
+@test "(certs:add) invalid certificate" {
+  echo "not a certificate" >"$BATS_TMPDIR/tls/invalid.crt"
+  chown dokku:dokku "$BATS_TMPDIR/tls/invalid.crt"
+
+  run /bin/bash -c "dokku certs:add $TEST_APP $BATS_TMPDIR/tls/invalid.crt $BATS_TMPDIR/tls/server.key"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "CRT file does not contain a valid certificate"
+
+  run /bin/bash -c "dokku certs:add $TEST_APP $BATS_TMPDIR/tls/server.key $BATS_TMPDIR/tls/server.key"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "CRT file does not contain a valid certificate"
+  [[ ! -f "$DOKKU_ROOT/$TEST_APP/tls/server.key" ]]
+}
+
+@test "(certs:add) invalid private key" {
+  echo "not a key" >"$BATS_TMPDIR/tls/invalid.key"
+  chown dokku:dokku "$BATS_TMPDIR/tls/invalid.key"
+
+  run /bin/bash -c "dokku certs:add $TEST_APP $BATS_TMPDIR/tls/server.crt $BATS_TMPDIR/tls/invalid.key"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "KEY file does not contain a valid private key"
+
+  run /bin/bash -c "dokku certs:add $TEST_APP $BATS_TMPDIR/tls/server.crt $BATS_TMPDIR/tls/server.crt"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "KEY file does not contain a valid private key"
+  [[ ! -f "$DOKKU_ROOT/$TEST_APP/tls/server.key" ]]
+}
+
+@test "(certs) certs-set plugin trigger mismatched key" {
+  openssl genpkey -algorithm RSA -out "$BATS_TMPDIR/tls/other.key" 2>/dev/null
+  chown dokku:dokku "$BATS_TMPDIR/tls/other.key"
+
+  run_plugn_trigger certs-set "$TEST_APP" "$BATS_TMPDIR/tls/server.crt" "$BATS_TMPDIR/tls/other.key"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "CRT and KEY files do not match"
+  [[ ! -f "$DOKKU_ROOT/$TEST_APP/tls/server.key" ]]
+}
+
+@test "(certs:add) tar with mismatched pair" {
+  local TAR_DIR
+  TAR_DIR="$(mktemp -d "/tmp/certs-tar.XXXXXX")"
+  cp "$BATS_TMPDIR/tls/server.crt" "$TAR_DIR/server.crt"
+  openssl genpkey -algorithm RSA -out "$TAR_DIR/server.key" 2>/dev/null
+  tar cf "$TAR_DIR.tar" -C "$TAR_DIR" server.crt server.key
+
+  run /bin/bash -c "dokku certs:add $TEST_APP < $TAR_DIR.tar"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "CRT and KEY files do not match"
+  [[ ! -f "$DOKKU_ROOT/$TEST_APP/tls/server.key" ]]
+  rm -rf "$TAR_DIR" "$TAR_DIR.tar"
+}

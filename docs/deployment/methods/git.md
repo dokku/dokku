@@ -156,6 +156,8 @@ sudo -u dokku git config --file /home/dokku/node-js-app/config receive.fsck.zero
 
 ### Using symlinks
 
+Git submodules are fetched during the build, and must use a remote url. Builds fail for submodules whose url is a path on the Dokku server or a `file://` url.
+
 Symlinks committed to a repository or any of its submodules must point to a path within the repository. Deploys of a repository with any other symlink are rejected, including rebuilds of an existing app. If the app requires a symlink to a path that only exists within the container, create the symlink while building the image instead.
 
 ### Initializing an app repository from a remote repository
@@ -163,7 +165,7 @@ Symlinks committed to a repository or any of its submodules must point to a path
 > [!IMPORTANT]
 > New as of 0.23.0
 
-A Dokku app repository can be initialized or updated from a remote git repository via the `git:sync` command. This command will either clone or fetch updates from a remote repository and has undefined behavior if the history cannot be fast-fowarded to the referenced repository reference. Any repository that can be cloned by the `dokku` user can be specified.
+A Dokku app repository can be initialized or updated from a remote git repository via the `git:sync` command. This command will either clone or fetch updates from a remote repository and has undefined behavior if the history cannot be fast-fowarded to the referenced repository reference. Any remote repository that can be cloned by the `dokku` user can be specified. Repositories on the Dokku server itself, given as a path or a `file://` url, can only be synced by `root` on the server.
 
 > The application must exist before the repository can be initialized
 

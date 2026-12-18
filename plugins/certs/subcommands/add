@@ -17,16 +17,17 @@ is_file_import() {
   local KEY_FILE="$2"
 
   if [[ $CRT_FILE ]] && [[ $KEY_FILE ]]; then
-    if [[ ! -r $CRT_FILE ]]; then
-      dokku_log_fail "CRT file specified not found, please check file paths"
-    elif [[ ! -r $KEY_FILE ]]; then
-      dokku_log_fail "KEY file specified not found, please check file paths"
-    else
-      return 0
-    fi
+    return 0
   fi
 
   return 1
+}
+
+fn-certs-resolve-import-path() {
+  declare desc="outputs the path to read for a file given on the command line"
+  declare APP="$1" FILE_PATH="$2"
+
+  "$PLUGIN_CORE_AVAILABLE_PATH/common/common" resolve-import-path -- "$APP" "$FILE_PATH"
 }
 
 cmd-certs-set() {
@@ -38,8 +39,13 @@ cmd-certs-set() {
   verify_app_name "$APP"
 
   if is_file_import "$CRT_FILE" "$KEY_FILE"; then
-    # importing from file
-    true
+    CRT_FILE="$(fn-certs-resolve-import-path "$APP" "$CRT_FILE")"
+    KEY_FILE="$(fn-certs-resolve-import-path "$APP" "$KEY_FILE")"
+    if [[ ! -r "$CRT_FILE" ]]; then
+      dokku_log_fail "CRT file specified not found, please check file paths"
+    elif [[ ! -r "$KEY_FILE" ]]; then
+      dokku_log_fail "KEY file specified not found, please check file paths"
+    fi
   elif is_tar_import; then
     local CERTS_SET_TMP_WORK_DIR=$(mktemp -d "/tmp/dokku-${DOKKU_PID}-${FUNCNAME[0]}.XXXXXX")
     pushd "$CERTS_SET_TMP_WORK_DIR" &>/dev/null

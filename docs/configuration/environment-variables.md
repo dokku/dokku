@@ -89,12 +89,14 @@ dokku config:export --format shell node-js-app
 
 ## Importing environment variables
 
-Environment variables can be imported from a file with the `config:import` command. Imported variables are merged into the existing environment. The file can be in `envfile` (default) or `json` format, and `-` reads it from stdin:
+Environment variables can be imported with the `config:import` command. Imported variables are merged into the existing environment. The input can be in `envfile` (default) or `json` format, and `-` reads it from stdin:
 
 ```shell
-dokku config:import node-js-app ./node-js-app.env
+dokku config:import node-js-app - < node-js-app.env
 dokku config:import --format json node-js-app - < node-js-app.json
 ```
+
+A file path is read on the Dokku server. File paths can be used by `root` on the server, for example `dokku config:import node-js-app /root/node-js-app.env`. Other users, including users running commands over ssh, can only use file paths within the app's directory (`/home/dokku/node-js-app` by default), and `config:import --global` only accepts file paths from `root`. In all other cases, pass the contents on stdin with `-`. The imported file is never modified, and lines that cannot be parsed or have invalid keys are skipped.
 
 ## Replacing all environment variables
 
