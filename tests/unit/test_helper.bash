@@ -914,6 +914,25 @@ uninstall_k3s() {
   assert_success
 }
 
+create_selfsigned_cluster_issuer() {
+  declare desc="creates a selfSigned ClusterIssuer that issues certificates without acme"
+
+  local manifest="${BATS_TMPDIR:-/tmp}/dokku-test-selfsigned.yaml"
+  cat >"$manifest" <<'EOF'
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: dokku-test-selfsigned
+spec:
+  selfSigned: {}
+EOF
+
+  run /bin/bash -c "kubectl apply -f $manifest"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+}
+
 run_concurrently() {
   declare desc="runs a command COUNT times in parallel, appending the run number as the last argument, and fails if any run fails"
   declare COUNT="$1"

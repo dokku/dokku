@@ -2,6 +2,7 @@ package scheduler_k3s
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -65,4 +66,13 @@ func filterRedirectSources(domains []string, redirects []ProcessRedirect) []stri
 		}
 	}
 	return filtered
+}
+
+// uniqueDomains returns a sorted copy of domains without duplicates, as
+// cert-manager v1.22 and later reject a Certificate that lists a DNS name more
+// than once. See https://github.com/cert-manager/cert-manager/pull/9322
+func uniqueDomains(domains []string) []string {
+	unique := slices.Clone(domains)
+	slices.Sort(unique)
+	return slices.Compact(unique)
 }
