@@ -1695,6 +1695,8 @@ dokku scheduler-k3s:ensure-charts --charts vector
 
 Please see the [vector logs documentation](/docs/deployment/logs.md#configuring-a-log-sink) for more information on specifying vector sinks.
 
+Sinks set through `vector.customConfig` chart overrides are passed to Vector as written. Vector `0.64` and later reject a boolean for options such as `healthcheck`, so set `vector.customConfig.sinks.<sink>.healthcheck.enabled` instead of `vector.customConfig.sinks.<sink>.healthcheck`. See the [log sink DSN format](/docs/deployment/logs.md#log-sink-dsn-format) for the affected options.
+
 #### Shipping cron task logs
 
 The global `vector-cron-sink` property is also respected. When set, logs from cron task pods are routed to that sink instead of the sink configured for everything else, matching the behavior described in the [cron task log sink documentation](/docs/deployment/logs.md#configuring-a-cron-task-log-sink).

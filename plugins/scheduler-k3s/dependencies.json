@@ -160,7 +160,7 @@
       "namespace": "vector",
       "create_namespace": true,
       "repo_url": "https://helm.vector.dev",
-      "version": "0.63.0",
+      "version": "0.64.0",
       "kube_version": ">=1.32.0-0",
       "default_enabled": true,
       "fallbacks": [
