@@ -53,7 +53,7 @@
       "namespace": "traefik",
       "create_namespace": true,
       "repo_url": "https://helm.traefik.io/traefik",
-      "version": "43.2.0",
+      "version": "43.3.1",
       "kube_version": ">=1.30.0-0",
       "default_enabled": true,
       "upgrade_crds": true,
