@@ -122,10 +122,11 @@ var longhornSettingGVR = schema.GroupVersionResource{
 
 // longhornStepHooks steps longhorn through every minor release, as longhorn
 // only supports upgrading one minor version at a time. Each step waits for
-// longhorn to finish its own upgrade before the next one starts.
+// longhorn to finish its own upgrade before the next one starts. See
+// https://longhorn.io/docs/1.13.1/deploy/upgrade/
 func longhornStepHooks() []ChartHook {
 	hooks := []ChartHook{}
-	for _, version := range []string{"1.6.4", "1.7.3", "1.8.2", "1.9.2", "1.10.5", "1.11.2", "1.12.2"} {
+	for _, version := range []string{"1.6.4", "1.7.3", "1.8.2", "1.9.2", "1.10.5", "1.11.2", "1.12.2", "1.13.1"} {
 		hook := ChartHook{
 			TargetVersion: version,
 			PostUpgrade:   waitForLonghornVersion(version),
