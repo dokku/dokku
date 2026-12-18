@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/dokku/dokku/plugins/common"
-	"github.com/fastfishio/qson"
+	"github.com/dokku/qson"
 )
 
 // VectorSink is a map of vector sink properties
@@ -91,8 +91,31 @@ type SinkValueToConfigInput struct {
 
 // SinkValueToConfig converts a sink DSN value to a VectorSink
 func SinkValueToConfig(input SinkValueToConfigInput) (VectorSink, error) {
-	var data VectorSink
-	sinkValue := input.SinkValue
+	scheme, query, err := sinkQuery(input.SinkValue)
+	if err != nil {
+		return VectorSink{}, err
+	}
+
+	b, err := qson.ToJSON(query)
+	if err != nil {
+		return VectorSink{}, err
+	}
+
+	data, err := sinkFromJSON(b, scheme, true)
+	if err != nil {
+		return data, err
+	}
+
+	if len(input.Inputs) > 0 {
+		data["inputs"] = input.Inputs
+	}
+
+	return data, nil
+}
+
+// sinkQuery splits a sink DSN into its normalised scheme and the raw query
+// that is parsed into the sink options
+func sinkQuery(sinkValue string) (string, string, error) {
 	if strings.Contains(sinkValue, "://") {
 		parts := strings.SplitN(sinkValue, "://", 2)
 		parts[0] = strings.ReplaceAll(parts[0], "_", "-")
@@ -100,47 +123,86 @@ func SinkValueToConfig(input SinkValueToConfigInput) (VectorSink, error) {
 	}
 	u, err := url.Parse(sinkValue)
 	if err != nil {
-		return data, err
+		return "", "", err
 	}
 
 	if u.Query().Get("sinks") != "" {
-		return data, errors.New("Invalid option sinks")
+		return "", "", errors.New("Invalid option sinks")
 	}
 
-	u.Scheme = strings.ReplaceAll(u.Scheme, "-", "_")
+	scheme := strings.ReplaceAll(u.Scheme, "-", "_")
+	return scheme, strings.TrimPrefix(u.RawQuery, "&"), nil
+}
 
-	query := u.RawQuery
-	query = strings.TrimPrefix(query, "&")
-
-	b, err := qson.ToJSON(query)
-	if err != nil {
-		return data, err
-	}
-
+// sinkFromJSON unmarshals parsed sink options, sets the sink type from the
+// scheme and decodes `base64enc:` values, at every depth when nested is true
+// or only at the top level otherwise
+func sinkFromJSON(b []byte, scheme string, nested bool) (VectorSink, error) {
+	var data VectorSink
 	if err := json.Unmarshal(b, &data); err != nil {
 		return data, err
 	}
 
-	data["type"] = u.Scheme
-	if len(input.Inputs) > 0 {
-		data["inputs"] = input.Inputs
-	}
+	data["type"] = scheme
 
-	// add special support for `base64enc:VAL` fields
 	for key, value := range data {
-		valueString, ok := value.(string)
-		if !ok {
-			continue
+		if !nested {
+			valueString, ok := value.(string)
+			if !ok {
+				continue
+			}
+			value = valueString
 		}
 
-		if encodedValue, found := strings.CutPrefix(valueString, "base64enc:"); found {
-			decodedValue, err := base64.StdEncoding.DecodeString(encodedValue)
-			if err != nil {
-				return data, fmt.Errorf("Error decoding base64: %w", err)
-			}
-			data[key] = strings.TrimSpace(string(decodedValue))
+		decoded, err := decodeBase64Values(value, nested)
+		if err != nil {
+			return data, err
 		}
+		data[key] = decoded
 	}
 
 	return data, nil
+}
+
+// decodeBase64Values replaces every `base64enc:VAL` string with its decoded,
+// trimmed value, walking nested maps and arrays when nested is true
+func decodeBase64Values(value interface{}, nested bool) (interface{}, error) {
+	switch typed := value.(type) {
+	case string:
+		encodedValue, found := strings.CutPrefix(typed, "base64enc:")
+		if !found {
+			return typed, nil
+		}
+		decodedValue, err := base64.StdEncoding.DecodeString(encodedValue)
+		if err != nil {
+			return nil, fmt.Errorf("Error decoding base64: %w", err)
+		}
+		return strings.TrimSpace(string(decodedValue)), nil
+	case map[string]interface{}:
+		if !nested {
+			return typed, nil
+		}
+		for key, child := range typed {
+			decoded, err := decodeBase64Values(child, nested)
+			if err != nil {
+				return nil, err
+			}
+			typed[key] = decoded
+		}
+		return typed, nil
+	case []interface{}:
+		if !nested {
+			return typed, nil
+		}
+		for i, child := range typed {
+			decoded, err := decodeBase64Values(child, nested)
+			if err != nil {
+				return nil, err
+			}
+			typed[i] = decoded
+		}
+		return typed, nil
+	default:
+		return value, nil
+	}
 }

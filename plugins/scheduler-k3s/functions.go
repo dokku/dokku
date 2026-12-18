@@ -3689,6 +3689,9 @@ func kubernetesCronRouteTransforms() map[string]interface{} {
 func updateVectorValues(values map[string]interface{}) (map[string]interface{}, error) {
 	sinkValue := common.PropertyGet("logs", "--global", "vector-sink")
 	cronSinkValue := common.PropertyGet("logs", "--global", "vector-cron-sink")
+
+	sink, sinkValue := parseGlobalVectorSink("vector-sink", sinkValue, []string{kubernetesLogsTransform})
+	cronSink, cronSinkValue := parseGlobalVectorSink("vector-cron-sink", cronSinkValue, []string{kubernetesCronRemapTransform})
 	if sinkValue == "" && cronSinkValue == "" {
 		return values, nil
 	}
@@ -3710,14 +3713,6 @@ func updateVectorValues(values map[string]interface{}) (map[string]interface{}, 
 		nonCronSinkID = kubernetesGlobalSink
 		delete(sinks, kubernetesDefaultSink)
 
-		sink, err := logs.SinkValueToConfig(logs.SinkValueToConfigInput{
-			SinkValue: sinkValue,
-			Inputs:    []string{kubernetesLogsTransform},
-		})
-		if err != nil {
-			return values, fmt.Errorf("Error parsing vector-sink: %w", err)
-		}
-
 		// stored as a plain map so that later lookups, and the yaml encoder,
 		// see the same shape as the sinks parsed from the base values file
 		sinks[kubernetesGlobalSink] = map[string]interface{}(sink)
@@ -3733,13 +3728,6 @@ func updateVectorValues(values map[string]interface{}) (map[string]interface{}, 
 		}
 		customConfig["transforms"] = transforms
 
-		cronSink, err := logs.SinkValueToConfig(logs.SinkValueToConfigInput{
-			SinkValue: cronSinkValue,
-			Inputs:    []string{kubernetesCronRemapTransform},
-		})
-		if err != nil {
-			return values, fmt.Errorf("Error parsing vector-cron-sink: %w", err)
-		}
 		sinks[kubernetesCronSink] = map[string]interface{}(cronSink)
 
 		// cron logs are routed away from the non-cron sink so that each event
@@ -3756,6 +3744,26 @@ func updateVectorValues(values map[string]interface{}) (map[string]interface{}, 
 	values["customConfig"] = customConfig
 
 	return values, nil
+}
+
+// parseGlobalVectorSink parses a global sink value for the vector chart. A
+// value that no longer parses is skipped with a value-free warning, and an
+// empty value is returned in its place.
+func parseGlobalVectorSink(key string, value string, inputs []string) (logs.VectorSink, string) {
+	if value == "" {
+		return nil, ""
+	}
+
+	sink, err := logs.SinkValueToConfig(logs.SinkValueToConfigInput{
+		SinkValue: value,
+		Inputs:    inputs,
+	})
+	if err != nil {
+		common.LogWarn(fmt.Sprintf("Skipping %s for --global, the stored value could not be parsed; set it again with logs:set", key))
+		return nil, ""
+	}
+
+	return sink, value
 }
 
 func installHelperCommands(ctx context.Context) error {

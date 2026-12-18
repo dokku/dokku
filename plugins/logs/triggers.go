@@ -80,6 +80,12 @@ func TriggerInstall() error {
 		return err
 	}
 
+	migrateLegacySinkValues()
+
+	if common.FileExists(filepath.Join(common.GetDataDirectory("logs"), "vector.json")) {
+		regenerateVectorConfig()
+	}
+
 	logDirectory := filepath.Join(common.MustGetEnv("DOKKU_LOGS_DIR"), "apps")
 	if err := os.MkdirAll(logDirectory, 0755); err != nil {
 		return err
@@ -127,11 +133,16 @@ func TriggerPostAppRename(oldAppName string, newAppName string) error {
 	return common.MigrateAppDataDirectory("logs", oldAppName, newAppName)
 }
 
-// TriggerPostAppRenameSetup renames logs files and regenerates the vector config.
+// TriggerPostAppRenameSetup renames logs files, rewrites file sink paths that
+// point at the old app's log directory, and regenerates the vector config.
 // Both app roots exist at this point, but the old app no longer has any logs
 // properties, so it drops out of the generated config.
 func TriggerPostAppRenameSetup(oldAppName string, newAppName string) error {
 	if err := common.PropertyClone("logs", oldAppName, newAppName); err != nil {
+		return err
+	}
+
+	if err := renameFileSinkPaths(oldAppName, newAppName); err != nil {
 		return err
 	}
 

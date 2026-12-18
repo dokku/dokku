@@ -28,7 +28,7 @@ func validateSetValue(appName string, key string, value string) error {
 	}
 
 	if key == "vector-sink" || key == "vector-cron-sink" {
-		return validateVectorSink(appName, value)
+		return validateVectorSink(appName, key, value)
 	}
 
 	return nil
@@ -76,17 +76,23 @@ func validateMaxSize(appName string, value string) error {
 	return nil
 }
 
-func validateVectorSink(appName string, value string) error {
+// validateVectorSink checks that a vector-sink or vector-cron-sink value
+// parses, and for an app scope, that it only sets options an app may set
+func validateVectorSink(appName string, key string, value string) error {
 	if value == "" {
 		return nil
 	}
 
-	_, err := SinkValueToConfig(SinkValueToConfigInput{SinkValue: value})
+	sink, err := SinkValueToConfig(SinkValueToConfigInput{SinkValue: value})
 	if err != nil {
 		return err
 	}
 
-	return nil
+	if appName == "--global" {
+		return nil
+	}
+
+	return validateAppVectorSink(appName, key, sink)
 }
 
 func validateVectorImage(appName string, value string) error {

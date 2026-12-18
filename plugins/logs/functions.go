@@ -251,6 +251,9 @@ type vectorAppSinks struct {
 
 	// CronSink is the DSN for cron task logs, empty when unset
 	CronSink string
+
+	// AppName is the app this scope belongs to, empty for the global scope
+	AppName string
 }
 
 // vectorLabelAliasOverride is the alias a single app ships its name under when
@@ -488,6 +491,57 @@ func buildVectorConfig(scopes []vectorAppSinks) (vectorConfig, error) {
 	return data, nil
 }
 
+// dropRefusedAppSinks blanks every sink value that no longer parses, and every
+// app-scoped value the app sink rules refuse, returning a value-free warning for
+// each. A blanked cron sink falls back to plain routing through vector-sink.
+func dropRefusedAppSinks(scopes []vectorAppSinks) ([]vectorAppSinks, []string) {
+	warnings := []string{}
+	out := make([]vectorAppSinks, 0, len(scopes))
+	for _, scope := range scopes {
+		scopeName := scope.AppName
+		if scopeName == "" {
+			scopeName = "--global"
+		}
+
+		var warning string
+		scope.Sink, warning = checkStoredSink(scope.AppName, scopeName, "vector-sink", scope.Sink)
+		if warning != "" {
+			warnings = append(warnings, warning)
+		}
+
+		scope.CronSink, warning = checkStoredSink(scope.AppName, scopeName, "vector-cron-sink", scope.CronSink)
+		if warning != "" {
+			warnings = append(warnings, warning)
+		}
+
+		out = append(out, scope)
+	}
+	return out, warnings
+}
+
+// checkStoredSink returns the stored sink value, or an empty value and a
+// value-free warning when it no longer parses or, for an app, is refused
+func checkStoredSink(appName string, scopeName string, key string, value string) (string, string) {
+	if value == "" {
+		return value, ""
+	}
+
+	sink, err := SinkValueToConfig(SinkValueToConfigInput{SinkValue: value})
+	if err != nil {
+		return "", fmt.Sprintf("Skipping %s for %s, the stored value could not be parsed; set it again with logs:set", key, scopeName)
+	}
+
+	if appName == "" {
+		return value, ""
+	}
+
+	if err := validateAppVectorSink(appName, key, sink); err != nil {
+		return "", fmt.Sprintf("Skipping %s for %s: %s", key, scopeName, err.Error())
+	}
+
+	return value, ""
+}
+
 // vectorScopes collects the sink configuration for every app plus the global scope
 func vectorScopes() []vectorAppSinks {
 	apps, _ := common.UnfilteredDokkuApps()
@@ -516,6 +570,7 @@ func vectorScopes() []vectorAppSinks {
 			LabelAlias:    appAlias,
 			Sink:          common.PropertyGet("logs", appName, "vector-sink"),
 			CronSink:      common.PropertyGet("logs", appName, "vector-cron-sink"),
+			AppName:       appName,
 		})
 	}
 
@@ -550,18 +605,24 @@ func regenerateVectorConfig() {
 }
 
 func writeVectorConfig() error {
-	data, err := buildVectorConfig(vectorScopes())
+	scopes, warnings := dropRefusedAppSinks(vectorScopes())
+	for _, warning := range warnings {
+		common.LogWarn(warning)
+	}
+
+	data, err := buildVectorConfig(scopes)
 	if err != nil {
 		return err
 	}
 
-	b, err := json.MarshalIndent(data, "", "  ")
-	if err != nil {
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(data); err != nil {
 		return err
 	}
-
-	b = bytes.Replace(b, []byte("\\u0026"), []byte("&"), -1)
-	b = bytes.Replace(b, []byte("\\u002B"), []byte("+"), -1)
+	b := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 
 	vectorConfig := filepath.Join(common.GetDataDirectory("logs"), "vector.json")
 	if err := common.WriteBytesToFile(common.WriteBytesToFileInput{
