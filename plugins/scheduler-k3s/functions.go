@@ -3623,11 +3623,6 @@ func installHelmChart(ctx context.Context, clientset KubernetesClient, plan Char
 		return err
 	}
 
-	helmAgent, err := NewHelmAgent(chart.Namespace, DeployLogPrinter)
-	if err != nil {
-		return fmt.Errorf("Error creating helm agent: %w", err)
-	}
-
 	timeout := chart.Timeout
 	if timeout == "" {
 		timeout = defaultChartTimeout
@@ -3672,6 +3667,10 @@ func installHelmChart(ctx context.Context, clientset KubernetesClient, plan Char
 			return err
 		}
 
+		helmAgent, err := NewHelmAgent(chart.Namespace, DeployLogPrinter)
+		if err != nil {
+			return fmt.Errorf("Error creating helm agent: %w", err)
+		}
 		err = helmAgent.InstallOrUpgradeChart(ctx, ChartInput{
 			Chart:       loaded,
 			ChartPath:   chart.ChartPath,
@@ -3703,7 +3702,8 @@ func installHelmChart(ctx context.Context, clientset KubernetesClient, plan Char
 
 // applyChartCRDs server-side applies the CRDs a chart ships at a version, as
 // helm never updates the CRDs of an installed release. The chart is
-// downloaded unless an already loaded chart is given.
+// downloaded unless an already loaded chart is given. It returns once the
+// cluster serves the CRDs, as helm only waits for CRDs it creates itself.
 func applyChartCRDs(ctx context.Context, clientset KubernetesClient, chart HelmChart, version string, loaded *helmchart.Chart) error {
 	common.LogVerbose(fmt.Sprintf("Applying CRDs for %s@%s", chart.ReleaseName, version))
 	if loaded == nil {
@@ -3731,6 +3731,12 @@ func applyChartCRDs(ctx context.Context, clientset KubernetesClient, chart HelmC
 
 	if err := clientset.ApplyCRDs(ctx, ApplyCRDsInput{CRDs: crds, FieldManager: "dokku"}); err != nil {
 		return fmt.Errorf("Error applying CRDs for %s@%s: %w", chart.ReleaseName, version, err)
+	}
+	if len(crds) == 0 {
+		return nil
+	}
+	if err := waitForServedCRDs(ctx, clientset.Client.Discovery(), crds, time.Second, time.Minute); err != nil {
+		return fmt.Errorf("Error waiting for the CRDs of %s@%s: %w", chart.ReleaseName, version, err)
 	}
 	return nil
 }
