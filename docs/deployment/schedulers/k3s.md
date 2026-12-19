@@ -110,7 +110,7 @@ Dokku can also use Traefik on cluster initialization via the [Traefik's CRDs](ht
 dokku scheduler-k3s:initialize --ingress-class traefik
 ```
 
-Kubelet flags for the initial server node can be supplied by passing `--kubelet-args` with a comma-separated `key=value` list. This is the only way to configure the kubelet on the node created by `scheduler-k3s:initialize`, as that node never passes through `scheduler-k3s:cluster:add`.
+Kubelet flags for the initial server node can be supplied by passing `--kubelet-args` with a comma-separated `key=value` list. This is the only way to configure the kubelet on the node created by `scheduler-k3s:initialize`, as that node never passes through `scheduler-k3s:cluster:add`. Some arguments must be [removed before upgrading to Kubernetes 1.37](#removing-unsupported-kubelet-arguments).
 
 ```shell
 dokku scheduler-k3s:initialize \
@@ -143,7 +143,7 @@ Nodes that run app workloads can be added via the `scheduler-k3s:cluster:add` co
 dokku scheduler-k3s:cluster:add  ssh://root@worker-1.example.com
 ```
 
-Per-node kubelet flags can be supplied by passing `--kubelet-args` with a comma-separated `key=value` list. This is useful for tuning scheduler capacity or enforcing cluster-wide defaults at the node level.
+Per-node kubelet flags can be supplied by passing `--kubelet-args` with a comma-separated `key=value` list. This is useful for tuning scheduler capacity or enforcing cluster-wide defaults at the node level. Some arguments must be [removed before upgrading to Kubernetes 1.37](#removing-unsupported-kubelet-arguments).
 
 ```shell
 dokku scheduler-k3s:cluster:add \
@@ -388,6 +388,43 @@ dokku scheduler-k3s:upgrade --no-wait
 ```
 
 Deploys, `scheduler-k3s:ensure-charts`, `scheduler-k3s:cluster:remove`, `scheduler-k3s:node-sysctls:set`, `scheduler-k3s:node-sysctls:clear` and `scheduler-k3s:profiles:remove` are refused while an upgrade Job is running, as the Kubernetes API server restarts while k3s is upgraded and would interrupt them, such as leaving a helm release in a pending state. Wait for the upgrade Jobs to finish, or re-run `scheduler-k3s:upgrade` to complete the upgrade. `scheduler-k3s:cluster:remove --force` only warns, so that a node whose upgrade Job cannot finish can still be removed. When the upgrade Jobs cannot be listed, a warning is logged and the command continues.
+
+#### Removing unsupported kubelet arguments
+
+The kubelet runs inside k3s, so k3s does not start when a node sets a kubelet argument that the new Kubernetes version no longer accepts. Upgrading k3s does not change the arguments of existing nodes, so remove these arguments before upgrading to Kubernetes 1.37:
+
+- The [cAdvisor flags removed from the kubelet](https://github.com/kubernetes/kubernetes/pull/139870), such as `global-housekeeping-interval` and `containerd`.
+- Feature gates in `feature-gates` that were removed, such as `SidecarContainers`.
+- Feature gates in `feature-gates` set to a value other than the one they are now locked to, such as `HostnameOverride=false`.
+
+The gates that Kubernetes 1.37 accepts, and the ones it locks, are listed in the [kubelet](https://github.com/kubernetes/kubernetes/blob/v1.37.4/pkg/features/kube_features.go) and [apiserver](https://github.com/kubernetes/kubernetes/blob/v1.37.4/staging/src/k8s.io/apiserver/pkg/features/kube_features.go) source files.
+
+On every node that sets such an argument, workers included, edit the `ExecStart` arguments in `/etc/systemd/system/k3s.service`. Remove both the `'--kubelet-arg'` argument and the value that follows it. For `feature-gates`, remove only the affected gates from the value and keep the rest. Then reload systemd, so that the new arguments are used when the upgrade restarts k3s:
+
+```shell
+systemctl daemon-reload
+```
+
+Nodes added later use the arguments stored in their [node profile](#node-profiles). Re-run `scheduler-k3s:profiles:add` for each profile that stores such an argument. This replaces the whole profile, so pass every flag that should be kept.
+
+#### Gateway API CRDs
+
+Starting with Kubernetes 1.37, k3s installs the [Gateway API](https://docs.k3s.io/networking/networking-services#gateway-api) CRDs through its packaged `gateway-api-crd` component, and takes over any Gateway API CRDs that are already in the cluster. The component also installs the `safe-upgrades.gateway.networking.k8s.io` policy, which denies applying Gateway API CRDs older than `v1.7.0`, or experimental CRDs over standard ones. Dokku does not use the Gateway API.
+
+To manage the Gateway API CRDs yourself, disable the component on every server node before upgrading, by adding it to the `disable` list in `/etc/rancher/k3s/config.yaml`:
+
+```yaml
+disable:
+  - gateway-api-crd
+```
+
+k3s does not need to be restarted before the upgrade, as earlier releases ignore the name and the upgrade restarts k3s. The components Dokku disables stay disabled, as k3s combines this list with the `--disable` flags Dokku sets.
+
+On a cluster that already runs Kubernetes 1.37, restart k3s on each server node after changing the file. k3s then removes the policy and leaves the CRDs in place.
+
+```shell
+systemctl restart k3s
+```
 
 #### Upgrade settings
 
