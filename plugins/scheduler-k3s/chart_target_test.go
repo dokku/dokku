@@ -104,6 +104,7 @@ func TestResolveChartTargetForBundledCharts(t *testing.T) {
 		"v1.30.14+k3s2",
 		"v1.33.6+k3s1",
 		"v1.36.7+k3s1",
+		"v1.37.4+k3s1",
 	}
 
 	for _, clusterVersion := range clusterVersions {
