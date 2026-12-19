@@ -22,7 +22,8 @@ dokku backup:export --app node-js-app
 dokku backup:export --service postgres:mydb --service redis:cache
 
 # write the archive somewhere else and include persistent storage volume data
-dokku backup:export --app node-js-app --backup-dir /mnt/backups --include-storage
+# a --backup-dir other than /tmp can only be used by root on the Dokku server
+sudo dokku backup:export --app node-js-app --backup-dir /mnt/backups --include-storage
 ```
 
 The full path to the created archive is the only thing written to `stdout`; all progress and warnings are written to `stderr`, so the path can be captured directly:
@@ -31,40 +32,40 @@ The full path to the created archive is the only thing written to `stdout`; all 
 BACKUP_FILE="$(dokku backup:export --app node-js-app)"
 ```
 
-To restore, pass the archive to `backup:import`:
+To restore, pass the archive to `backup:import` as `root` on the Dokku server:
 
 ```shell
 # restore everything in the archive
-dokku backup:import /tmp/dokku-backup-full-20260618T120000Z.tar.gz
+sudo dokku backup:import /tmp/dokku-backup-full-20260618T120000Z.tar.gz
 
 # restore only a single app or service from the archive
-dokku backup:import --app node-js-app "$BACKUP_FILE"
-dokku backup:import --service postgres:mydb "$BACKUP_FILE"
+sudo dokku backup:import --app node-js-app "$BACKUP_FILE"
+sudo dokku backup:import --service postgres:mydb "$BACKUP_FILE"
 ```
 
 Importing is destructive. Before restoring, the import lists every existing app and service the backup would overwrite, along with the global configuration, and asks you to confirm by typing a name: the app or service when it is the only thing being overwritten, otherwise the backup archive's file name. A mismatch aborts the import before anything is restored. When the import is not run from an interactive terminal it aborts instead, and asks you to re-run with `--force`. Pass `--force` to skip the confirmation:
 
 ```shell
-dokku backup:import --force "$BACKUP_FILE"
+sudo dokku backup:import --force "$BACKUP_FILE"
 ```
 
 A backup records the third-party plugins that were installed (by name and git remote). By default they are reinstalled from their remotes first, before any other restore step, so that datastore and other plugins exist before their state is restored. Pass `--skip-install-plugins` to only report them instead:
 
 ```shell
-dokku backup:import --skip-install-plugins "$BACKUP_FILE"
+sudo dokku backup:import --skip-install-plugins "$BACKUP_FILE"
 ```
 
 ### Notes and caveats
 
 - **Secrets are stored unencrypted.** The archive contains environment variables, TLS material, and secrets held in plugin settings (such as log sinks and proxy credentials) in plaintext. Store and transfer it securely.
-- **Disk space.** Export buffers the archive to the `--backup-dir` (default `/tmp`); import extracts the whole archive before restoring. Ensure roughly twice the archive size is free.
+- **Disk space.** Export buffers the archive to the `--backup-dir` (default `/tmp`); import extracts the whole archive before restoring. Ensure roughly twice the archive size is free. A `--backup-dir` other than `/tmp` can only be used by `root` on the Dokku server.
 - **Persistent storage data** is only included when `--include-storage` is passed, and only for dokku-managed storage directories. Mount declarations are always captured.
 - **Datastore services** managed by the core [datastore plugin](/docs/advanced-usage/datastore-management.md) are discovered and backed up automatically. Services from a third-party datastore plugin are discovered for a full export only when that plugin implements the `service-list` trigger, and are backed up only when it implements the `backup-service-export` and `backup-service-import` triggers; otherwise pass `--service TYPE:NAME` explicitly.
 - **Registry credentials** from `registry:login` are not backed up. Log in again on the restored host.
 - **Kubernetes node sysctls** set with `scheduler-k3s` are restored as settings but not re-applied to the cluster.
 - **Kubernetes cluster settings.** `scheduler-k3s` chart enable and override settings, node profiles and upgrade settings are restored as settings, and take effect on the next `scheduler-k3s:initialize`, `scheduler-k3s:ensure-charts` or `scheduler-k3s:cluster:add`. An optional chart such as longhorn that is installed without an explicit `scheduler-k3s:charts:enable` is exported as enabled. State held in the cluster itself (upgrade jobs, node and hostPath pins, installed chart versions and pending chart upgrade hooks) is not backed up.
 - **Image deploy build directories.** The contents of an app's `/var/lib/dokku/data/git/APP/build-dir` directory, used as a `--build-dir` build context for image deploys, are not backed up. The directory is recreated empty when the app is restored. Global `git` properties, such as `build-dir-allowed-paths`, are backed up.
-- **Access control.** Callers can only export and import apps and services they have access to via the [user-auth](/docs/development/plugin-triggers.md#user-auth) plugin trigger.
+- **Access control.** `backup:import` can only be run by `root` on the Dokku server, as an archive restores global settings, storage entries with host paths and docker options. Users running commands over ssh, including the default `dokku` user, are not `root`. Callers can only export and import apps and services they have access to via the [user-auth](/docs/development/plugin-triggers.md#user-auth) plugin trigger.
 - **Generated config** (nginx vhost files, proxy config) and **log history** are not backed up; they are regenerated when the app is redeployed.
 - **Portability.** The declarative `config/*.yml` slices are [docket](https://github.com/dokku/docket) (>= 0.6.0) recipes; a backup also contains aggregate `tasks.yml` recipes that `docket apply` can consume for out-of-band restores.
 - **Restore order.** An import reinstalls recorded plugins first, then restores global state, then services, then each app. Each app is created, has its config restored (`backup-app-import`, then `post-backup-app-import` for config that depends on another plugin's restored config such as `domains`), and is finally redeployed. Because the redeploy is last, all config is restored before the app is built. A `pre-backup-app-deploy` hook fires right before that redeploy (only when the app is redeployed) for pre-deploy preparation such as refreshing a restored TLS certificate; work that needs the already-running app acts during the normal deploy. See the [import-ordering note in the plugin triggers docs](/docs/development/plugin-triggers.md#backup-pre-and-post-hooks).

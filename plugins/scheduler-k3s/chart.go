@@ -257,7 +257,7 @@ func BuildAppChart(ctx context.Context, appName, imageTag string, opts BuildOpti
 			if err != nil {
 				return cleanup(fmt.Errorf("Error getting redirects for deployment: %w", err))
 			}
-			domains = filterRedirectSources(domains, redirects)
+			domains = uniqueDomains(filterRedirectSources(domains, redirects))
 		}
 	}
 

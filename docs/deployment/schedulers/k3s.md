@@ -711,7 +711,7 @@ dokku scheduler-k3s:set node-js-app cert-issuer-kind Issuer
 > [!WARNING]
 > A namespaced `Issuer` must exist in the same namespace as the app, as configured by the `namespace` property. cert-manager cannot reference an `Issuer` across namespaces.
 
-Unlike the letsencrypt integration, no email property is required - setting `cert-issuer-name` is itself what enables https for the app. Certificates are requested for every domain attached to the app.
+Unlike the letsencrypt integration, no email property is required - setting `cert-issuer-name` is itself what enables https for the app. Certificates are requested for every domain attached to the app, and a domain that is listed more than once is only requested once.
 
 Both properties can also be set globally, which enables https for every app that has domains, no imported certificate, and no `letsencrypt-server false`:
 
@@ -1570,7 +1570,7 @@ dokku storage:wait demo-data
 git push dokku master
 ```
 
-For a hostPath-backed PV (no StorageClass), pass `<path>` as the second positional argument and omit `--storage-class-name`. The plugin renders both the PV and the PVC into the entry's helm release. The `--reclaim-policy` flag (`Retain` or `Delete`) controls whether the underlying PV survives `storage:destroy`. When the entry's helm release is left in a `pending-install`, `pending-upgrade`, `pending-rollback` or `uninstalling` state, such as by an interrupted command, the storage command fails with the `helm rollback` or `helm uninstall` command that clears it. Annotations and labels set via `storage:annotations:set` and `storage:labels:set` propagate to both the PVC and the PV so backup tools (Velero, Longhorn snapshots) can find them.
+For a hostPath-backed PV (no StorageClass), pass `<path>` as the second positional argument and omit `--storage-class-name`. A `<path>` that is not a directory directly inside `/var/lib/dokku/data/storage` can only be used by `root` on the Dokku server, see [Host paths outside the storage directory](/docs/advanced-usage/persistent-storage.md#host-paths-outside-the-storage-directory). The plugin renders both the PV and the PVC into the entry's helm release. The `--reclaim-policy` flag (`Retain` or `Delete`) controls whether the underlying PV survives `storage:destroy`. When the entry's helm release is left in a `pending-install`, `pending-upgrade`, `pending-rollback` or `uninstalling` state, such as by an interrupted command, the storage command fails with the `helm rollback` or `helm uninstall` command that clears it. Annotations and labels set via `storage:annotations:set` and `storage:labels:set` propagate to both the PVC and the PV so backup tools (Velero, Longhorn snapshots) can find them.
 
 A hostPath directory only exists on one node, so after a successful deploy Dokku pins each unpinned `ReadWriteOnce` or `ReadWriteOncePod` hostPath PV the app mounts to the node its running pods use, by adding a required node affinity on `kubernetes.io/hostname`. Later pods mounting the PV, such as those moved by a node drain, are then scheduled on that node only. Pods that are terminating, such as those replaced by the deploy, and pods started by `storage:exec` are not counted. When the pods mounting the PV run on several nodes, the data is already split between them, and when no pod mounting it is running, the PV is left unpinned with a warning. The node affinity of a PV cannot be changed once set: to move the data to another node, copy it there and recreate the storage entry. A `ReadWriteMany` or `ReadOnlyMany` hostPath PV is never pinned, as its path is expected to be shared between nodes, such as a network mount present on every node.
 
@@ -1612,7 +1612,7 @@ Dokku handles these cases internally by registering version-targeted pre-upgrade
 Dokku uses callbacks for the following upgrades:
 
 - `cert-manager` is upgraded one minor release at a time, as cert-manager does not support skipping minor releases. Releases before `v1.15` are installed with the `installCRDs` value in place of `crds.enabled`. The `installCRDs` value follows a `crds.enabled` chart override when one is set, an explicit `installCRDs` chart override is kept, and it otherwise defaults to `true`.
-- `longhorn` is upgraded one minor release at a time, as Longhorn does not support skipping minor releases. After each upgrade, Dokku waits up to 15 minutes for Longhorn to report that it runs the new version. Before the upgrade to `1.10`, which removes the `v1beta1` Longhorn API, Dokku checks that every Longhorn CRD stores `v1beta2` objects only, and stops with a link to the Longhorn migration steps when one does not. When the installed Longhorn is already at `1.9.2` or later, this check runs before any chart is changed. After the upgrade to `1.12`, Dokku recreates the Longhorn admission webhooks when their certificate authority uses an elliptic curve key, which Longhorn `1.12` cannot load.
+- `longhorn` is upgraded one minor release at a time, as Longhorn does not support skipping minor releases. After each upgrade, Dokku waits up to 15 minutes for Longhorn to report that it runs the new version. Before the upgrade to `1.10`, which removes the `v1beta1` Longhorn API, Dokku checks that every Longhorn CRD stores `v1beta2` objects only, and stops with a link to the Longhorn migration steps when one does not. When the installed Longhorn is already at `1.9.2` or later, this check runs before any chart is changed. After the upgrade to `1.12`, Dokku recreates the Longhorn admission webhooks when their certificate authority uses an elliptic curve key, which Longhorn `1.12` cannot load. Longhorn `1.13` requires Kubernetes 1.34, so older clusters stay on Longhorn `1.12`.
 - `traefik` is upgraded from Traefik v2 to Traefik v3 in a single step. Its CRDs are applied before every upgrade, and the wildcard rules of existing Dokku-managed `IngressRoute` resources are rewritten to the Traefik v3 syntax after the upgrade.
 - `system-upgrade-controller` releases after `v0.13` no longer grant their service account `cluster-admin`. As the role of a `ClusterRoleBinding` cannot be changed, Dokku deletes the `system-upgrade` binding before applying the new manifest when it still grants `cluster-admin`.
 
@@ -1644,6 +1644,7 @@ This plugin implements various functionality through `plugn` triggers to integra
         - `--cap-drop`
         - `--privileged`
         - `--sysctl` (namespaced sysctls only, see [Setting kernel sysctls](#setting-kernel-sysctls))
+    - `--cap-add` and `--privileged` can only be added by `root` on the Dokku server. See [Options that require root](/docs/advanced-usage/docker-options.md#options-that-require-root).
 - `cron`
     - A cron task pod evicted or preempted, such as during a node drain, is replaced instead of failing the run. A run that cannot start within 5 minutes of its schedule, such as while the controller manager restarts, is skipped.
 - `enter`
@@ -1693,6 +1694,8 @@ dokku scheduler-k3s:ensure-charts --charts vector
 ```
 
 Please see the [vector logs documentation](/docs/deployment/logs.md#configuring-a-log-sink) for more information on specifying vector sinks.
+
+Sinks set through `vector.customConfig` chart overrides are passed to Vector as written. Vector `0.64` and later reject a boolean for options such as `healthcheck`, so set `vector.customConfig.sinks.<sink>.healthcheck.enabled` instead of `vector.customConfig.sinks.<sink>.healthcheck`. See the [log sink DSN format](/docs/deployment/logs.md#log-sink-dsn-format) for the affected options.
 
 #### Shipping cron task logs
 

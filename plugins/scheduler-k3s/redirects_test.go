@@ -45,3 +45,27 @@ func TestFilterRedirectSources(t *testing.T) {
 		t.Fatalf("got %#v", got)
 	}
 }
+
+func TestUniqueDomains(t *testing.T) {
+	cases := []struct {
+		name    string
+		domains []string
+		want    []string
+	}{
+		{name: "no domains", domains: []string{}, want: []string{}},
+		{name: "unique domains are sorted", domains: []string{"b.example.com", "a.example.com"}, want: []string{"a.example.com", "b.example.com"}},
+		{name: "duplicates are removed", domains: []string{"b.example.com", "a.example.com", "b.example.com"}, want: []string{"a.example.com", "b.example.com"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			original := append([]string{}, tc.domains...)
+			if got := uniqueDomains(tc.domains); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("got %#v, want %#v", got, tc.want)
+			}
+			if !reflect.DeepEqual(tc.domains, original) {
+				t.Errorf("the input changed to %#v", tc.domains)
+			}
+		})
+	}
+}

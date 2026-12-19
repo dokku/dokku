@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/Masterminds/semver/v3"
+	"gopkg.in/yaml.v3"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -26,8 +27,8 @@ import (
 
 func TestBuiltinChartHookVersions(t *testing.T) {
 	cases := map[string][]string{
-		"cert-manager": {"v1.14.7", "v1.15.5", "v1.16.5", "v1.17.4", "v1.18.6", "v1.19.6", "v1.20.5"},
-		"longhorn":     {"1.6.4", "1.7.3", "1.8.2", "1.9.2", "1.10.5", "1.11.2", "1.12.2"},
+		"cert-manager": {"v1.14.7", "v1.15.5", "v1.16.5", "v1.17.4", "v1.18.6", "v1.19.6", "v1.20.5", "v1.21.4"},
+		"longhorn":     {"1.6.4", "1.7.3", "1.8.2", "1.9.2", "1.10.5", "1.11.2", "1.12.2", "1.13.1"},
 		"traefik":      {"28.0.0"},
 	}
 
@@ -54,28 +55,91 @@ func TestBuiltinChartHookVersions(t *testing.T) {
 }
 
 func TestCertManagerUpgradeFromCurrentRelease(t *testing.T) {
-	hooks, err := selectChartHooks("cert-manager", "v1.13.3", "v1.21.3")
+	hooks, err := selectChartHooks("cert-manager", "v1.13.3", "v1.22.0")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
 	steps := summarizeSteps(chartUpgradeSteps(ChartInstallPlan{
-		Chart:             HelmChart{ReleaseName: "cert-manager", Version: "v1.21.3"},
+		Chart:             HelmChart{ReleaseName: "cert-manager", Version: "v1.22.0"},
 		Hooks:             hooks,
 		InstalledRevision: Release{Name: "cert-manager", Version: "v1.13.3"},
-		Target:            ChartTarget{Version: "v1.21.3"},
+		Target:            ChartTarget{Version: "v1.22.0"},
 	}))
 
 	versions := []string{}
 	for _, step := range steps {
 		versions = append(versions, step.Version)
 	}
-	want := []string{"v1.14.7", "v1.15.5", "v1.16.5", "v1.17.4", "v1.18.6", "v1.19.6", "v1.20.5", "v1.21.3"}
+	want := []string{"v1.14.7", "v1.15.5", "v1.16.5", "v1.17.4", "v1.18.6", "v1.19.6", "v1.20.5", "v1.21.4", "v1.22.0"}
 	if !equalStrings(versions, want) {
 		t.Errorf("steps = %v, want %v", versions, want)
 	}
 	if !steps[0].HasValues {
 		t.Errorf("the first step must transform its values")
+	}
+}
+
+func TestLonghornUpgradeSteps(t *testing.T) {
+	cases := []struct {
+		name   string
+		target string
+		want   []string
+	}{
+		{name: "the pinned version is reached through 1.12", target: "1.13.1", want: []string{"1.12.2", "1.13.1"}},
+		{name: "a cluster capped to the fallback stays on 1.12", target: "1.12.2", want: []string{"1.12.2"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			hooks, err := selectChartHooks("longhorn", "1.11.2", tc.target)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			steps := summarizeSteps(chartUpgradeSteps(ChartInstallPlan{
+				Chart:             HelmChart{ReleaseName: "longhorn", Version: "1.13.1"},
+				Hooks:             hooks,
+				InstalledRevision: Release{Name: "longhorn", Version: "1.11.2"},
+				Target:            ChartTarget{Version: tc.target},
+			}))
+
+			versions := []string{}
+			for _, step := range steps {
+				versions = append(versions, step.Version)
+				if !equalStrings(step.PostUpgrade, []string{step.Version}) {
+					t.Errorf("step %s post-upgrade hooks = %v, want its own", step.Version, step.PostUpgrade)
+				}
+			}
+			if !equalStrings(versions, tc.want) {
+				t.Errorf("steps = %v, want %v", versions, tc.want)
+			}
+		})
+	}
+}
+
+// TestLonghornValuesTolerateCriticalAddonsTaint checks every longhorn workload
+// the chart deploys can run on nodes added with --taint-scheduling, as the
+// chart upgrade waits for all of them to become ready
+func TestLonghornValuesTolerateCriticalAddonsTaint(t *testing.T) {
+	contents, err := templates.ReadFile("templates/helm-config/longhorn.yaml")
+	if err != nil {
+		t.Fatalf("read values: %v", err)
+	}
+	values := map[string]interface{}{}
+	if err := yaml.Unmarshal(contents, &values); err != nil {
+		t.Fatalf("unmarshal values: %v", err)
+	}
+
+	want := []interface{}{map[string]interface{}{"key": "CriticalAddonsOnly", "operator": "Equal", "value": "true", "effect": "NoSchedule"}}
+	for _, component := range []string{"longhornManager", "longhornGlobalManager", "longhornDriver", "longhornUI"} {
+		got, _, err := unstructured.NestedFieldNoCopy(values, component, "tolerations")
+		if err != nil {
+			t.Fatalf("read %s tolerations: %v", component, err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s tolerations = %v, want %v", component, got, want)
+		}
 	}
 }
 

@@ -22,10 +22,11 @@ import (
 )
 
 // certManagerStepHooks steps cert-manager through every minor release, as
-// cert-manager only supports upgrading one minor version at a time
+// cert-manager only supports upgrading one minor version at a time. See
+// https://cert-manager.io/docs/installation/upgrade/
 func certManagerStepHooks() []ChartHook {
 	hooks := []ChartHook{{TargetVersion: "v1.14.7", Values: certManagerLegacyCRDValues}}
-	for _, version := range []string{"v1.15.5", "v1.16.5", "v1.17.4", "v1.18.6", "v1.19.6", "v1.20.5"} {
+	for _, version := range []string{"v1.15.5", "v1.16.5", "v1.17.4", "v1.18.6", "v1.19.6", "v1.20.5", "v1.21.4"} {
 		hooks = append(hooks, ChartHook{TargetVersion: version})
 	}
 	return hooks
@@ -121,10 +122,11 @@ var longhornSettingGVR = schema.GroupVersionResource{
 
 // longhornStepHooks steps longhorn through every minor release, as longhorn
 // only supports upgrading one minor version at a time. Each step waits for
-// longhorn to finish its own upgrade before the next one starts.
+// longhorn to finish its own upgrade before the next one starts. See
+// https://longhorn.io/docs/1.13.1/deploy/upgrade/
 func longhornStepHooks() []ChartHook {
 	hooks := []ChartHook{}
-	for _, version := range []string{"1.6.4", "1.7.3", "1.8.2", "1.9.2", "1.10.5", "1.11.2", "1.12.2"} {
+	for _, version := range []string{"1.6.4", "1.7.3", "1.8.2", "1.9.2", "1.10.5", "1.11.2", "1.12.2", "1.13.1"} {
 		hook := ChartHook{
 			TargetVersion: version,
 			PostUpgrade:   waitForLonghornVersion(version),

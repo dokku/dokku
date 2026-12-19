@@ -8,6 +8,13 @@ longhornManager:
     value: "true"
     effect: "NoSchedule"
 
+longhornGlobalManager:
+  tolerations:
+  - key: CriticalAddonsOnly
+    operator: Equal
+    value: "true"
+    effect: "NoSchedule"
+
 longhornDriver:
   tolerations:
   - key: CriticalAddonsOnly

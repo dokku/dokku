@@ -186,22 +186,3 @@ teardown() {
   assert_success
   assert_output ""
 }
-
-create_selfsigned_cluster_issuer() {
-  declare desc="creates a selfSigned ClusterIssuer that issues certificates without acme"
-
-  local manifest="${BATS_TMPDIR:-/tmp}/dokku-test-selfsigned.yaml"
-  cat >"$manifest" <<'EOF'
-apiVersion: cert-manager.io/v1
-kind: ClusterIssuer
-metadata:
-  name: dokku-test-selfsigned
-spec:
-  selfSigned: {}
-EOF
-
-  run /bin/bash -c "kubectl apply -f $manifest"
-  echo "output: $output"
-  echo "status: $status"
-  assert_success
-}

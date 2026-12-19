@@ -1,0 +1,132 @@
+package dockeroptions
+
+import (
+	"testing"
+
+	. "github.com/onsi/gomega"
+)
+
+var refusedHostAccessOptions = []string{
+	"--privileged",
+	"--privileged=true",
+	"--use-api-socket",
+	"--cap-add SYS_ADMIN",
+	"--cap-add=SYS_ADMIN",
+	"--device /dev/sda",
+	"--device=/dev/sda",
+	"--device-cgroup-rule 'c 8:* rwm'",
+	"--device-read-bps /dev/sda:1mb",
+	"--env-file /x",
+	"--env-file=/x",
+	"--label-file /x",
+	"--cidfile /x",
+	"--mount type=bind,src=/,dst=/h",
+	"--mount=type=bind,src=/,dst=/h",
+	"--volumes-from x",
+	"--volume-driver x",
+	"--runtime x",
+	"--cgroup-parent x",
+	"--secret id=a,src=/x",
+	"--secret=id=a,src=/x",
+	"--ssh default",
+	"--allow network.host",
+	"--trust-builder",
+	"--trust-extra-buildpacks",
+	"--lifecycle-image x",
+	"--userns-host",
+	"-v /:/h",
+	"-v=/:/h",
+	"-v/:/h",
+	"-tv/:/h",
+	"-itv /:/h",
+	"--volume /:/h",
+	"--volume=/:/h",
+	"--volume myvol:/d",
+	"--network host",
+	"--network=host",
+	"--net=container:x",
+	"--network name=host",
+	"--network name=HOST",
+	"--network 'name= host'",
+	`--network '"name=host"'`,
+	"--net=name=container:x,alias=a",
+	"--ipc host",
+	"--pid container:x",
+	"--uts host",
+	"--userns host",
+	"--cgroupns host",
+	"--security-opt seccomp=unconfined",
+	"--cache-to type=local,dest=/x",
+	"--cache-to TYPE=Local,dest=/x",
+	`--cache-to '"type=local",dest=/x'`,
+	`--cache-to 'type="local'`,
+	"--cache-from type=local,src=/x",
+	"--cache 'type=build;format=bind;source=/x'",
+	`--cache '"type=build;format=bind;source=/x"'`,
+	"--cache 'type=build;format=volume;name=cache-other'",
+	"--buildpack /x",
+	"--buildpack ~/x",
+	"--pre-buildpack /x",
+	"--post-buildpack=../x",
+	"-b ../x",
+	"-b=/x",
+	"--extension file:///x",
+	"--network",
+	"--security-opt",
+	"--volume",
+}
+
+var allowedHostAccessOptions = []string{
+	"--network bridge",
+	"--network name=mynet",
+	"--security-opt no-new-privileges",
+	"--security-opt no-new-privileges:true",
+	"--security-opt no-new-privileges=true",
+	"--cache-from type=registry,ref=x",
+	"--cache-to type=inline",
+	"--cache 'type=build;format=image;name=registry/cache'",
+	"--buildpack heroku/nodejs",
+	"-b 'npm run build'",
+	"-v /data",
+	"--memory 1g",
+	"-e A=b",
+	"--gpus all",
+	"--restart=on-failure:10",
+	"--add-host foo:127.0.0.1",
+	"--network-alias web",
+}
+
+func TestValidateOptionHostAccessNonRoot(t *testing.T) {
+	RegisterTestingT(t)
+	t.Setenv("SSH_USER", "dokku")
+
+	for _, option := range refusedHostAccessOptions {
+		err := validateOptionHostAccess(option)
+		Expect(err).To(HaveOccurred(), option)
+		Expect(err.Error()).To(ContainSubstring("can only be added as root on the Dokku server"), option)
+	}
+
+	for _, option := range allowedHostAccessOptions {
+		Expect(validateOptionHostAccess(option)).To(Succeed(), option)
+	}
+}
+
+func TestValidateOptionHostAccessRoot(t *testing.T) {
+	RegisterTestingT(t)
+	t.Setenv("SSH_USER", "root")
+
+	for _, option := range append(refusedHostAccessOptions, allowedHostAccessOptions...) {
+		Expect(validateOptionHostAccess(option)).To(Succeed(), option)
+	}
+}
+
+func TestValidateOptionHostAccessErrorNamesOption(t *testing.T) {
+	RegisterTestingT(t)
+	t.Setenv("SSH_USER", "dokku")
+
+	err := validateOptionHostAccess("-tv/:/h")
+	Expect(err).To(MatchError("The --volume option can only be added as root on the Dokku server"))
+
+	err = validateOptionHostAccess("--privileged")
+	Expect(err).To(MatchError("The --privileged option can only be added as root on the Dokku server"))
+}

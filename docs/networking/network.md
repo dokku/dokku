@@ -223,7 +223,7 @@ dokku network:set node-js-app attach-post-deploy other-test-network
 dokku network:set node-js-app initial-network global-network
 ```
 
-Network names must start with a letter or number and contain only letters, numbers, underscores, periods and dashes. Other values, such as `container:<id>`, are refused when set, and a deploy fails if a previously stored `initial-network` value does not match this format.
+Network names must start with a letter or number and contain only letters, numbers, underscores, periods and dashes. Other values, such as `container:<id>`, are refused when set, and a deploy fails if a previously stored `initial-network` value does not match this format. The `host` network gives an app's containers the Dokku host's network namespace, and can only be set as the `initial-network` by `root` on the Dokku server. Users running commands over ssh, including the default `dokku` user, are not `root`.
 
 Multiple networks can also be specified for the `attach-post-create` and `attach-post-deploy` phases.
 
