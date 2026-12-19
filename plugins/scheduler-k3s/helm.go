@@ -21,8 +21,10 @@ import (
 	"helm.sh/helm/v3/pkg/helmpath"
 	"helm.sh/helm/v3/pkg/kube"
 	"helm.sh/helm/v3/pkg/postrender"
+	"helm.sh/helm/v3/pkg/registry"
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/storage/driver"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"sigs.k8s.io/kustomize/api/konfig"
 )
 
@@ -94,7 +96,11 @@ type Release struct {
 	Namespace string
 	Revision  int
 	Status    release.Status
-	Version   string
+
+	// Values are the values the revision was installed with
+	Values map[string]interface{}
+
+	Version string
 }
 
 // applyChartPathOptions pins the repository and the version from input onto the
@@ -119,7 +125,7 @@ func applyChartPathOptions(options *action.ChartPathOptions, input ChartInput) {
 // directory is restored afterwards. The working directory may not be readable
 // by the dokku user, so failing to read or restore it does not fail the call.
 func locateChart(ctx context.Context, options *action.ChartPathOptions, chartPath string, settings *cli.EnvSettings, directory string) (string, error) {
-	if options.RepoURL == "" {
+	if options.RepoURL == "" && !registry.IsOCI(chartPath) {
 		return options.LocateChart(chartPath, settings)
 	}
 
@@ -163,6 +169,9 @@ func requestedChart(ctx context.Context, options *action.ChartPathOptions, input
 	if input.Chart != nil {
 		return input.Chart, nil
 	}
+	if registry.IsOCI(input.RepoURL) {
+		return loadRemoteChart(ctx, input)
+	}
 
 	settings, directory, cleanup, err := newHelmSettings()
 	if err != nil {
@@ -183,6 +192,12 @@ func requestedChart(ctx context.Context, options *action.ChartPathOptions, input
 	return loaded, nil
 }
 
+// ociChartReference returns the reference of a chart held under an oci://
+// repository url, as helm takes it in place of a repository and a chart name
+func ociChartReference(repoURL string, chartPath string) string {
+	return strings.TrimSuffix(repoURL, "/") + "/" + chartPath
+}
+
 // loadRemoteChart downloads the chart named by input at input.Version and
 // loads it without installing it, so that its metadata and CRDs can be read
 func loadRemoteChart(ctx context.Context, input ChartInput) (*chart.Chart, error) {
@@ -190,16 +205,27 @@ func loadRemoteChart(ctx context.Context, input ChartInput) (*chart.Chart, error
 		return nil, fmt.Errorf("Chart path is required")
 	}
 
-	options := action.ChartPathOptions{}
-	applyChartPathOptions(&options, input)
-
 	settings, directory, cleanup, err := newHelmSettings()
 	if err != nil {
 		return nil, err
 	}
 	defer cleanup()
 
-	location, err := locateChart(ctx, &options, input.ChartPath, settings, directory)
+	client := action.NewInstall(new(action.Configuration))
+	chartPath := input.ChartPath
+	if registry.IsOCI(input.RepoURL) {
+		registryClient, err := registry.NewClient(registry.ClientOptCredentialsFile(settings.RegistryConfig))
+		if err != nil {
+			return nil, fmt.Errorf("Error creating registry client: %w", err)
+		}
+		client.SetRegistryClient(registryClient)
+
+		chartPath = ociChartReference(input.RepoURL, input.ChartPath)
+		input.RepoURL = ""
+	}
+	applyChartPathOptions(&client.ChartPathOptions, input)
+
+	location, err := locateChart(ctx, &client.ChartPathOptions, chartPath, settings, directory)
 	if err != nil {
 		return nil, fmt.Errorf("Error locating chart: %w", err)
 	}
@@ -294,6 +320,19 @@ func NewHelmAgent(namespace string, logger action.DebugLog) (*HelmAgent, error) 
 		Namespace:     namespace,
 		Logger:        logger,
 	}, nil
+}
+
+// ResetDiscovery drops the kinds helm knows about, so that the next operation
+// lists them again. Helm only does so for CRDs it creates itself, and otherwise
+// keeps using the kinds in kubectl's cache on disk, which predate CRDs that
+// were just applied.
+func (h *HelmAgent) ResetDiscovery() error {
+	mapper, err := h.Configuration.RESTClientGetter.ToRESTMapper()
+	if err != nil {
+		return err
+	}
+	meta.MaybeResetRESTMapper(mapper)
+	return nil
 }
 
 func (h *HelmAgent) ChartExists(releaseName string) (bool, error) {
@@ -607,6 +646,7 @@ func (h *HelmAgent) ListRevisions(input ListRevisionsInput) ([]Release, error) {
 			Namespace:  release.Namespace,
 			Revision:   release.Version,
 			Status:     release.Info.Status,
+			Values:     release.Config,
 			Version:    version,
 		})
 	}

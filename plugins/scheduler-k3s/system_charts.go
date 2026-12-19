@@ -94,6 +94,12 @@ type SystemRequirement struct {
 	// Fix describes how to install the missing component
 	Fix string
 
+	// Gateway is the namespace and name of the Gateway that must exist
+	Gateway string
+
+	// GatewayKinds are the Gateway API kinds that must be served
+	GatewayKinds []string
+
 	// IngressClass is the IngressClass that must exist
 	IngressClass string
 
@@ -106,7 +112,11 @@ type SystemRequirement struct {
 
 // key identifies a requirement so that duplicates are only reported once
 func (r SystemRequirement) key() string {
-	return strings.Join([]string{strings.Join(r.APIVersions, ","), r.IngressClass, r.StorageClass}, "|")
+	parts := []string{strings.Join(r.APIVersions, ","), r.IngressClass, r.StorageClass}
+	if len(r.GatewayKinds) > 0 || r.Gateway != "" {
+		parts = append(parts, strings.Join(r.GatewayKinds, ","), r.Gateway)
+	}
+	return strings.Join(parts, "|")
 }
 
 // installChartFix describes how to install a built-in chart that can be enabled
@@ -149,6 +159,19 @@ func systemChartRequirements(values *AppValues, mounts []AppMountPair) []SystemR
 				IngressClass: "nginx",
 				Reason:       "the app has domains and the ingress class is nginx",
 				Fix:          "Install ingress-nginx with `dokku scheduler-k3s:ensure-charts`",
+			})
+		}
+
+		if routed && isGatewayClass(ingressClass) {
+			add(SystemRequirement{
+				GatewayKinds: requiredGatewayKinds(ingressClass),
+				Reason:       fmt.Sprintf("the app has domains and the ingress class is %s", ingressClass),
+				Fix:          "Use a cluster that provides the Gateway API v1.7.0 CRDs or newer, such as k3s 1.37",
+			})
+			add(SystemRequirement{
+				Gateway: gatewayNamespace(ingressClass) + "/" + GatewayName,
+				Reason:  fmt.Sprintf("the app has domains and the ingress class is %s", ingressClass),
+				Fix:     "Install it with `dokku scheduler-k3s:ensure-charts`",
 			})
 		}
 
@@ -217,6 +240,12 @@ type ServedClusterResources struct {
 	// APIVersions are the served group versions
 	APIVersions map[string]bool
 
+	// GatewayKinds are the served Gateway API kinds
+	GatewayKinds map[string]bool
+
+	// Gateways are the namespace and name of the existing Gateways
+	Gateways map[string]bool
+
 	// IngressClasses are the existing IngressClass names
 	IngressClasses map[string]bool
 
@@ -239,6 +268,14 @@ func unmetSystemRequirements(requirements []SystemRequirement, served ServedClus
 			}
 		}
 
+		for _, kind := range requirement.GatewayKinds {
+			if !served.GatewayKinds[kind] {
+				met = false
+			}
+		}
+		if requirement.Gateway != "" && !served.Gateways[requirement.Gateway] {
+			met = false
+		}
 		if requirement.IngressClass != "" && !served.IngressClasses[requirement.IngressClass] {
 			met = false
 		}
@@ -258,6 +295,12 @@ func (r SystemRequirement) missingDescription() string {
 	parts := []string{}
 	if len(r.APIVersions) > 0 {
 		parts = append(parts, fmt.Sprintf("the %s API", strings.Join(r.APIVersions, " or ")))
+	}
+	if len(r.GatewayKinds) > 0 {
+		parts = append(parts, fmt.Sprintf("%s in the %s API", strings.Join(r.GatewayKinds, " and "), GatewayAPIVersion))
+	}
+	if r.Gateway != "" {
+		parts = append(parts, fmt.Sprintf("the %s Gateway", r.Gateway))
 	}
 	if r.IngressClass != "" {
 		parts = append(parts, fmt.Sprintf("the %s IngressClass", r.IngressClass))
@@ -286,6 +329,8 @@ func systemRequirementsError(appName string, unmet []SystemRequirement) error {
 func servedClusterResources(ctx context.Context, clientset KubernetesClient) (ServedClusterResources, error) {
 	served := ServedClusterResources{
 		APIVersions:    map[string]bool{},
+		GatewayKinds:   map[string]bool{},
+		Gateways:       map[string]bool{},
 		IngressClasses: map[string]bool{},
 		StorageClasses: map[string]bool{},
 	}
@@ -297,6 +342,20 @@ func servedClusterResources(ctx context.Context, clientset KubernetesClient) (Se
 	for _, group := range groups.Groups {
 		for _, version := range group.Versions {
 			served.APIVersions[version.GroupVersion] = true
+		}
+	}
+
+	served.GatewayKinds, err = servedGatewayKinds(clientset)
+	if err != nil {
+		return served, err
+	}
+	if served.GatewayKinds["Gateway"] {
+		gateways, err := clientset.DynamicClient.Resource(gatewayGVR).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return served, fmt.Errorf("Error listing gateways: %w", err)
+		}
+		for _, gateway := range gateways.Items {
+			served.Gateways[gateway.GetNamespace()+"/"+gateway.GetName()] = true
 		}
 	}
 

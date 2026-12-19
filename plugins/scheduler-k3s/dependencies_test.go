@@ -48,8 +48,8 @@ func TestDependenciesCharts(t *testing.T) {
 			}
 			seen[chart.ReleaseName] = true
 
-			if !strings.HasPrefix(chart.RepoURL, "https://") {
-				t.Errorf("repo url %q must use https", chart.RepoURL)
+			if !strings.HasPrefix(chart.RepoURL, "https://") && !strings.HasPrefix(chart.RepoURL, "oci://") {
+				t.Errorf("repo url %q must use https or oci", chart.RepoURL)
 			}
 
 			if _, err := semver.NewVersion(chart.Version); err != nil {
@@ -182,7 +182,7 @@ func TestDependenciesKubeVersions(t *testing.T) {
 				previousMinimum = minimum
 			}
 
-			if previousMinimum.GreaterThan(floor) {
+			if !isGatewayOnlyChart(chart.ReleaseName) && previousMinimum.GreaterThan(floor) {
 				t.Errorf("oldest version requires Kubernetes %s, above the supported floor of %s", previousMinimum, floor)
 			}
 		})

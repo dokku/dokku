@@ -1,0 +1,33 @@
+{{- /* Allows the app's HTTPRoutes to send requests to the keda http interceptor,
+       as Gateway API controllers reject the ExternalName service used by the
+       other ingress classes. */}}
+{{- if .Values.global.network.gateway }}
+{{- range $processName, $config := .Values.processes }}
+{{- if not (and (hasKey $config "web") $config.web.gateway) }}
+{{- continue }}
+{{- end }}
+{{- if and $config.web.gateway.routes (eq (include "dokku.gateway.routeToKeda" (dict "root" $ "config" $config)) "true") }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: ReferenceGrant
+metadata:
+  annotations:
+    dokku.com/managed: "true"
+  labels:
+    app.kubernetes.io/instance: {{ printf "%s-%s" $.Values.global.app_name $processName | quote }}
+    app.kubernetes.io/name: {{ $processName | quote }}
+    app.kubernetes.io/part-of: {{ $.Values.global.app_name | quote }}
+  name: {{ printf "kip-%s-%s-%s" $.Values.global.namespace $.Values.global.app_name $processName | quote }}
+  namespace: keda
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: {{ $.Values.global.namespace | quote }}
+  to:
+    - group: ""
+      kind: Service
+      name: keda-add-ons-http-interceptor-proxy
+{{- end }}
+{{- end }}
+{{- end }}

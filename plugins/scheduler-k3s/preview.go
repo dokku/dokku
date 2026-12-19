@@ -59,6 +59,9 @@ func CommandPreview(appName string, diffContext int, showSecrets bool, showSecre
 	if err := validateAppDeployInputs(appName); err != nil {
 		return err
 	}
+	if err := validateAppGatewayRoutes(appName); err != nil {
+		return err
+	}
 
 	namespace := getComputedNamespace(appName)
 	helmAgent, err := NewHelmAgent(namespace, DevNullPrinter)

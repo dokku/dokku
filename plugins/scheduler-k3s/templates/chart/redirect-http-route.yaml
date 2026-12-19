@@ -1,0 +1,35 @@
+{{- /* One HTTPRoute for each domain redirect declared via proxy:redirect:set,
+       attached to the listeners of the redirected hostname. */}}
+{{- if .Values.global.network.gateway }}
+{{- range $processName, $config := .Values.processes }}
+{{- if not (and (hasKey $config "web") $config.web.gateway) }}
+{{- continue }}
+{{- end }}
+{{- range $rdx, $redirect := $config.web.gateway.redirects }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  {{- include "dokku.gateway.routeMetadata" (dict "root" $ "config" $config "processName" $processName "name" $redirect.name "method" "redirects") | nindent 2 }}
+spec:
+  parentRefs:
+    {{- include "dokku.gateway.parentRef" (dict "listenerSet" $redirect.http_listener_set "listener" $redirect.listener) | nindent 4 }}
+    {{- if $config.web.tls.enabled }}
+    {{- include "dokku.gateway.parentRef" (dict "listenerSet" $redirect.https_listener_set "listener" $redirect.listener) | nindent 4 }}
+    {{- end }}
+  hostnames:
+    - {{ $redirect.source | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: {{ ternary "https" "http" $config.web.tls.enabled }}
+            hostname: {{ $redirect.destination | quote }}
+            statusCode: {{ $redirect.code }}
+{{- end }}
+{{- end }}
+{{- end }}

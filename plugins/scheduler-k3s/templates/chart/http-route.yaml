@@ -1,0 +1,85 @@
+{{- /* The HTTPRoutes of every domain. With tls, the HTTP listener redirects to
+       https and the HTTPS listener serves. Every HTTPRoute names its own
+       listener, as a wildcard hostname would otherwise also attach to the
+       listeners of the hostnames it covers. */}}
+{{- if .Values.global.network.gateway }}
+{{- range $processName, $config := .Values.processes }}
+{{- if not (and (hasKey $config "web") $config.web.gateway) }}
+{{- continue }}
+{{- end }}
+{{- $routeToKeda := eq (include "dokku.gateway.routeToKeda" (dict "root" $ "config" $config)) "true" }}
+{{- range $ddx, $route := $config.web.gateway.routes }}
+{{- if $config.web.tls.enabled }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  {{- include "dokku.gateway.routeMetadata" (dict "root" $ "config" $config "processName" $processName "name" $route.https_redirect "method" "https-redirect") | nindent 2 }}
+spec:
+  parentRefs:
+    {{- include "dokku.gateway.parentRef" (dict "listenerSet" $route.http_listener_set "listener" $route.listener) | nindent 4 }}
+  hostnames:
+    - {{ $route.hostname | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
+{{- end }}
+{{- range $pdx, $part := $route.parts }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  {{- include "dokku.gateway.routeMetadata" (dict "root" $ "config" $config "processName" $processName "name" $part.name "method" "domains") | nindent 2 }}
+spec:
+  parentRefs:
+    {{- include "dokku.gateway.parentRef" (dict "listenerSet" (ternary $route.https_listener_set $route.http_listener_set $config.web.tls.enabled) "listener" $route.listener) | nindent 4 }}
+  hostnames:
+    - {{ $route.hostname | quote }}
+  rules:
+    {{- range $rdx, $rule := $part.rules }}
+    - matches:
+        - path:
+            type: PathPrefix
+            value: {{ $rule.path | quote }}
+      {{- if or $rule.strip_prefix (eq $.Values.global.network.ingress_class "traefik-gateway") }}
+      filters:
+        {{- if eq $.Values.global.network.ingress_class "traefik-gateway" }}
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: {{ printf "%s-%s-compression" $.Values.global.app_name $processName | quote }}
+        {{- end }}
+        {{- if $rule.strip_prefix }}
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplacePrefixMatch
+              replacePrefixMatch: /
+        {{- end }}
+      {{- end }}
+      backendRefs:
+        {{- if and $rule.catch_all $routeToKeda }}
+        - group: ""
+          kind: Service
+          name: keda-add-ons-http-interceptor-proxy
+          namespace: keda
+          port: 8080
+        {{- else }}
+        - group: ""
+          kind: Service
+          name: {{ printf "%s-%s" $.Values.global.app_name $rule.process | quote }}
+          port: {{ $rule.port }}
+        {{- end }}
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

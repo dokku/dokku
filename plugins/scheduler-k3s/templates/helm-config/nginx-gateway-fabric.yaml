@@ -1,0 +1,58 @@
+nginxGateway:
+  gatewayClassName: nginx-gateway
+  priorityClassName: system-cluster-critical
+  productTelemetry:
+    enable: false
+  tolerations:
+    - key: CriticalAddonsOnly
+      operator: Exists
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
+    - key: node-role.kubernetes.io/master
+      operator: Exists
+      effect: NoSchedule
+certGenerator:
+  tolerations:
+    - key: CriticalAddonsOnly
+      operator: Exists
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
+    - key: node-role.kubernetes.io/master
+      operator: Exists
+      effect: NoSchedule
+nginx:
+  config:
+    compression:
+      type: gzip
+      gzip:
+        vary: true
+      mimeTypes:
+        - text/css
+        - text/csv
+        - text/javascript
+        - text/markdown
+        - text/plain
+        - text/xml
+        - application/atom+xml
+        - application/javascript
+        - application/json
+        - application/ld+json
+        - application/manifest+json
+        - application/rss+xml
+        - application/xhtml+xml
+        - application/xml
+        - image/svg+xml
+  pod:
+    tolerations:
+      - key: CriticalAddonsOnly
+        operator: Exists
+      - key: node-role.kubernetes.io/control-plane
+        operator: Exists
+        effect: NoSchedule
+      - key: node-role.kubernetes.io/master
+        operator: Exists
+        effect: NoSchedule
+  service:
+    externalTrafficPolicy: Cluster

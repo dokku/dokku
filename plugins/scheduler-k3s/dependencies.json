@@ -98,6 +98,33 @@
       ]
     },
     {
+      "release_name": "nginx-gateway-fabric",
+      "chart_path": "nginx-gateway-fabric",
+      "namespace": "nginx-gateway",
+      "create_namespace": true,
+      "repo_url": "oci://ghcr.io/nginx/charts",
+      "version": "2.9.2",
+      "kube_version": ">=1.32.0-0",
+      "default_enabled": true,
+      "upgrade_crds": true,
+      "fallbacks": []
+    },
+    {
+      "release_name": "envoy-gateway",
+      "chart_path": "gateway-helm",
+      "namespace": "envoy-gateway-system",
+      "create_namespace": true,
+      "repo_url": "oci://docker.io/envoyproxy",
+      "version": "v1.10.1",
+      "kube_version": ">=1.34.0-0",
+      "default_enabled": true,
+      "upgrade_crds": true,
+      "crd_groups": [
+        "gateway.envoyproxy.io"
+      ],
+      "fallbacks": []
+    },
+    {
       "release_name": "keda",
       "chart_path": "keda",
       "namespace": "keda",

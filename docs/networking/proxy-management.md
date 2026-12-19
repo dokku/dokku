@@ -282,7 +282,7 @@ dokku proxy:route:set node-js-app api /api/v0/admin
 
 - **nginx**: route changes take effect immediately on the next `proxy-build-config` reload (which `proxy:route:*` invokes automatically).
 - **traefik**, **caddy**, and **openresty**: routes are applied via Docker labels on the target containers. Containers must be recreated for new or removed labels to take effect. The command prints a notice instructing you to run `dokku ps:rebuild <app>` to recreate containers.
-- **k3s**: route changes take effect on the next deploy when the chart is re-rendered.
+- **k3s**: route changes take effect on the next deploy when the chart is re-rendered. The Gateway API ingress classes do not accept every route path. See the [k3s scheduler documentation](/docs/deployment/schedulers/k3s.md#switching-the-ingress-class).
 - **haproxy**: routes are stored but inert under this backend. They activate automatically if you switch to a rendering backend (`nginx`, `traefik`, `caddy`, `openresty`, or `k3s`).
 - **WebSocket** traffic is forwarded transparently on `nginx`, `traefik`, `caddy`, and `k3s` backends - no additional configuration is required.
 - A route to a process that is scaled to `0` will resolve to no upstream until the process is scaled up (`dokku ps:scale <app> <process>=1`). `proxy:route:set` warns when this is the case.

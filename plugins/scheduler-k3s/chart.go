@@ -319,6 +319,15 @@ func BuildAppChart(ctx context.Context, appName, imageTag string, opts BuildOpti
 	}
 	routedPorts := RoutedProcessPorts(appRoutes)
 
+	ingressClass := getComputedIngressClass()
+	gatewayBlocks := map[string]int{}
+	if isGatewayClass(ingressClass) {
+		gatewayBlocks, err = existingGatewayBlocks(ctx, clientset, appName, namespace)
+		if err != nil {
+			return cleanup(err)
+		}
+	}
+
 	values := &AppValues{
 		Global: GlobalValues{
 			Annotations:  globalAnnotations,
@@ -335,7 +344,8 @@ func BuildAppChart(ctx context.Context, appName, imageTag string, opts BuildOpti
 			Labels:    globalLabels,
 			Namespace: namespace,
 			Network: GlobalNetwork{
-				IngressClass:       getComputedIngressClass(),
+				Gateway:            globalGateway(ingressClass),
+				IngressClass:       ingressClass,
 				PrimaryPort:        primaryPort,
 				PrimaryServicePort: primaryServicePort,
 				Routes:             appRoutes,
@@ -529,6 +539,16 @@ func BuildAppChart(ctx context.Context, appName, imageTag string, opts BuildOpti
 			}
 
 			sort.Sort(NameSorter(processValues.Web.PortMaps))
+
+			if isGatewayClass(ingressClass) {
+				processValues.Web.Gateway = buildProcessGateway(BuildProcessGatewayInput{
+					AppName:        appName,
+					ExistingBlocks: gatewayBlocks,
+					ProcessType:    processType,
+					Routes:         appRoutes,
+					Web:            processValues.Web,
+				})
+			}
 		} else if appJSON.Formation[processType].Service != nil && appJSON.Formation[processType].Service.Exposed {
 			processValues.Web = ProcessWeb{
 				Domains:  []ProcessDomains{},
@@ -568,7 +588,7 @@ func BuildAppChart(ctx context.Context, appName, imageTag string, opts BuildOpti
 
 		templateFiles := []string{"deployment", "keda-scaled-object"}
 		if processType == "web" {
-			templateFiles = append(templateFiles, "service", "certificate", "issuer", "ingress", "ingress-route", "compression-middleware", "https-redirect-middleware", "redirect-ingress", "strip-prefix-middleware", "keda-http-scaled-object", "keda-interceptor-proxy-service")
+			templateFiles = append(templateFiles, "service", "certificate", "issuer", "ingress", "ingress-route", "compression-middleware", "https-redirect-middleware", "redirect-ingress", "strip-prefix-middleware", "keda-http-scaled-object", "keda-interceptor-proxy-service", "listener-set", "http-route", "redirect-http-route", "backend-traffic-policy", "keda-reference-grant")
 		} else if _, routed := routedPorts[processType]; routed {
 			templateFiles = append(templateFiles, "service")
 		}

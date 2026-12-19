@@ -907,8 +907,8 @@ func TestPlanChartInstallsDetectsOtherIngressRelease(t *testing.T) {
 			}
 
 			replaces := ""
-			if plans[0].ReplacesChart != nil {
-				replaces = plans[0].ReplacesChart.ReleaseName
+			if len(plans[0].ReplacesCharts) > 0 {
+				replaces = plans[0].ReplacesCharts[0].ReleaseName
 			}
 			if replaces != tc.wantReplaces {
 				t.Errorf("replaces = %q, want %q", replaces, tc.wantReplaces)
@@ -930,7 +930,7 @@ func TestPlanChartInstallsDetectsOtherIngressRelease(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if len(plans) != 1 || plans[0].ReplacesChart == nil || plans[0].ReplacesChart.ReleaseName != "traefik" {
+		if len(plans) != 1 || len(plans[0].ReplacesCharts) != 1 || plans[0].ReplacesCharts[0].ReleaseName != "traefik" {
 			t.Fatalf("expected the ingress-nginx plan to replace traefik, got %+v", plans)
 		}
 	})
@@ -985,7 +985,7 @@ func TestUnplannedIngressReplacement(t *testing.T) {
 
 			replaced := ""
 			if replacement != nil {
-				replaced = replacement.Replaced.ReleaseName
+				replaced = replacement.Replaced[0].ReleaseName
 				if replacement.Selected.ReleaseName != "ingress-nginx" {
 					t.Errorf("selected = %q, want ingress-nginx", replacement.Selected.ReleaseName)
 				}

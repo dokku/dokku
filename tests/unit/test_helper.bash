@@ -405,6 +405,24 @@ assert_http_localhost_redirect() {
   assert_output "$status_code $location"
 }
 
+assert_http_localhost_header() {
+  declare desc="asserts that a request to the local proxy for a domain responds with a header"
+  local scheme="$1" domain="$2" port="${3:-80}" path="${4:-/}" accept_encoding="$5" expected_header="$6"
+  local retries="${HTTP_ASSERT_RETRIES:-30}" attempt=1
+
+  while [[ "$attempt" -lt "$retries" ]]; do
+    run /bin/bash -c "curl --connect-to '$domain:$port:localhost:$port' -kSsD - -o /dev/null -H 'Accept-Encoding: $accept_encoding' '$scheme://$domain:$port$path' | tr -d '\r' | grep -i '^$expected_header$'"
+    [[ "$status" -eq 0 ]] && break
+    sleep 1
+    attempt=$((attempt + 1))
+  done
+
+  echo "output: $output"
+  echo "status: $status"
+  echo "attempts: $attempt"
+  assert_success
+}
+
 assert_ssl_domain() {
   local domain=$1
   assert_app_domain "${domain}"

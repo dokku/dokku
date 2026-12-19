@@ -177,17 +177,27 @@ func validateKustomizeChangedObject(input KustomizeValidationInput, original *un
 	}
 
 	lockedFields := map[string][][]string{
-		"Certificate":      {{"spec", "dnsNames"}},
-		"Deployment":       {{"spec", "selector"}},
-		"HTTPScaledObject": {{"spec", "hosts"}, {"spec", "pathPrefixes"}, {"spec", "scaleTargetRef"}},
-		"IngressRoute":     {{"spec", "routes"}},
-		"ScaledObject":     {{"spec", "scaleTargetRef"}},
-		"Service":          {{"spec", "selector"}, {"spec", "type"}, {"spec", "externalIPs"}, {"spec", "externalName"}},
+		"BackendTrafficPolicy": {{"spec", "targetRef"}, {"spec", "targetRefs"}, {"spec", "targetSelectors"}},
+		"Certificate":          {{"spec", "dnsNames"}},
+		"Deployment":           {{"spec", "selector"}},
+		"HTTPRoute":            {{"spec", "parentRefs"}, {"spec", "hostnames"}, {"spec", "rules"}},
+		"HTTPScaledObject":     {{"spec", "hosts"}, {"spec", "pathPrefixes"}, {"spec", "scaleTargetRef"}},
+		"IngressRoute":         {{"spec", "routes"}},
+		"ListenerSet":          {{"spec", "parentRef"}, {"spec", "listeners"}},
+		"ReferenceGrant":       {{"spec"}},
+		"ScaledObject":         {{"spec", "scaleTargetRef"}},
+		"Service":              {{"spec", "selector"}, {"spec", "type"}, {"spec", "externalIPs"}, {"spec", "externalName"}},
 	}
 	for _, path := range lockedFields[obj.GetKind()] {
 		if obj.GetKind() == "IngressRoute" {
 			if !reflect.DeepEqual(ingressRouteMatches(original), ingressRouteMatches(obj)) {
 				errs = append(errs, fmt.Sprintf("%s: spec.routes match rules cannot be changed", name))
+			}
+			continue
+		}
+		if obj.GetKind() == "HTTPRoute" && path[1] == "rules" {
+			if !reflect.DeepEqual(httpRouteMatches(original), httpRouteMatches(obj)) {
+				errs = append(errs, fmt.Sprintf("%s: spec.rules matches cannot be changed", name))
 			}
 			continue
 		}
@@ -595,6 +605,17 @@ func ingressRouteMatches(obj *unstructured.Unstructured) []string {
 		}
 	}
 	sort.Strings(matches)
+	return matches
+}
+
+// httpRouteMatches returns the matches of every rule of an HTTPRoute
+func httpRouteMatches(obj *unstructured.Unstructured) []interface{} {
+	matches := []interface{}{}
+	rules, _, _ := unstructured.NestedSlice(obj.Object, "spec", "rules")
+	for _, entry := range rules {
+		rule, _ := entry.(map[string]interface{})
+		matches = append(matches, rule["matches"])
+	}
 	return matches
 }
 

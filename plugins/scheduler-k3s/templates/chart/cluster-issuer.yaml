@@ -15,7 +15,11 @@ spec:
       name: {{ $config.name | quote }}
     solvers:
     - http01:
+        {{- if $config.gateway }}
+        gatewayHTTPRoute: {}
+        {{- else }}
         ingress:
           class: {{ $config.ingress_class | quote }}
+        {{- end }}
 {{- end }}
 {{- end }}

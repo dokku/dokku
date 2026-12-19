@@ -1,0 +1,66 @@
+{{- /* One ListenerSet with HTTP listeners, and one with HTTPS listeners when
+       tls is enabled, for each block of hostnames. Every hostname has its own
+       listener, so that an exact hostname always wins over a wildcard. */}}
+{{- $gateway := .Values.global.network.gateway }}
+{{- if $gateway }}
+{{- range $processName, $config := .Values.processes }}
+{{- if not (and (hasKey $config "web") $config.web.gateway) }}
+{{- continue }}
+{{- end }}
+{{- range $bdx, $block := $config.web.gateway.blocks }}
+{{- range $sdx, $scheme := list "http" "https" }}
+{{- if and (eq $scheme "https") (not $config.web.tls.enabled) }}
+{{- continue }}
+{{- end }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: ListenerSet
+metadata:
+  annotations:
+    {{ include "print.annotations" (dict "config" $.Values.global "key" "listenerset") | indent 4 }}
+    {{ include "print.annotations" (dict "config" $config "key" "listenerset") | indent 4 }}
+    dokku.com/managed: "true"
+  labels:
+    {{ include "print.labels" (dict "config" $.Values.global "key" "listenerset") | indent 4 }}
+    {{ include "print.labels" (dict "config" $config "key" "listenerset") | indent 4 }}
+    app.kubernetes.io/instance: {{ printf "%s-%s" $.Values.global.app_name $processName | quote }}
+    app.kubernetes.io/name: {{ $processName | quote }}
+    app.kubernetes.io/part-of: {{ $.Values.global.app_name | quote }}
+    dokku.com/gateway-block: {{ $block.number | int | quote }}
+  name: {{ ternary $block.https_listener_set $block.http_listener_set (eq $scheme "https") | quote }}
+  namespace: {{ $.Values.global.namespace | quote }}
+spec:
+  parentRef:
+    group: gateway.networking.k8s.io
+    kind: Gateway
+    name: {{ $gateway.name | quote }}
+    namespace: {{ $gateway.namespace | quote }}
+  listeners:
+    {{- range $ldx, $listener := $block.listeners }}
+    - name: {{ $listener.name | quote }}
+      hostname: {{ $listener.hostname | quote }}
+      {{- if eq $scheme "https" }}
+      port: {{ $gateway.https_port }}
+      protocol: HTTPS
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            {{- if $config.web.tls.use_imported_cert }}
+            name: {{ printf "tls-%s" $.Values.global.app_name | quote }}
+            {{- else }}
+            name: {{ $block.secret | quote }}
+            {{- end }}
+      {{- else }}
+      port: {{ $gateway.http_port }}
+      protocol: HTTP
+      {{- end }}
+      allowedRoutes:
+        namespaces:
+          from: Same
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

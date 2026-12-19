@@ -438,8 +438,8 @@ func CommandInitialize(input InitializeInput) error {
 	serverIP := input.ServerIP
 	taintScheduling := input.TaintScheduling
 	kubeletArgs := input.KubeletArgs
-	if ingressClass != "nginx" && ingressClass != "traefik" {
-		return fmt.Errorf("Invalid ingress-class: %s", ingressClass)
+	if _, ok := ingressClassDefinitions[ingressClass]; !ok {
+		return fmt.Errorf("Invalid ingress-class: %s, expected one of: %s", ingressClass, strings.Join(ingressClassNames(), ", "))
 	}
 
 	releaseLock, err := acquireInitializeLock(isK3sInstalled, acquireClusterLock)
@@ -466,6 +466,10 @@ func CommandInitialize(input InitializeInput) error {
 
 	if err := validateK3sVersion(ctx, newVersionChecker(), k3sVersion, input.SkipVersionCheck); err != nil {
 		return err
+	}
+
+	if err := checkGatewayKubernetesVersion(ingressClass, k3sVersion); err != nil {
+		return fmt.Errorf("%w. Pass '--ingress-class nginx' or '--ingress-class traefik' to install this version", err)
 	}
 
 	if err := checkInitializeChartCompatibility(HelmCharts, k3sVersion, ingressClass, func(chart HelmChart) string {
@@ -626,6 +630,16 @@ func CommandInitialize(input InitializeInput) error {
 	err = installHelperCommands(ctx)
 	if err != nil {
 		return fmt.Errorf("Unable to install helper commands: %w", err)
+	}
+
+	if isGatewayClass(ingressClass) {
+		common.LogInfo2Quiet("Waiting for the Gateway API CRDs")
+		err = waitForGatewayKinds(ctx, ingressClass, func() (map[string]bool, error) {
+			return servedGatewayKinds(clientset)
+		}, gatewayKindsInterval, gatewayKindsTimeout)
+		if err != nil {
+			return err
+		}
 	}
 
 	common.LogInfo2Quiet("Installing helm charts")
@@ -2084,6 +2098,10 @@ func CommandEnsureCharts(forceInstall bool, forceChartNames []string, allowDowng
 		})
 		if err != nil {
 			return fmt.Errorf("Unable to install helm charts: %w", err)
+		}
+
+		if err := reapplyClusterIssuers(ctx); err != nil {
+			return err
 		}
 
 		if err := applyKubernetesManifests(ctx, clientset, nil); err != nil {

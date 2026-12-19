@@ -2122,6 +2122,10 @@ func runK3sUpgrade(ctx context.Context, input UpgradeInput) error {
 		return fmt.Errorf("Unable to install helm charts: %w", err)
 	}
 
+	if err := reapplyClusterIssuers(ctx); err != nil {
+		return err
+	}
+
 	common.LogInfo2Quiet("Applying node sysctls")
 	if err := CreateOrUpdateNodeSysctls(ctx); err != nil {
 		return fmt.Errorf("Unable to apply node sysctls: %w", rerunPendingReleaseError(err, "scheduler-k3s:upgrade"))
@@ -2264,6 +2268,9 @@ func (r *k3sUpgradeRun) checkSteps(ctx context.Context, nodeVersions []NodeVersi
 
 	sources := newChartPlanSources(ctx, r.cache)
 	err = upgradeChartPreflight(func() error {
+		if err := checkIngressPreflight(r.clientset, r.ingressClass, lowest, sources); err != nil {
+			return err
+		}
 		return planChartPath(ctx, PlanChartInstallsInput{
 			Charts:       HelmCharts,
 			Clientset:    r.clientset,
@@ -2272,7 +2279,9 @@ func (r *k3sUpgradeRun) checkSteps(ctx context.Context, nodeVersions []NodeVersi
 			LoadChart:    sources.LoadChart,
 			PendingHooks: sources.PendingHooks,
 			ReleaseState: sources.ReleaseState,
-			Values:       chartValues,
+			Values: func(chart HelmChart) (map[string]interface{}, error) {
+				return chartValues(chart, r.ingressClass)
+			},
 		}, append([]string{lowest}, steps...))
 	})
 	if err != nil {
