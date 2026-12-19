@@ -123,6 +123,9 @@ type ChartInstallPlan struct {
 	// Hooks are the upgrade hooks run on the way to the target version
 	Hooks []ChartHook
 
+	// IngressClass is the ingress class the chart's values are built for
+	IngressClass string
+
 	// InstalledRevision is the deployed release before the run, empty when
 	// the release has no deployed revision
 	InstalledRevision Release
@@ -133,39 +136,15 @@ type ChartInstallPlan struct {
 	// the chart to finish its own upgrade, would make them fail
 	PreflightAfterReplay bool
 
-	// ReplacesChart is the ingress chart not selected by ingress-class whose
-	// release is uninstalled right before this chart is installed, when set
-	ReplacesChart *HelmChart
+	// ReplacesCharts are the ingress charts not selected by ingress-class whose
+	// releases are uninstalled right before this chart is installed
+	ReplacesCharts []HelmChart
 
 	// Target is the chart version to install
 	Target ChartTarget
-}
 
-// ingressChartPaths maps each ingress class to the chart that serves it
-var ingressChartPaths = map[string]string{
-	"nginx":   "ingress-nginx",
-	"traefik": "traefik",
-}
-
-// otherIngressChart returns the ingress chart that ingressClass does not
-// select, when chart is the ingress chart it does select
-func otherIngressChart(chart HelmChart, ingressClass string, charts []HelmChart) (HelmChart, bool) {
-	selected, ok := ingressChartPaths[ingressClass]
-	if !ok || chart.ChartPath != selected {
-		return HelmChart{}, false
-	}
-
-	for class, chartPath := range ingressChartPaths {
-		if class == ingressClass {
-			continue
-		}
-		for _, candidate := range charts {
-			if candidate.ChartPath == chartPath {
-				return candidate, true
-			}
-		}
-	}
-	return HelmChart{}, false
+	// Values are the helm values planned for the chart, before any step transform
+	Values map[string]interface{}
 }
 
 // PlanChartInstallsInput is the input for the planChartInstalls function
@@ -316,23 +295,19 @@ func requiresDeferredChart(chart HelmChart, deferred map[string]bool) bool {
 }
 
 // warnDeferredIngressChart warns, through the input's Log, that the ingress
-// chart not selected by ingress-class stays installed while the selected one
+// charts not selected by ingress-class stay installed while the selected one
 // is deferred
 func warnDeferredIngressChart(input PlanChartInstallsInput, chart HelmChart) error {
-	other, ok := otherIngressChart(chart, input.IngressClass, input.Charts)
-	if !ok {
+	if input.Log == nil {
 		return nil
 	}
 
-	state, err := input.ReleaseState(other)
+	others, err := installedOtherIngressCharts(input, chart)
 	if err != nil {
-		return fmt.Errorf("Unable to get release state for %s: %w", other.ReleaseName, err)
-	}
-	if state.Latest.Name == "" && state.Deployed.Name == "" {
-		return nil
+		return err
 	}
 
-	if input.Log != nil {
+	for _, other := range others {
 		input.Log(other, ChartInstallDecision{
 			Reason:  fmt.Sprintf("Keeping chart installed, as ingress-class selects %s, which cannot be installed on Kubernetes %s. The switch completes once %s can be installed", chart.ReleaseName, input.ClusterVersion, chart.ReleaseName),
 			Warning: true,
@@ -341,36 +316,25 @@ func warnDeferredIngressChart(input PlanChartInstallsInput, chart HelmChart) err
 	return nil
 }
 
-// IngressReplacement is an ingress chart to uninstall because ingress-class
-// selects the other ingress chart
+// IngressReplacement is the set of ingress charts to uninstall because
+// ingress-class selects another ingress chart
 type IngressReplacement struct {
-	// Replaced is the ingress chart ingress-class does not select
-	Replaced HelmChart
+	// Replaced are the installed ingress charts ingress-class does not select
+	Replaced []HelmChart
 
 	// Selected is the ingress chart ingress-class selects
 	Selected HelmChart
 }
 
-// unplannedIngressReplacement returns the ingress chart ingress-class does not
-// select when its release exists while the selected ingress chart is enabled
+// unplannedIngressReplacement returns the ingress charts ingress-class does not
+// select when their releases exist while the selected ingress chart is enabled
 // and already deployed, but has no plan in this run. A planned selected chart
-// carries the replacement in its plan's ReplacesChart instead, and a selected
+// carries the replacement in its plan's ReplacesCharts instead, and a selected
 // chart that is not deployed, such as one deferred until the cluster is
-// upgraded, keeps the other chart installed.
+// upgraded, keeps the other charts installed.
 func unplannedIngressReplacement(input PlanChartInstallsInput, plans []ChartInstallPlan) (*IngressReplacement, error) {
-	selectedPath, ok := ingressChartPaths[input.IngressClass]
+	selected, ok := selectedIngressChart(input.IngressClass, input.Charts)
 	if !ok {
-		return nil, nil
-	}
-
-	var selected *HelmChart
-	for i := range input.Charts {
-		if input.Charts[i].ChartPath == selectedPath {
-			selected = &input.Charts[i]
-			break
-		}
-	}
-	if selected == nil {
 		return nil, nil
 	}
 
@@ -380,7 +344,7 @@ func unplannedIngressReplacement(input PlanChartInstallsInput, plans []ChartInst
 		}
 	}
 
-	state, err := input.ReleaseState(*selected)
+	state, err := input.ReleaseState(selected)
 	if err != nil {
 		return nil, fmt.Errorf("Unable to get release state for %s: %w", selected.ReleaseName, err)
 	}
@@ -388,7 +352,7 @@ func unplannedIngressReplacement(input PlanChartInstallsInput, plans []ChartInst
 		return nil, nil
 	}
 
-	enabledState, err := input.Enabled(*selected, state.Deployed)
+	enabledState, err := input.Enabled(selected, state.Deployed)
 	if err != nil {
 		return nil, err
 	}
@@ -396,20 +360,12 @@ func unplannedIngressReplacement(input PlanChartInstallsInput, plans []ChartInst
 		return nil, nil
 	}
 
-	other, ok := otherIngressChart(*selected, input.IngressClass, input.Charts)
-	if !ok {
-		return nil, nil
+	others, err := installedOtherIngressCharts(input, selected)
+	if err != nil || len(others) == 0 {
+		return nil, err
 	}
 
-	otherState, err := input.ReleaseState(other)
-	if err != nil {
-		return nil, fmt.Errorf("Unable to get release state for %s: %w", other.ReleaseName, err)
-	}
-	if otherState.Latest.Name == "" {
-		return nil, nil
-	}
-
-	return &IngressReplacement{Replaced: other, Selected: *selected}, nil
+	return &IngressReplacement{Replaced: others, Selected: selected}, nil
 }
 
 // checkChartRequirements checks that every chart a planned chart requires is
@@ -547,6 +503,13 @@ func planChartInstall(ctx context.Context, input PlanChartInstallsInput, chart H
 		}
 	}
 
+	if enabledState.Enabled && chartSelectedByIngressClass(chart, input.IngressClass) && deployed.Name != "" && input.Values != nil {
+		decisionInput.ValuesChanged, err = gatewayValuesChanged(chart, deployed, input.Values)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	decision := chartInstallDecision(decisionInput)
 	if decision.Err != nil && input.DeferUnavailable && enabledState.Enabled && !forced && deployed.Name == "" && !target.Compatible() {
 		if input.Log != nil {
@@ -588,18 +551,14 @@ func planChartInstall(ctx context.Context, input PlanChartInstallsInput, chart H
 	plan := ChartInstallPlan{
 		Chart:             chart,
 		Hooks:             hooks,
+		IngressClass:      input.IngressClass,
 		InstalledRevision: deployed,
 		Target:            target,
 	}
 
-	if other, ok := otherIngressChart(chart, input.IngressClass, input.Charts); ok {
-		otherState, err := input.ReleaseState(other)
-		if err != nil {
-			return nil, fmt.Errorf("Unable to get release state for %s: %w", other.ReleaseName, err)
-		}
-		if otherState.Latest.Name != "" {
-			plan.ReplacesChart = &other
-		}
+	plan.ReplacesCharts, err = installedOtherIngressCharts(input, chart)
+	if err != nil {
+		return nil, err
 	}
 
 	if !input.SkipLiveChecks && input.PendingHooks != nil && !slices.Contains(input.ForceChartNames, chart.ReleaseName) {
@@ -627,6 +586,7 @@ func planChartInstall(ctx context.Context, input PlanChartInstallsInput, chart H
 			return nil, errors.Join(append(errs, err)...)
 		}
 	}
+	plan.Values = values
 
 	for _, step := range chartUpgradeSteps(plan) {
 		if err := checkChartUpgradeStep(chart, step, target, input.ClusterVersion, values, loadChart); err != nil {
@@ -791,6 +751,7 @@ func planChartPath(ctx context.Context, base PlanChartInstallsInput, versions []
 				Name:      plan.Chart.ReleaseName,
 				Namespace: plan.Chart.Namespace,
 				Status:    release.StatusDeployed,
+				Values:    plan.Values,
 				Version:   plan.Target.Version,
 			}
 		}

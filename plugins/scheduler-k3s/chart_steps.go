@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	k8syaml "k8s.io/apimachinery/pkg/util/yaml"
@@ -181,4 +182,21 @@ func parseCRDDocuments(files [][]byte) ([]*unstructured.Unstructured, error) {
 		}
 	}
 	return crds, nil
+}
+
+// filterCRDGroups returns the CRDs that belong to one of groups, or every CRD
+// when groups is empty
+func filterCRDGroups(crds []*unstructured.Unstructured, groups []string) []*unstructured.Unstructured {
+	if len(groups) == 0 {
+		return crds
+	}
+
+	filtered := []*unstructured.Unstructured{}
+	for _, crd := range crds {
+		group, _, _ := unstructured.NestedString(crd.Object, "spec", "group")
+		if slices.Contains(groups, group) {
+			filtered = append(filtered, crd)
+		}
+	}
+	return filtered
 }

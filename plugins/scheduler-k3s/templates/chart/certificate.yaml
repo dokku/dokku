@@ -6,6 +6,13 @@
 {{- end }}
 
 {{- if and $config.web.tls.enabled (not $config.web.tls.use_imported_cert) (or $config.web.domains $config.web.redirects) }}
+{{- $name := printf "%s-%s" $.Values.global.app_name $processName }}
+{{- $blocks := list (dict "certificate" $name "secret" (printf "tls-%s" $name)) }}
+{{- $gateway := ($.Values.global.network | default dict).gateway }}
+{{- if $gateway }}
+{{- $blocks = ($config.web.gateway | default dict).blocks | default list }}
+{{- end }}
+{{- range $bdx, $block := $blocks }}
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate
@@ -13,13 +20,17 @@ metadata:
   annotations:
     {{ include "print.annotations" (dict "config" $.Values.global "key" "certificate") | indent 4 }}
     {{ include "print.annotations" (dict "config" $config "key" "certificate") | indent 4 }}
+    {{- if $gateway }}
+    acme.cert-manager.io/http01-parentrefkind: ListenerSet
+    acme.cert-manager.io/http01-parentrefname: {{ $block.http_listener_set | quote }}
+    {{- end }}
     dokku.com/managed: "true"
   labels:
     {{ include "print.labels" (dict "config" $.Values.global "key" "certificate") | indent 4 }}
     {{ include "print.labels" (dict "config" $config "key" "certificate") | indent 4 }}
     app.kubernetes.io/name: {{ printf "%s-%s" $.Values.global.app_name $processName | quote }}
     app.kubernetes.io/part-of: {{ $.Values.global.app_name | quote }}
-  name: {{ printf "%s-%s" $.Values.global.app_name $processName | quote }}
+  name: {{ $block.certificate | quote }}
   namespace: {{ $.Values.global.namespace | quote }}
 spec:
   issuerRef:
@@ -28,7 +39,7 @@ spec:
   privateKey:
     rotationPolicy: Always
   revisionHistoryLimit: 1
-  secretName: {{ printf "tls-%s-%s" $.Values.global.app_name $processName | quote }}
+  secretName: {{ $block.secret | quote }}
   secretTemplate:
     annotations:
       dokku.com/managed: "true"
@@ -38,12 +49,19 @@ spec:
       app.kubernetes.io/name: {{ printf "%s-%s" $.Values.global.app_name $processName | quote }}
       app.kubernetes.io/part-of: {{ $.Values.global.app_name | quote }}
   dnsNames:
+    {{- if $gateway }}
+    {{- range $ldx, $listener := $block.listeners }}
+    - {{ $listener.hostname | quote }}
+    {{- end }}
+    {{- else }}
     {{- range $idx, $domain := $config.web.domains }}
     - {{ $domain.name | quote }}
     {{- end }}
     {{- range $idx, $redirect := $config.web.redirects }}
     - {{ $redirect.source | quote }}
     {{- end }}
+    {{- end }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

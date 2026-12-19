@@ -28,6 +28,9 @@ var ReservedLabelKeys = []string{
 // ReservedAnnotationKeys lists the annotation keys dokku sets on the resources it
 // renders. Keys under dokku.com/ are also reserved.
 var ReservedAnnotationKeys = []string{
+	"acme.cert-manager.io/http01-parentrefkind",
+	"acme.cert-manager.io/http01-parentrefname",
+	"acme.cert-manager.io/http01-parentrefnamespace",
 	"app.kubernetes.io/version",
 	"httpscaledobject.keda.sh/skip-scaledobject-creation",
 	"kubectl.kubernetes.io/default-container",

@@ -1,0 +1,39 @@
+{{- /* Compresses responses on Envoy Gateway, and lifts Envoy's default limit of
+       15 seconds for a whole request. */}}
+{{- if eq .Values.global.network.ingress_class "envoy-gateway" }}
+{{- range $processName, $config := .Values.processes }}
+{{- if not (and (hasKey $config "web") $config.web.gateway) }}
+{{- continue }}
+{{- end }}
+{{- if $config.web.gateway.routes }}
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  annotations:
+    dokku.com/managed: "true"
+  labels:
+    app.kubernetes.io/instance: {{ printf "%s-%s" $.Values.global.app_name $processName | quote }}
+    app.kubernetes.io/name: {{ $processName | quote }}
+    app.kubernetes.io/part-of: {{ $.Values.global.app_name | quote }}
+  name: {{ printf "%s-%s" $.Values.global.app_name $processName | quote }}
+  namespace: {{ $.Values.global.namespace | quote }}
+spec:
+  targetSelectors:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      matchLabels:
+        app.kubernetes.io/instance: {{ printf "%s-%s" $.Values.global.app_name $processName | quote }}
+        app.kubernetes.io/part-of: {{ $.Values.global.app_name | quote }}
+  compressor:
+    - type: Brotli
+      brotli: {}
+    - type: Gzip
+      gzip: {}
+  timeout:
+    http:
+      requestTimeout: 0s
+      streamIdleTimeout: 1h
+{{- end }}
+{{- end }}
+{{- end }}

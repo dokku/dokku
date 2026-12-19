@@ -72,6 +72,10 @@ type HelmChart struct {
 	// ChartPath is the name of the chart within its repository
 	ChartPath string `json:"chart_path"`
 
+	// CRDGroups limits the CRDs dokku applies for the chart to these API
+	// groups, when set, for a chart that bundles CRDs owned by something else
+	CRDGroups []string `json:"crd_groups,omitempty"`
+
 	// CreateNamespace is whether dokku creates the release namespace
 	CreateNamespace bool `json:"create_namespace"`
 
@@ -92,7 +96,8 @@ type HelmChart struct {
 	// ReleaseName is the name of the helm release
 	ReleaseName string `json:"release_name"`
 
-	// RepoURL is the url of the helm repository
+	// RepoURL is the url of the helm repository, or the oci:// url of the
+	// registry path that holds the chart
 	RepoURL string `json:"repo_url"`
 
 	// Requires are the release names of charts that must be enabled, and

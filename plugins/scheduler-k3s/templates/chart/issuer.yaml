@@ -19,7 +19,11 @@ spec:
       name: {{ .Values.global.issuer.name | quote }}
     solvers:
     - http01:
+        {{- if .Values.global.issuer.gateway }}
+        gatewayHTTPRoute: {}
+        {{- else }}
         ingress:
           class: {{ .Values.global.issuer.ingress_class | quote }}
+        {{- end }}
 {{- end }}
 {{- end }}

@@ -4,7 +4,7 @@
 {{- continue }}
 {{- end }}
 
-{{- if and $config.web.domains (eq $.Values.global.network.ingress_class "traefik") }}
+{{- if and $config.web.domains (has $.Values.global.network.ingress_class (list "traefik" "traefik-gateway")) }}
 ---
 apiVersion: {{ include "dokku.traefik.apiVersion" $ }}
 kind: Middleware

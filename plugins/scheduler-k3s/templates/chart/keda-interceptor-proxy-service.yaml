@@ -1,4 +1,4 @@
-{{- if .Capabilities.APIVersions.Has "http.keda.sh/v1alpha1" -}}
+{{- if and (.Capabilities.APIVersions.Has "http.keda.sh/v1alpha1") (not (.Values.global.network | default dict).gateway) -}}
 {{- range $processName, $config := .Values.processes }}
 {{- if not (hasKey $config "web") }}
 # Skip {{ $processName }} as it doesn't have a web section

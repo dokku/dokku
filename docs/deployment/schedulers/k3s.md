@@ -75,16 +75,18 @@ dokku scheduler-k3s:initialize
 Dokku pins the k3s release that is installed, so every new cluster starts from a version that the bundled helm charts have been checked against. The pinned version is tracked in [`plugins/scheduler-k3s/dependencies.json`](https://github.com/dokku/dokku/blob/master/plugins/scheduler-k3s/dependencies.json) and is bumped as new k3s releases come out. A different k3s release can be installed by passing its release tag to the `--k3s-version` flag:
 
 ```shell
-dokku scheduler-k3s:initialize --k3s-version v1.35.11+k3s1
+dokku scheduler-k3s:initialize --k3s-version v1.35.11+k3s1 --ingress-class nginx
 ```
 
 The k3s version must be a k3s release tag, such as `v1.35.11+k3s1`. Before anything is installed, `scheduler-k3s:initialize` checks that the release exists by requesting its `sha256sum-<arch>.txt` file from the k3s GitHub releases, the first file the k3s installer downloads. When GitHub cannot be reached, such as on servers that install k3s from a mirror, pass `--skip-version-check` to skip this check. The format of the version is still checked.
 
 ```shell
-dokku scheduler-k3s:initialize --k3s-version v1.35.11+k3s1 --skip-version-check
+dokku scheduler-k3s:initialize --k3s-version v1.35.11+k3s1 --ingress-class nginx --skip-version-check
 ```
 
 Nodes added later via `scheduler-k3s:cluster:add` join at the lowest Kubernetes version running on a Ready server node, so a cluster stays on a single k3s release until it is upgraded with `scheduler-k3s:upgrade`. See [Upgrading k3s](#upgrading-k3s) for details.
+
+The default ingress class requires Kubernetes 1.37 or newer, so `--ingress-class nginx` or `--ingress-class traefik` must be passed when installing an older k3s release.
 
 Installing an older k3s release may cause some charts to be installed at an older version that supports it. If a chart has no version that supports the requested release, `scheduler-k3s:initialize` fails before installing k3s, naming each such chart and the Kubernetes versions it requires. Only the charts that would be installed are checked, so a chart disabled with `scheduler-k3s:charts:disable`, an optional chart that is not enabled, and the ingress chart that `--ingress-class` does not select do not fail the command. The command also fails before installing k3s when a chart that would be installed requires a chart that is disabled, such as `keda-add-ons-http` enabled while `keda` is disabled, or when the chart overrides of a chart that would be installed cannot be applied, such as two overrides where one sets a parent of the other. See [Customizing Helm Chart Properties](#customizing-helm-chart-properties) for how chart versions are selected.
 
@@ -102,12 +104,10 @@ By default, Dokku will attempt to auto-detect the IP address of the server. In c
 dokku scheduler-k3s:initialize --server-ip 192.168.20.15
 ```
 
-Dokku's k3s integration natively uses `nginx` as it's ingress load balancer via [ingress-nginx](https://github.com/kubernetes/ingress-nginx). Properties set by the `nginx` plugin will be respected, either by turning them into annotations or creating a custom server/location snippet that the `ingress-nginx` project can use. A `ps:restart` is required after changing nginx properties in order to have them apply to running resources.
-
-Dokku can also use Traefik on cluster initialization via the [Traefik's CRDs](https://doc.traefik.io/traefik/providers/kubernetes-crd/). To change the ingress, set the `--ingress-class` flag:
+By default, traffic is routed by Traefik through the [Gateway API](https://gateway-api.sigs.k8s.io/). To use a different ingress controller, set the `--ingress-class` flag. See [Choosing an ingress class](#choosing-an-ingress-class) for the supported values.
 
 ```shell
-dokku scheduler-k3s:initialize --ingress-class traefik
+dokku scheduler-k3s:initialize --ingress-class nginx
 ```
 
 Kubelet flags for the initial server node can be supplied by passing `--kubelet-args` with a comma-separated `key=value` list. This is the only way to configure the kubelet on the node created by `scheduler-k3s:initialize`, as that node never passes through `scheduler-k3s:cluster:add`. Some arguments must be [removed before upgrading to Kubernetes 1.37](#removing-unsupported-kubelet-arguments).
@@ -123,6 +123,47 @@ Multiple kubelet arguments can be specified in the same call by separating them 
 dokku scheduler-k3s:initialize \
   --kubelet-args allowed-unsafe-sysctls=net.ipv6.conf.all.disable_ipv6,max-pods=150
 ```
+
+### Choosing an ingress class
+
+The global `ingress-class` property selects the ingress controller that routes traffic to apps, and the Kubernetes resources that Dokku creates for an app's domains.
+
+| Ingress class | Controller | Resources |
+| --- | --- | --- |
+| `traefik-gateway` (default) | [Traefik](https://doc.traefik.io/traefik/) | Gateway API |
+| `nginx-gateway` | [NGINX Gateway Fabric](https://docs.nginx.com/nginx-gateway-fabric/) | Gateway API |
+| `envoy-gateway` | [Envoy Gateway](https://gateway.envoyproxy.io/) | Gateway API |
+| `traefik` | [Traefik](https://doc.traefik.io/traefik/providers/kubernetes-crd/) | `IngressRoute` |
+| `nginx` | [ingress-nginx](https://github.com/kubernetes/ingress-nginx) | `Ingress` |
+
+The `traefik-gateway`, `nginx-gateway` and `envoy-gateway` classes are new as of 0.39.0. They route traffic through a `Gateway` named `dokku` in the namespace of the controller, which Dokku installs as the `dokku-gateway` helm release. Each app gets `ListenerSet` and `HTTPRoute` resources in its own namespace.
+
+On the `nginx` ingress class, properties set by the `nginx` plugin are respected, either by turning them into annotations or creating a custom server/location snippet that the `ingress-nginx` project can use. A `ps:restart` is required after changing nginx properties in order to have them apply to running resources. Every other ingress class ignores these properties, including `nginx-gateway`, and the `nginx:access-logs`, `nginx:error-logs` and `nginx:show-config` commands do not support them.
+
+#### Gateway API requirements
+
+On a Dokku-managed k3s cluster, the Gateway API ingress classes require Kubernetes 1.37 or newer, as k3s bundles the [Gateway API CRDs](#gateway-api-crds) from that version on. Every node must run Kubernetes 1.37 or newer, and the CRDs must be installed. `scheduler-k3s:initialize`, `scheduler-k3s:ensure-charts` and `scheduler-k3s:upgrade` fail when the requirements are not met, before any chart is changed.
+
+See [Interacting with an external Kubernetes cluster](#interacting-with-an-external-kubernetes-cluster) for the requirements on external clusters.
+
+#### Switching the ingress class
+
+To switch an existing cluster to another ingress class, set the property, install the new controller, and then redeploy every app:
+
+```shell
+dokku scheduler-k3s:set --global ingress-class traefik-gateway
+dokku scheduler-k3s:ensure-charts
+dokku ps:rebuild --all
+```
+
+When the cluster runs a Kubernetes version older than 1.37, run `scheduler-k3s:upgrade` before setting a Gateway API ingress class, as the upgrade does not start while one is set.
+
+> [!WARNING]
+> Apps are not reachable from the moment `scheduler-k3s:ensure-charts` removes the old ingress controller until they are redeployed. Apps stay reachable when switching from `traefik` to `traefik-gateway`, as both use the same Traefik installation.
+
+Deploying an app after setting the property but before running `scheduler-k3s:ensure-charts` fails, as the new controller is not installed yet.
+
+Route paths set with `proxy:route:set` are validated more strictly by the Gateway API. A deploy fails before the build when a path contains a `.` or `..` segment, an encoded slash (`%2F`), or a `%` that is not followed by two hexadecimal digits.
 
 ### Adding nodes to the cluster
 
@@ -363,6 +404,7 @@ The command refuses to run, before anything is changed, when:
 - A node runs a newer release than the selected one, or an earlier, interrupted upgrade targeted a newer release. In the latter case, re-run the command with `--k3s-version` set to the release the error names.
 - A step, or a release running on a node, was published in a later month than the release it moves to. The k3s upgrade image refuses to move to a binary built in an earlier month than the running one, so pass a newer release with `--k3s-version`.
 - Any helm chart cannot be carried from its installed version to the selected version. The chart preflight described in [Customizing Helm Chart Properties](#customizing-helm-chart-properties) runs once for every Kubernetes version the upgrade passes through, starting from the chart versions the previous step leaves behind. A chart that is not installed and has no version supporting an intermediate Kubernetes version is installed once a step supports it, and only fails the command when the selected release cannot install it. Every enabled chart whose release is left in a pending state fails the command, even when the chart is only upgraded at a later step. The ingress chart that the `ingress-class` property does not select is not checked.
+- The `ingress-class` property is set to a [Gateway API ingress class](#gateway-api-requirements) while a node runs a Kubernetes version older than 1.37. Set it to `nginx` or `traefik`, upgrade, and then switch.
 - The helm release of a [node sysctls](#non-namespaced-sysctls) scope that still has sysctls is left in a pending state, as the node sysctls DaemonSets are re-rendered at the end of the upgrade. The error names the `helm rollback` or `helm uninstall` command that clears it.
 
 The build month check approximates the build date of each release with the month its GitHub release was published, while the k3s upgrade image compares the build dates of the binaries. A target release built at the end of one month and published early in the next can pass the check and still be refused by the upgrade image when the running release was built in that next month. An upgrade Job then fails, and the error notes that k3s-upgrade refuses a binary built in an earlier month than the running one. Re-run the command with `--k3s-version` set to a release published in a later month.
@@ -409,9 +451,9 @@ Nodes added later use the arguments stored in their [node profile](#node-profile
 
 #### Gateway API CRDs
 
-Starting with Kubernetes 1.37, k3s installs the [Gateway API](https://docs.k3s.io/networking/networking-services#gateway-api) CRDs through its packaged `gateway-api-crd` component, and takes over any Gateway API CRDs that are already in the cluster. The component also installs the `safe-upgrades.gateway.networking.k8s.io` policy, which denies applying Gateway API CRDs older than `v1.7.0`, or experimental CRDs over standard ones. Dokku does not use the Gateway API.
+Starting with Kubernetes 1.37, k3s installs the [Gateway API](https://docs.k3s.io/networking/networking-services#gateway-api) CRDs through its packaged `gateway-api-crd` component, and takes over any Gateway API CRDs that are already in the cluster. The component also installs the `safe-upgrades.gateway.networking.k8s.io` policy, which denies applying Gateway API CRDs older than `v1.7.0`, or experimental CRDs over standard ones. Dokku uses these CRDs for the [Gateway API ingress classes](#choosing-an-ingress-class).
 
-To manage the Gateway API CRDs yourself, disable the component on every server node before upgrading, by adding it to the `disable` list in `/etc/rancher/k3s/config.yaml`:
+To manage the Gateway API CRDs yourself, install `v1.7.0` or newer, and disable the component on every server node before upgrading, by adding it to the `disable` list in `/etc/rancher/k3s/config.yaml`:
 
 ```yaml
 disable:
@@ -617,13 +659,15 @@ In the above example, the `internal-web` process is exposed as a service. The `P
 
 ### Wildcard domains
 
-Both the `nginx` and `traefik` ingress classes route wildcard domains. Add the wildcard as a domain on the app:
+Every ingress class routes wildcard domains. Add the wildcard as a domain on the app:
 
 ```shell
 dokku domains:add node-js-app '*.node-js-app.com'
 ```
 
-A wildcard matches exactly one label, matching DNS itself, so `*.node-js-app.com` covers `api.node-js-app.com` but not `node-js-app.com` or `api.staging.node-js-app.com`. Add the apex as a separate domain if it should also be served.
+On the `nginx` and `traefik` ingress classes, a wildcard matches exactly one label, so `*.node-js-app.com` covers `api.node-js-app.com` but not `node-js-app.com` or `api.staging.node-js-app.com`. Add the apex as a separate domain if it should also be served.
+
+On the Gateway API ingress classes, a wildcard matches one or more labels, so `*.node-js-app.com` also covers `api.staging.node-js-app.com`. A wildcard certificate is still only valid for a single label.
 
 An exact domain always takes precedence over a wildcard, including across apps. If one app serves `*.node-js-app.com` and another serves `api.node-js-app.com`, requests for `api.node-js-app.com` are routed to the second app. This also holds for routes added via `proxy:route:set` on the `traefik` ingress class: a wildcard app's path routes are given a priority below that of any exact domain, while a longer path still takes precedence over a shorter path that is a prefix of it, for prefix chains up to seven paths deep. The priorities are applied on the wildcard app's next deploy.
 
@@ -636,16 +680,17 @@ Traefik changed the syntax of its wildcard host rules in Traefik v3. Dokku rende
 > [!IMPORTANT]
 > New as of 0.39.0
 
-Both the `nginx` and `traefik` ingress classes render domain redirects declared via `proxy:redirect:set`. See the [proxy management documentation](/docs/networking/proxy-management.md#domain-redirects) for usage.
+Every ingress class renders domain redirects declared via `proxy:redirect:set`. See the [proxy management documentation](/docs/networking/proxy-management.md#domain-redirects) for usage.
 
 ```shell
 dokku proxy:redirect:set node-js-app www.node-js-app.com node-js-app.com
 ```
 
-Each redirect gets its own ingress resources for the source domain, and the source is removed from the app's web `Ingress` or `IngressRoute` hosts. When TLS is enabled for the app, redirects target `https` on the destination, the source is served with the app's TLS secret, and a source that is not covered by an imported certificate is added to the app's cert-manager `Certificate` so it is issued along with the app's other domains.
+Each redirect gets its own ingress resources for the source domain, and the source is removed from the app's web `Ingress`, `IngressRoute` or `HTTPRoute` hosts. When TLS is enabled for the app, redirects target `https` on the destination, the source is served with the app's TLS secret, and a source that is not covered by an imported certificate is added to the app's cert-manager `Certificate` so it is issued along with the app's other domains.
 
 - `nginx`: each redirect is an `Ingress` with an `nginx.ingress.kubernetes.io/configuration-snippet` annotation that returns the redirect, keeping the request path and query string. This relies on `allowSnippetAnnotations` and an `annotations-risk-level` of `Critical`, which Dokku sets when it installs ingress-nginx. Clusters that disable snippet annotations will reject the redirect `Ingress`.
 - `traefik`: each redirect is a `redirectRegex` `Middleware` plus an `IngressRoute` per entrypoint. `301` and `308` render as a permanent redirect, and every other code renders as a temporary redirect, which traefik answers with a `302` for `GET` requests.
+- `traefik-gateway`, `nginx-gateway` and `envoy-gateway`: each redirect is an `HTTPRoute` with a `RequestRedirect` filter, and responds with the configured code.
 
 Redirect changes take effect on the next deploy. Run `dokku ps:rebuild node-js-app` to apply them to an already deployed app.
 
@@ -756,6 +801,15 @@ Both properties can also be set globally, which enables https for every app that
 dokku scheduler-k3s:set --global cert-issuer-name acme-dns
 ```
 
+> [!IMPORTANT]
+> On the [Gateway API ingress classes](#choosing-an-ingress-class), an ACME issuer that uses an `http01` solver must use the `gatewayHTTPRoute` solver instead of the `ingress` solver. Dokku does not change issuers it does not manage, so update the issuer when switching. Dokku sets the `acme.cert-manager.io/http01-parentrefkind` and `acme.cert-manager.io/http01-parentrefname` annotations on each `Certificate`, so the solver does not need any `parentRefs`:
+>
+> ```yaml
+> solvers:
+>   - http01:
+>       gatewayHTTPRoute: {}
+> ```
+
 Certificate sources are resolved in the following order:
 
 1. A certificate imported via the `certs` plugin.
@@ -792,6 +846,12 @@ dokku domains:add node-js-app '*.node-js-app.com'
 ```
 
 See [wildcard domains](#wildcard-domains) for how a wildcard is matched against incoming requests.
+
+#### Certificates on the Gateway API ingress classes
+
+A `ListenerSet` holds up to 64 hostnames. On the Gateway API ingress classes, an app with more than 64 domains and redirect sources is split into blocks of 64, each with its own `ListenerSet` resources and `Certificate`. The first block keeps the certificate that the other ingress classes use, and a domain stays in its block when other domains are added or removed. An imported certificate is used for every block.
+
+The letsencrypt issuers that Dokku manages are updated to match the ingress class. The global issuers are updated by `scheduler-k3s:ensure-charts`, and the issuer of an app with its own letsencrypt email is updated when the app is deployed.
 
 #### Using imported SSL certificates
 
@@ -849,8 +909,10 @@ The following resource types are supported:
 - `certificate`
 - `cronjob`
 - `deployment`
+- `httproute`
 - `ingress`
 - `job`
+- `listenerset`
 - `pod`
 - `secret`
 - `service`
@@ -860,7 +922,7 @@ The following resource types are supported:
 
 Annotation keys may contain `/` (e.g. Kubernetes-style keys such as `prometheus.io/scrape`) and values may span multiple lines; both are preserved verbatim. Keys must be valid Kubernetes annotation names.
 
-Annotations that Dokku sets itself cannot be overridden. This covers every key under `dokku.com/`, `app.kubernetes.io/version`, `kubectl.kubernetes.io/default-container`, `httpscaledobject.keda.sh/skip-scaledobject-creation`, and the `nginx.ingress.kubernetes.io/*` annotations Dokku generates from `nginx:set` properties and routing (`force-ssl-redirect`, `proxy-body-size`, `proxy-buffer-size`, `proxy-buffering`, `proxy-buffers-number`, `proxy-buffers-size`, `proxy-connect-timeout`, `proxy-http-version`, `proxy-read-timeout`, `proxy-send-timeout` and `rewrite-target`). Use the matching `nginx:set` property to change those values instead.
+Annotations that Dokku sets itself cannot be overridden. This covers every key under `dokku.com/`, `app.kubernetes.io/version`, `kubectl.kubernetes.io/default-container`, `httpscaledobject.keda.sh/skip-scaledobject-creation`, the `acme.cert-manager.io/http01-parentrefkind`, `acme.cert-manager.io/http01-parentrefname` and `acme.cert-manager.io/http01-parentrefnamespace` annotations, and the `nginx.ingress.kubernetes.io/*` annotations Dokku generates from `nginx:set` properties and routing (`force-ssl-redirect`, `proxy-body-size`, `proxy-buffer-size`, `proxy-buffering`, `proxy-buffers-number`, `proxy-buffers-size`, `proxy-connect-timeout`, `proxy-http-version`, `proxy-read-timeout`, `proxy-send-timeout` and `rewrite-target`). Use the matching `nginx:set` property to change those values instead.
 
 Snippet annotations (any `nginx.ingress.kubernetes.io/*-snippet` key, such as `server-snippet` or `configuration-snippet`) are refused by default. They can be enabled for all apps by setting the global `allow-snippet-annotations` property, in which case a custom snippet also replaces the snippet Dokku generates from `nginx:set` properties:
 
@@ -974,8 +1036,10 @@ The following resource types are supported:
 - `certificate`
 - `cronjob`
 - `deployment`
+- `httproute`
 - `ingress`
 - `job`
+- `listenerset`
 - `pod`
 - `secret`
 - `service`
@@ -1390,7 +1454,7 @@ Dokku checks the Kustomize output before it is applied. Resources Dokku rendered
 
 - The namespace cannot be changed.
 - Labels and annotations that Dokku manages (see [Customizing Annotations and Labels](#customizing-annotations-and-labels)) cannot be added, removed or changed, including the labels on pod templates. Snippet annotations follow the `allow-snippet-annotations` property.
-- Service selectors, types, `externalIPs` and `externalName`, Deployment selectors, Ingress hosts, Traefik IngressRoute match rules, Certificate `dnsNames`, and KEDA scale targets and hosts cannot be changed.
+- Service selectors, types, `externalIPs` and `externalName`, Deployment selectors, Ingress hosts, Traefik IngressRoute match rules, HTTPRoute hostnames, parents and matches, ListenerSet listeners and parents, ReferenceGrants, BackendTrafficPolicy targets, Certificate `dnsNames`, and KEDA scale targets and hosts cannot be changed.
 - Pod templates keep the pod and container `securityContext`, `hostNetwork`, `hostPID`, `hostIPC` and service account that Dokku rendered. Added volumes may use `configMap`, `secret`, `emptyDir`, `projected` or `persistentVolumeClaim` sources, and any other volume must match one Dokku rendered.
 - Secrets, ConfigMaps and PersistentVolumeClaims referenced from a pod template, including `imagePullSecrets`, must be ones Dokku already references for the app or ones added by the kustomization.
 
@@ -1443,6 +1507,18 @@ kubectl delete -f https://github.com/rancher/system-upgrade-controller/releases/
 ```
 
 `scheduler-k3s:upgrade` refuses to run against an external cluster, whether it runs k3s or not, as Dokku does not manage its nodes. Upgrade external clusters with their own tooling, then run `scheduler-k3s:ensure-charts` to move the charts to the newest versions the cluster supports.
+
+The default [ingress class](#choosing-an-ingress-class) uses the Gateway API, which many external clusters do not provide. `scheduler-k3s:ensure-charts` checks the kinds the cluster serves rather than its Kubernetes version:
+
+- The `traefik-gateway`, `nginx-gateway` and `envoy-gateway` ingress classes need the `ListenerSet` kind in `gateway.networking.k8s.io/v1`.
+- The `traefik-gateway` ingress class also needs the `TCPRoute` kind in `gateway.networking.k8s.io/v1`, as Traefik does not serve any route without it.
+- The cluster must run a Kubernetes version that supports Traefik chart `43.0.0` when `traefik-gateway` is used, and cert-manager `v1.21.0` when the `cert-manager` chart is enabled.
+
+Installing the Gateway API `v1.7.0` CRDs provides these kinds. To use an ingress class without the Gateway API instead, set the `ingress-class` property before running `scheduler-k3s:ensure-charts`:
+
+```shell
+dokku scheduler-k3s:set --global ingress-class nginx
+```
 
 ### Customizing the Kubernetes context
 
@@ -1544,7 +1620,7 @@ Any other chart that Dokku manages can be disabled with `scheduler-k3s:charts:di
 dokku scheduler-k3s:charts:disable longhorn
 ```
 
-The `traefik` and `ingress-nginx` charts cannot be enabled or disabled, as the [ingress class](#initializing-a-cluster) decides which of the two is installed. When the `ingress-class` property is changed on an existing cluster, `scheduler-k3s:ensure-charts` uninstalls the controller that is no longer selected right before it installs the selected one, and waits until the old controller's `LoadBalancer` services are gone so the two do not contend for ports 80 and 443. When the selected controller is already installed at its selected version, such as after a run that stopped partway through, the controller that is no longer selected is still uninstalled. Apps must then be redeployed to pick up the new ingress class.
+The `traefik`, `ingress-nginx`, `nginx-gateway-fabric` and `envoy-gateway` charts cannot be enabled or disabled, as the [ingress class](#choosing-an-ingress-class) decides which of them is installed. When the `ingress-class` property is changed on an existing cluster, `scheduler-k3s:ensure-charts` uninstalls the controller that is no longer selected right before it installs the selected one, and waits until the old controller's `LoadBalancer` services are gone so the two do not contend for ports 80 and 443. The `dokku-gateway` release is removed before its controller, and installed after the new one. Switching between `traefik` and `traefik-gateway` reinstalls the `traefik` chart with different values instead of uninstalling it. When the selected controller is already installed at its selected version, such as after a run that stopped partway through, the controller that is no longer selected is still uninstalled. Apps must then be redeployed to pick up the new ingress class.
 
 The `keda-add-ons-http` chart requires the `keda` chart. When `keda-add-ons-http` would be installed or upgraded while `keda` is disabled, or while `keda` is neither installed nor being installed in the same run, `scheduler-k3s:ensure-charts` fails before any chart is changed. The error says whether `keda` is disabled or is enabled but not installed in this run, and is left out when `keda` itself fails to be planned, as that error is already shown. Disabling `keda` with `scheduler-k3s:charts:disable` logs a warning naming the charts that require it, which should be disabled as well.
 
@@ -1630,6 +1706,7 @@ Before a deploy installs anything, Dokku checks that the cluster serves every co
 
 - Apps with domains on the `traefik` ingress class need the Traefik CRDs.
 - Apps with domains on the `nginx` ingress class need the `nginx` `IngressClass`.
+- Apps with domains on a Gateway API ingress class need the [Gateway API kinds](#interacting-with-an-external-kubernetes-cluster) of that class, and the `dokku` `Gateway` in the namespace of its controller, which `scheduler-k3s:ensure-charts` installs.
 - Apps with letsencrypt certificates need cert-manager.
 - Apps with Keda autoscaling need Keda, and apps with an `http` autoscaling trigger also need the Keda HTTP add-on.
 - Apps with mounted storage need the storage class of each storage entry. The `longhorn` storage class requires the [optional Longhorn chart](#optional-charts).
@@ -1692,6 +1769,7 @@ This plugin implements various functionality through `plugn` triggers to integra
     - Ports specified in the `app.json` are ignored in favor of the container port on the port mapping detected
 - `logs`
 - `nginx`
+    - These are only supported on the `nginx` ingress class
     - Properties set by the `nginx` plugin will be respected, either by turning them into annotations or creating a custom server/location snippet that the `ingress-nginx` project can use. A `ps:restart` after changing any nginx properties is required in order to have them apply.
     - The `nginx:access-logs` and `nginx:error-logs` commands will fetch logs from one running `ingress-nginx` pod.
     - The `nginx:show-config` command will retrieve any `server` blocks associated with a domain attached to the app from one running `ingress-nginx` pod.
@@ -1779,7 +1857,7 @@ If unspecified for any task, the default reservation will be `.1` CPU and `128Mi
 | `cert-issuer-name` | app + global | none | `--scheduler-k3s-cert-issuer-name`, `--scheduler-k3s-global-cert-issuer-name`, `--scheduler-k3s-computed-cert-issuer-name` | Name of a manually managed cert-manager issuer to request certificates from, taking precedence over the letsencrypt integration. Set to `false` to opt an app out of a global value |
 | `deploy-timeout` | app + global | `300s` | `--scheduler-k3s-deploy-timeout`, `--scheduler-k3s-global-deploy-timeout`, `--scheduler-k3s-computed-deploy-timeout` | Timeout for a single helm install/upgrade cycle |
 | `image-pull-secrets` | app + global | none | `--scheduler-k3s-image-pull-secrets`, `--scheduler-k3s-global-image-pull-secrets`, `--scheduler-k3s-computed-image-pull-secrets` | Name of the Kubernetes secret used to pull private images. Must be a valid Kubernetes object name |
-| `ingress-class` | global only | `nginx` | `--scheduler-k3s-global-ingress-class`, `--scheduler-k3s-computed-ingress-class` | IngressClass name used for app ingresses (e.g. `nginx`, `traefik`). Must be a valid Kubernetes object name |
+| `ingress-class` | global only | `traefik-gateway` | `--scheduler-k3s-global-ingress-class`, `--scheduler-k3s-computed-ingress-class` | [Ingress class](#choosing-an-ingress-class) used for app ingresses: `traefik-gateway`, `nginx-gateway`, `envoy-gateway`, `traefik` or `nginx`. Must be a valid Kubernetes object name |
 | `kube-context` | global only | none | `--scheduler-k3s-global-kube-context`, `--scheduler-k3s-computed-kube-context` | Kube context name used by helm and kubectl invocations |
 | `kubeconfig-path` | global only | `/etc/rancher/k3s/k3s.yaml` | `--scheduler-k3s-global-kubeconfig-path`, `--scheduler-k3s-computed-kubeconfig-path` | Filesystem path to the kubeconfig used to talk to the cluster |
 | `kustomize-root-path` | app + global | `config/kustomize` | `--scheduler-k3s-kustomize-root-path`, `--scheduler-k3s-global-kustomize-root-path`, `--scheduler-k3s-computed-kustomize-root-path` | Relative path within the app to a kustomize root applied after the helm install |
