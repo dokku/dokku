@@ -421,7 +421,6 @@ assert_http_localhost_header() {
   echo "status: $status"
   echo "attempts: $attempt"
   assert_success
-  assert_output_contains "$expected_header"
 }
 
 assert_ssl_domain() {

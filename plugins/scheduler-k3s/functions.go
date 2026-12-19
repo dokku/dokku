@@ -3623,6 +3623,11 @@ func installHelmChart(ctx context.Context, clientset KubernetesClient, plan Char
 		return err
 	}
 
+	helmAgent, err := NewHelmAgent(chart.Namespace, DeployLogPrinter)
+	if err != nil {
+		return fmt.Errorf("Error creating helm agent: %w", err)
+	}
+
 	timeout := chart.Timeout
 	if timeout == "" {
 		timeout = defaultChartTimeout
@@ -3652,6 +3657,9 @@ func installHelmChart(ctx context.Context, clientset KubernetesClient, plan Char
 			if err := applyChartCRDs(ctx, clientset, chart, step.Version, loaded); err != nil {
 				return err
 			}
+			if err := helmAgent.ResetDiscovery(); err != nil {
+				return fmt.Errorf("Error resetting the discovery cache for %s: %w", chart.ReleaseName, err)
+			}
 		}
 
 		stepValues, err := chartStepValues(chart, values, step)
@@ -3667,10 +3675,6 @@ func installHelmChart(ctx context.Context, clientset KubernetesClient, plan Char
 			return err
 		}
 
-		helmAgent, err := NewHelmAgent(chart.Namespace, DeployLogPrinter)
-		if err != nil {
-			return fmt.Errorf("Error creating helm agent: %w", err)
-		}
 		err = helmAgent.InstallOrUpgradeChart(ctx, ChartInput{
 			Chart:       loaded,
 			ChartPath:   chart.ChartPath,

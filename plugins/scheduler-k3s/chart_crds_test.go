@@ -2,7 +2,12 @@ package scheduler_k3s
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -10,6 +15,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/discovery"
 )
 
@@ -75,4 +81,70 @@ func TestWaitForServedCRDs(t *testing.T) {
 			t.Errorf("unexpected error: %v", err)
 		}
 	})
+}
+
+// TestHelmAgentResetDiscovery loads the kinds before a CRD is served and then
+// invalidates the discovery client, as helm does while it installs a chart
+func TestHelmAgentResetDiscovery(t *testing.T) {
+	served := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var response interface{}
+		switch r.URL.Path {
+		case "/api":
+			response = metav1.APIVersions{TypeMeta: metav1.TypeMeta{Kind: "APIVersions"}, Versions: []string{"v1"}}
+		case "/api/v1":
+			response = metav1.APIResourceList{TypeMeta: metav1.TypeMeta{Kind: "APIResourceList"}, GroupVersion: "v1", APIResources: []metav1.APIResource{{Name: "pods", Kind: "Pod"}}}
+		case "/apis":
+			groups := metav1.APIGroupList{TypeMeta: metav1.TypeMeta{Kind: "APIGroupList"}, Groups: []metav1.APIGroup{}}
+			if served {
+				version := metav1.GroupVersionForDiscovery{GroupVersion: "gateway.nginx.org/v1", Version: "v1"}
+				groups.Groups = append(groups.Groups, metav1.APIGroup{Name: "gateway.nginx.org", Versions: []metav1.GroupVersionForDiscovery{version}, PreferredVersion: version})
+			}
+			response = groups
+		case "/apis/gateway.nginx.org/v1":
+			response = metav1.APIResourceList{TypeMeta: metav1.TypeMeta{Kind: "APIResourceList"}, GroupVersion: "gateway.nginx.org/v1", APIResources: []metav1.APIResource{{Name: "nginxproxies", Kind: "NginxProxy"}}}
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(response)
+	}))
+	defer server.Close()
+
+	t.Setenv("KUBECACHEDIR", t.TempDir())
+	setupIngressClassHost(t, true, "")
+	kubeconfig := fmt.Sprintf(`{"apiVersion":"v1","kind":"Config","current-context":"test","clusters":[{"name":"test","cluster":{"server":%q}}],"contexts":[{"name":"test","context":{"cluster":"test"}}]}`, server.URL)
+	if err := os.WriteFile(getComputedKubeconfigPath(), []byte(kubeconfig), 0o600); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	agent, err := NewHelmAgent("default", DevNullPrinter)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	mapper, err := agent.Configuration.RESTClientGetter.ToRESTMapper()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	client, err := agent.Configuration.RESTClientGetter.ToDiscoveryClient()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	kind := schema.GroupKind{Group: "gateway.nginx.org", Kind: "NginxProxy"}
+	if _, err := mapper.RESTMapping(schema.GroupKind{Kind: "Pod"}, "v1"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	served = true
+	client.Invalidate()
+	if _, err := mapper.RESTMapping(kind, "v1"); err == nil {
+		t.Fatalf("the mapper found a kind without a reset")
+	}
+	if err := agent.ResetDiscovery(); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if _, err := mapper.RESTMapping(kind, "v1"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 }

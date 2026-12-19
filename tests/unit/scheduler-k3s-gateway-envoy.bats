@@ -8,7 +8,7 @@ setup_local_tls() {
   declare desc="extracts the test certificate"
   TLS=$BATS_TMPDIR/tls
   mkdir -p $TLS
-  tar xf $BATS_TEST_DIRNAME/server_ssl.tar -C $TLS
+  tar xf $BATS_TEST_DIRNAME/server_ssl_wildcard.tar -C $TLS
   sudo chown -R dokku:dokku $TLS
 }
 

@@ -24,6 +24,7 @@ import (
 	"helm.sh/helm/v3/pkg/registry"
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/storage/driver"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"sigs.k8s.io/kustomize/api/konfig"
 )
 
@@ -319,6 +320,19 @@ func NewHelmAgent(namespace string, logger action.DebugLog) (*HelmAgent, error) 
 		Namespace:     namespace,
 		Logger:        logger,
 	}, nil
+}
+
+// ResetDiscovery drops the kinds helm knows about, so that the next operation
+// lists them again. Helm only does so for CRDs it creates itself, and otherwise
+// keeps using the kinds in kubectl's cache on disk, which predate CRDs that
+// were just applied.
+func (h *HelmAgent) ResetDiscovery() error {
+	mapper, err := h.Configuration.RESTClientGetter.ToRESTMapper()
+	if err != nil {
+		return err
+	}
+	meta.MaybeResetRESTMapper(mapper)
+	return nil
 }
 
 func (h *HelmAgent) ChartExists(releaseName string) (bool, error) {

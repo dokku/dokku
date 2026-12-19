@@ -871,6 +871,8 @@ When a certificate is imported:
 
 Imported certificates take precedence over both Let's Encrypt and a [manually managed issuer](#using-a-manually-managed-cert-manager-issuer). If you have an imported certificate alongside either of those, the imported certificate will be used.
 
+On the `traefik` and `traefik-gateway` ingress classes, an imported certificate is only served for the domains it covers. Traefik answers requests for any other domain of the app with its own self-signed certificate.
+
 To remove an imported certificate:
 
 ```shell
