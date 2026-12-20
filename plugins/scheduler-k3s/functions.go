@@ -32,6 +32,7 @@ import (
 	"golang.org/x/sync/errgroup"
 	"gopkg.in/yaml.v3"
 	helmchart "helm.sh/helm/v3/pkg/chart"
+	"helm.sh/helm/v3/pkg/chartutil"
 	corev1 "k8s.io/api/core/v1"
 	v1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
@@ -338,6 +339,7 @@ func applyClusterIssuers(ctx context.Context) error {
 			"letsencrypt-stag": {
 				Email:        letsencryptEmailStag,
 				Enabled:      letsencryptEmailStag != "",
+				Gateway:      isGatewayClass(getComputedIngressClass()),
 				IngressClass: getComputedIngressClass(),
 				Name:         "letsencrypt-stag",
 				Server:       LetsencryptServerStag,
@@ -345,6 +347,7 @@ func applyClusterIssuers(ctx context.Context) error {
 			"letsencrypt-prod": {
 				Email:        letsencryptEmailProd,
 				Enabled:      letsencryptEmailProd != "",
+				Gateway:      isGatewayClass(getComputedIngressClass()),
 				IngressClass: getComputedIngressClass(),
 				Name:         "letsencrypt-prod",
 				Server:       LetsencryptServerProd,
@@ -381,7 +384,7 @@ func applyClusterIssuers(ctx context.Context) error {
 	}
 
 	// install the chart
-	helmAgent, err := NewHelmAgent("cert-manager", DevNullPrinter)
+	helmAgent, err := NewHelmAgent(ClusterIssuersNamespace, DevNullPrinter)
 	if err != nil {
 		return fmt.Errorf("Error creating helm agent: %w", err)
 	}
@@ -398,8 +401,8 @@ func applyClusterIssuers(ctx context.Context) error {
 
 	err = helmAgent.InstallOrUpgradeChart(ctx, ChartInput{
 		ChartPath:         chartPath,
-		Namespace:         "cert-manager",
-		ReleaseName:       "cluster-issuers",
+		Namespace:         ClusterIssuersNamespace,
+		ReleaseName:       ClusterIssuersReleaseName,
 		RollbackOnFailure: true,
 		Timeout:           timeoutDuration,
 		Wait:              true,
@@ -652,6 +655,18 @@ func getAnnotations(appName string, processType string) (ProcessAnnotations, err
 		return annotations, err
 	}
 	annotations.TraefikIngressRouteAnnotations = traefikIngressRouteAnnotations
+
+	httpRouteAnnotations, err := getAnnotation(appName, processType, "httproute")
+	if err != nil {
+		return annotations, err
+	}
+	annotations.HTTPRouteAnnotations = httpRouteAnnotations
+
+	listenerSetAnnotations, err := getAnnotation(appName, processType, "listenerset")
+	if err != nil {
+		return annotations, err
+	}
+	annotations.ListenerSetAnnotations = listenerSetAnnotations
 
 	traefikMiddlewareAnnotations, err := getAnnotation(appName, processType, "traefik_middleware")
 	if err != nil {
@@ -1426,6 +1441,18 @@ func getLabels(appName string, processType string) (ProcessLabels, error) {
 	}
 	labels.TraefikIngressRouteLabels = traefikIngressRouteLabels
 
+	httpRouteLabels, err := getLabel(appName, processType, "httproute")
+	if err != nil {
+		return labels, err
+	}
+	labels.HTTPRouteLabels = httpRouteLabels
+
+	listenerSetLabels, err := getLabel(appName, processType, "listenerset")
+	if err != nil {
+		return labels, err
+	}
+	labels.ListenerSetLabels = listenerSetLabels
+
 	traefikMiddlewareLabels, err := getLabel(appName, processType, "traefik_middleware")
 	if err != nil {
 		return labels, err
@@ -1592,6 +1619,7 @@ func resolveLetsencryptIssuer(appName string, clusterIssuerName string, appEmail
 	return CertIssuerKindIssuer, issuerName, AppIssuer{
 		Email:        computedEmail,
 		Enabled:      true,
+		Gateway:      isGatewayClass(getComputedIngressClass()),
 		IngressClass: getComputedIngressClass(),
 		Name:         issuerName,
 		Server:       server,
@@ -2503,6 +2531,10 @@ type ChartInstallDecisionInput struct {
 
 	// Target is the chart version selected for the cluster's Kubernetes version
 	Target ChartTarget
+
+	// ValuesChanged is whether the values that depend on the ingress class
+	// differ from those the deployed release was installed with
+	ValuesChanged bool
 }
 
 // ChartInstallDecision reports whether a chart should be installed and why
@@ -2618,6 +2650,14 @@ func chartInstallDecision(input ChartInstallDecisionInput) ChartInstallDecision 
 		}
 	}
 
+	if comparison > 0 && input.ValuesChanged {
+		return ChartInstallDecision{
+			Install: true,
+			Reason:  fmt.Sprintf("Reinstalling chart at installed version %s, as the ingress-class changes its values", input.InstalledRevision.Version),
+			Version: input.InstalledRevision.Version,
+		}
+	}
+
 	if comparison > 0 {
 		return ChartInstallDecision{
 			Install: false,
@@ -2629,6 +2669,13 @@ func chartInstallDecision(input ChartInstallDecisionInput) ChartInstallDecision 
 		return ChartInstallDecision{
 			Install: true,
 			Reason:  fmt.Sprintf("Installing chart due to version mismatch: %s != %s", input.InstalledRevision.Version, input.Target.Version),
+		}
+	}
+
+	if input.ValuesChanged {
+		return ChartInstallDecision{
+			Install: true,
+			Reason:  fmt.Sprintf("Reinstalling chart at %s, as the ingress-class changes its values", input.Target.Version),
 		}
 	}
 
@@ -2855,6 +2902,11 @@ func installHelmCharts(ctx context.Context, clientset KubernetesClient, input In
 	}
 
 	sources := newChartPlanSources(ctx, runChartCache(input.ChartCache))
+	err = checkIngressPreflight(clientset, input.IngressClass, clusterVersion, sources)
+	if err != nil {
+		return fmt.Errorf("Chart preflight failed:\n%w", err)
+	}
+
 	planInput := PlanChartInstallsInput{
 		AllowDowngrade:   input.AllowDowngrade,
 		Charts:           HelmCharts,
@@ -2869,7 +2921,9 @@ func installHelmCharts(ctx context.Context, clientset KubernetesClient, input In
 		LoadChart:        sources.LoadChart,
 		PendingHooks:     sources.PendingHooks,
 		ReleaseState:     sources.ReleaseState,
-		Values:           chartValues,
+		Values: func(chart HelmChart) (map[string]interface{}, error) {
+			return chartValues(chart, input.IngressClass)
+		},
 		Log: func(chart HelmChart, decision ChartInstallDecision) {
 			if decision.Err != nil {
 				return
@@ -2912,24 +2966,60 @@ func installHelmCharts(ctx context.Context, clientset KubernetesClient, input In
 		return fmt.Errorf("Chart preflight failed:\n%w", err)
 	}
 
+	operations := newGatewayOperations(clientset)
+	ingressChanged := traefikGatewayChanged(plans)
 	if replacement != nil {
-		if err := uninstallReplacedIngressChart(ctx, clientset, replacement.Replaced, replacement.Selected); err != nil {
-			return err
+		for _, replaced := range replacement.Replaced {
+			if err := uninstallReplacedIngressChart(ctx, clientset, operations, replaced, replacement.Selected); err != nil {
+				return err
+			}
+			ingressChanged = true
 		}
 	}
 
 	for _, plan := range plans {
-		if plan.ReplacesChart != nil {
-			if err := uninstallReplacedIngressChart(ctx, clientset, *plan.ReplacesChart, plan.Chart); err != nil {
+		for _, replaced := range plan.ReplacesCharts {
+			if err := uninstallReplacedIngressChart(ctx, clientset, operations, replaced, plan.Chart); err != nil {
 				return err
 			}
+			ingressChanged = true
 		}
 
 		if err := installHelmChart(ctx, clientset, plan, sources.LoadChart); err != nil {
 			return err
 		}
 	}
+
+	if err := reconcileGateway(ctx, operations, input.IngressClass); err != nil {
+		return err
+	}
+	if ingressChanged {
+		common.LogWarn(fmt.Sprintf("Apps must be redeployed to pick up the %s ingress class", input.IngressClass))
+	}
 	return nil
+}
+
+// checkIngressPreflight checks that the cluster can serve the ingress class
+// and that the releases dokku installs alongside the charts are not pending
+func checkIngressPreflight(clientset KubernetesClient, ingressClass string, clusterVersion string, sources chartPlanSources) error {
+	err := checkGatewayRequirements(GatewayRequirementsInput{
+		Charts:         HelmCharts,
+		ClusterVersion: clusterVersion,
+		Enabled: func(chart HelmChart) (bool, error) {
+			state, err := sources.ReleaseState(chart)
+			if err != nil {
+				return false, fmt.Errorf("Unable to get release state for %s: %w", chart.ReleaseName, err)
+			}
+			enabledState, err := sources.Enabled(chart, state.Deployed)
+			return enabledState.Enabled, err
+		},
+		ExternalCluster: !isK3sKubernetes(),
+		IngressClass:    ingressClass,
+		ServedKinds: func() (map[string]bool, error) {
+			return servedGatewayKinds(clientset)
+		},
+	})
+	return errors.Join(err, checkIngressReleases(ingressClass, helmReleaseState))
 }
 
 const (
@@ -2943,11 +3033,15 @@ const (
 )
 
 // uninstallReplacedIngressChart uninstalls the ingress chart that ingress-class
-// no longer selects, clears its pending post-upgrade hooks, and waits until
-// its LoadBalancer Services are gone, so that the selected ingress chart can
-// bind the same ports
-func uninstallReplacedIngressChart(ctx context.Context, clientset KubernetesClient, replaced HelmChart, selected HelmChart) error {
+// no longer selects along with its Gateway, clears its pending post-upgrade
+// hooks, and waits until its LoadBalancer Services are gone, so that the
+// selected ingress chart can bind the same ports
+func uninstallReplacedIngressChart(ctx context.Context, clientset KubernetesClient, operations GatewayOperations, replaced HelmChart, selected HelmChart) error {
 	common.LogInfo1(fmt.Sprintf("Uninstalling chart %s, as ingress-class selects %s", replaced.ReleaseName, selected.ReleaseName))
+	if err := removeReplacedGateway(ctx, operations, replaced); err != nil {
+		return err
+	}
+
 	helmAgent, err := NewHelmAgent(replaced.Namespace, DeployLogPrinter)
 	if err != nil {
 		return fmt.Errorf("Error creating helm agent: %w", err)
@@ -2964,8 +3058,6 @@ func uninstallReplacedIngressChart(ctx context.Context, clientset KubernetesClie
 	if err := waitForLoadBalancersGone(ctx, clientset, replaced.Namespace, loadBalancersGoneInterval, loadBalancersGoneTimeout); err != nil {
 		return fmt.Errorf("Error waiting for chart %s to be removed: %w", replaced.ReleaseName, err)
 	}
-
-	common.LogWarn(fmt.Sprintf("Apps must be redeployed to pick up the %s ingress class", getComputedIngressClass()))
 	return nil
 }
 
@@ -3190,8 +3282,9 @@ func clearChartPendingHook(releaseName string, version string) error {
 }
 
 // chartValues returns the helm values for a chart before any step transform:
-// its values file, the configured vector sinks and its chart-overrides
-func chartValues(chart HelmChart) (map[string]interface{}, error) {
+// its values file, its gateway overlay when ingressClass uses the Gateway API,
+// the configured vector sinks and its chart-overrides
+func chartValues(chart HelmChart, ingressClass string) (map[string]interface{}, error) {
 	contents, err := templates.ReadFile(fmt.Sprintf("templates/helm-config/%s.yaml", chart.ReleaseName))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("Error reading values file %s: %w", chart.ReleaseName, err)
@@ -3203,6 +3296,14 @@ func chartValues(chart HelmChart) (map[string]interface{}, error) {
 		if err != nil {
 			return nil, fmt.Errorf("Error unmarshalling values file: %w", err)
 		}
+	}
+
+	if isGatewayClass(ingressClass) {
+		overlay, err := chartGatewayOverlay(chart)
+		if err != nil {
+			return nil, err
+		}
+		values = chartutil.CoalesceTables(overlay, values)
 	}
 
 	if chart.ReleaseName == "vector" && chart.Namespace == "vector" {
@@ -3517,7 +3618,7 @@ func installHelmChart(ctx context.Context, clientset KubernetesClient, plan Char
 		}
 	}
 
-	values, err := chartValues(chart)
+	values, err := chartValues(chart, plan.IngressClass)
 	if err != nil {
 		return err
 	}
@@ -3555,6 +3656,9 @@ func installHelmChart(ctx context.Context, clientset KubernetesClient, plan Char
 		if step.ApplyCRDs {
 			if err := applyChartCRDs(ctx, clientset, chart, step.Version, loaded); err != nil {
 				return err
+			}
+			if err := helmAgent.ResetDiscovery(); err != nil {
+				return fmt.Errorf("Error resetting the discovery cache for %s: %w", chart.ReleaseName, err)
 			}
 		}
 
@@ -3602,7 +3706,8 @@ func installHelmChart(ctx context.Context, clientset KubernetesClient, plan Char
 
 // applyChartCRDs server-side applies the CRDs a chart ships at a version, as
 // helm never updates the CRDs of an installed release. The chart is
-// downloaded unless an already loaded chart is given.
+// downloaded unless an already loaded chart is given. It returns once the
+// cluster serves the CRDs, as helm only waits for CRDs it creates itself.
 func applyChartCRDs(ctx context.Context, clientset KubernetesClient, chart HelmChart, version string, loaded *helmchart.Chart) error {
 	common.LogVerbose(fmt.Sprintf("Applying CRDs for %s@%s", chart.ReleaseName, version))
 	if loaded == nil {
@@ -3626,9 +3731,16 @@ func applyChartCRDs(ctx context.Context, clientset KubernetesClient, chart HelmC
 	if err != nil {
 		return fmt.Errorf("Error parsing CRDs for %s@%s: %w", chart.ReleaseName, version, err)
 	}
+	crds = filterCRDGroups(crds, chart.CRDGroups)
 
 	if err := clientset.ApplyCRDs(ctx, ApplyCRDsInput{CRDs: crds, FieldManager: "dokku"}); err != nil {
 		return fmt.Errorf("Error applying CRDs for %s@%s: %w", chart.ReleaseName, version, err)
+	}
+	if len(crds) == 0 {
+		return nil
+	}
+	if err := waitForServedCRDs(ctx, clientset.Client.Discovery(), crds, time.Second, time.Minute); err != nil {
+		return fmt.Errorf("Error waiting for the CRDs of %s@%s: %w", chart.ReleaseName, version, err)
 	}
 	return nil
 }

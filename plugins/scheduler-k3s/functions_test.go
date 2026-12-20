@@ -905,6 +905,7 @@ func TestResolveAppTLSConfig(t *testing.T) {
 				Issuer: AppIssuer{
 					Email:        "app@dokku.me",
 					Enabled:      true,
+					Gateway:      true,
 					IngressClass: DefaultIngressClass,
 					Name:         "myapp-letsencrypt-stag",
 					Server:       LetsencryptServerStag,

@@ -1,7 +1,6 @@
 package scheduler_k3s
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/dokku/dokku/plugins/common"
@@ -20,7 +19,9 @@ func TriggerBackupAppImport(appName string, scopeDir string) error {
 // TriggerBackupGlobalExport exports the global scheduler-k3s properties into
 // the backup scope dir. Pending chart hooks are left out, and an optional chart
 // that is enabled only because it is installed is exported as explicitly
-// enabled, so the restored host manages the same charts.
+// enabled, so the restored host manages the same charts. The ingress-class of
+// a host with a cluster is always exported, as the default can differ between
+// dokku versions.
 func TriggerBackupGlobalExport(scopeDir string) error {
 	properties, err := common.PropertyGetAll("scheduler-k3s", "--global")
 	if err != nil {
@@ -30,12 +31,34 @@ func TriggerBackupGlobalExport(scopeDir string) error {
 	properties = backupGlobalProperties(properties, HelmCharts, func(chart HelmChart) bool {
 		return chartReleaseStateForReport(chart).Deployed.Name != ""
 	})
-	return common.BackupPropertyExportValues("scheduler-k3s", "--global", scopeDir, "", properties)
+	return common.BackupPropertyExportValues("scheduler-k3s", "--global", scopeDir, "", backupIngressClass(properties))
 }
 
-// TriggerBackupGlobalImport restores the global scheduler-k3s properties from the backup scope dir.
+// backupIngressClass adds the ingress-class in use to the properties to
+// export, when this host has a cluster that relies on the default
+func backupIngressClass(properties map[string]string) map[string]string {
+	if properties["ingress-class"] == "" && kubeconfigExists() {
+		properties["ingress-class"] = getComputedIngressClass()
+	}
+	return properties
+}
+
+// TriggerBackupGlobalImport restores the global scheduler-k3s properties from
+// the backup scope dir. A backup without an ingress-class may come from a
+// dokku version that defaulted to nginx, so nginx is recorded, unless this
+// host already has an ingress-class or a cluster.
 func TriggerBackupGlobalImport(scopeDir string) error {
-	return common.BackupPropertyImport("scheduler-k3s", "--global", scopeDir)
+	if err := common.BackupPropertyImport("scheduler-k3s", "--global", scopeDir); err != nil {
+		return err
+	}
+
+	if !common.FileExists(common.BackupRecipePath("scheduler-k3s", scopeDir)) {
+		return nil
+	}
+	if getGlobalIngressClass() != "" || kubeconfigExists() {
+		return nil
+	}
+	return common.PropertyWrite("scheduler-k3s", "--global", "ingress-class", IngressClassNginx)
 }
 
 // backupGlobalProperties returns the global properties to export. It drops
@@ -52,7 +75,7 @@ func backupGlobalProperties(properties map[string]string, charts []HelmChart, in
 	}
 
 	for _, chart := range charts {
-		if chart.DefaultEnabled || slices.Contains(ingressClassCharts, chart.ReleaseName) {
+		if chart.DefaultEnabled || isIngressClassChart(chart.ReleaseName) {
 			continue
 		}
 

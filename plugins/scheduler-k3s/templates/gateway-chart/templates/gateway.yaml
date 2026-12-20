@@ -1,0 +1,69 @@
+{{- $tolerations := list }}
+{{- $tolerations = append $tolerations (dict "key" "CriticalAddonsOnly" "operator" "Exists") }}
+{{- $tolerations = append $tolerations (dict "key" "node-role.kubernetes.io/control-plane" "operator" "Exists" "effect" "NoSchedule") }}
+{{- $tolerations = append $tolerations (dict "key" "node-role.kubernetes.io/master" "operator" "Exists" "effect" "NoSchedule") }}
+{{- if .Values.global.controller_name }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  annotations:
+    dokku.com/managed: "true"
+  labels:
+    dokku.com/managed: "true"
+  name: {{ .Values.global.ingress_class | quote }}
+spec:
+  controllerName: {{ .Values.global.controller_name | quote }}
+  {{- if .Values.global.envoy_proxy }}
+  parametersRef:
+    group: gateway.envoyproxy.io
+    kind: EnvoyProxy
+    name: {{ .Values.global.name | quote }}
+    namespace: {{ .Values.global.namespace | quote }}
+  {{- end }}
+{{- end }}
+{{- if .Values.global.envoy_proxy }}
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  annotations:
+    dokku.com/managed: "true"
+  labels:
+    dokku.com/managed: "true"
+  name: {{ .Values.global.name | quote }}
+  namespace: {{ .Values.global.namespace | quote }}
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        pod:
+          priorityClassName: system-cluster-critical
+          tolerations:
+            {{- toYaml $tolerations | nindent 12 }}
+      envoyService:
+        externalTrafficPolicy: Cluster
+{{- end }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  annotations:
+    dokku.com/managed: "true"
+  labels:
+    dokku.com/managed: "true"
+  name: {{ .Values.global.name | quote }}
+  namespace: {{ .Values.global.namespace | quote }}
+spec:
+  gatewayClassName: {{ .Values.global.ingress_class | quote }}
+  allowedListeners:
+    namespaces:
+      from: All
+  listeners:
+    - name: default
+      port: {{ .Values.global.http_port }}
+      protocol: HTTP
+      allowedRoutes:
+        namespaces:
+          from: Same

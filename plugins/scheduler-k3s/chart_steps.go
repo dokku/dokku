@@ -2,12 +2,18 @@ package scheduler_k3s
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
+	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/wait"
 	k8syaml "k8s.io/apimachinery/pkg/util/yaml"
+	"k8s.io/client-go/discovery"
 )
 
 // ChartUpgradeStep is a single helm install or upgrade performed while moving
@@ -181,4 +187,66 @@ func parseCRDDocuments(files [][]byte) ([]*unstructured.Unstructured, error) {
 		}
 	}
 	return crds, nil
+}
+
+// filterCRDGroups returns the CRDs that belong to one of groups, or every CRD
+// when groups is empty
+func filterCRDGroups(crds []*unstructured.Unstructured, groups []string) []*unstructured.Unstructured {
+	if len(groups) == 0 {
+		return crds
+	}
+
+	filtered := []*unstructured.Unstructured{}
+	for _, crd := range crds {
+		group, _, _ := unstructured.NestedString(crd.Object, "spec", "group")
+		if slices.Contains(groups, group) {
+			filtered = append(filtered, crd)
+		}
+	}
+	return filtered
+}
+
+// crdKinds returns every kind the CRDs serve, as <group>/<version> <kind>
+func crdKinds(crds []*unstructured.Unstructured) []string {
+	kinds := []string{}
+	for _, crd := range crds {
+		group, _, _ := unstructured.NestedString(crd.Object, "spec", "group")
+		kind, _, _ := unstructured.NestedString(crd.Object, "spec", "names", "kind")
+		versions, _, _ := unstructured.NestedSlice(crd.Object, "spec", "versions")
+		for _, version := range versions {
+			entry, ok := version.(map[string]interface{})
+			if !ok || entry["served"] != true {
+				continue
+			}
+			kinds = append(kinds, fmt.Sprintf("%s/%v %s", group, entry["name"], kind))
+		}
+	}
+	return kinds
+}
+
+// waitForServedCRDs waits until the API server lists every kind of the CRDs,
+// which happens shortly after they are applied. A group that fails discovery
+// is only an error when it keeps one of the kinds from being listed.
+func waitForServedCRDs(ctx context.Context, client discovery.DiscoveryInterface, crds []*unstructured.Unstructured, interval time.Duration, timeout time.Duration) error {
+	missing := crdKinds(crds)
+	var lastErr error
+	err := wait.PollUntilContextTimeout(ctx, interval, timeout, true, func(ctx context.Context) (bool, error) {
+		_, lists, err := client.ServerGroupsAndResources()
+		lastErr = err
+
+		served := map[string]bool{}
+		for _, list := range lists {
+			for _, resource := range list.APIResources {
+				served[list.GroupVersion+" "+resource.Kind] = true
+			}
+		}
+		missing = slices.DeleteFunc(crdKinds(crds), func(kind string) bool {
+			return served[kind]
+		})
+		return len(missing) == 0, nil
+	})
+	if err != nil {
+		return fmt.Errorf("The cluster does not serve %s: %w", strings.Join(missing, ", "), errors.Join(err, lastErr))
+	}
+	return nil
 }

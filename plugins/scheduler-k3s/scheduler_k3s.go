@@ -62,7 +62,7 @@ var (
 	}
 )
 
-const DefaultIngressClass = "nginx"
+const DefaultIngressClass = IngressClassTraefikGateway
 const GlobalProcessType = "--global"
 const KubeConfigPath = "/etc/rancher/k3s/k3s.yaml"
 const DefaultKubeContext = ""
@@ -92,11 +92,13 @@ var AnnotationResourceTypes = []string{
 	"certificate",
 	"cronjob",
 	"deployment",
+	"httproute",
 	"ingress",
 	"job",
 	"keda_scaled_object",
 	"keda_secret",
 	"keda_trigger_authentication",
+	"listenerset",
 	"pod",
 	"secret",
 	"service",
@@ -112,8 +114,10 @@ var LabelResourceTypes = []string{
 	"certificate",
 	"cronjob",
 	"deployment",
+	"httproute",
 	"ingress",
 	"job",
+	"listenerset",
 	"pod",
 	"secret",
 	"service",

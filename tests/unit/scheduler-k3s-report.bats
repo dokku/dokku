@@ -52,7 +52,7 @@ assert_k3s_global_unset_set() {
   assert_k3s_global_unset_set "kustomize-root-path" "config/kustomize" "deploy/kustomize"
   assert_k3s_global_unset_set "namespace" "default" "production"
   assert_k3s_global_unset_set "rollback-on-failure" "false" "true"
-  assert_k3s_global_unset_set "ingress-class" "nginx" "traefik"
+  assert_k3s_global_unset_set "ingress-class" "traefik-gateway" "traefik"
   assert_k3s_global_unset_set "network-interface" "eth0" "eth1"
   assert_k3s_global_unset_set "kubeconfig-path" "/etc/rancher/k3s/k3s.yaml" "/tmp/custom-kubeconfig.yaml"
   assert_k3s_global_unset_set "cert-issuer-kind" "ClusterIssuer" "Issuer"

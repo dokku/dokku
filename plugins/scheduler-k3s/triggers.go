@@ -52,6 +52,9 @@ func TriggerCorePostExtract(appName string, sourceWorkDir string) error {
 		if err := validateAppDeployInputs(appName); err != nil {
 			return err
 		}
+		if err := validateAppGatewayRoutes(appName); err != nil {
+			return err
+		}
 
 		warnMissingCertIssuer(context.Background(), appName)
 	}
@@ -92,11 +95,43 @@ func TriggerInstall() error {
 		return fmt.Errorf("Unable to migrate annotations and labels: %w", err)
 	}
 
+	if err := migrateDefaultIngressClass(); err != nil {
+		return fmt.Errorf("Unable to migrate the ingress-class: %w", err)
+	}
+
 	if err := syncExistingCertificates(); err != nil {
 		common.LogWarn(fmt.Sprintf("Warning: failed to sync existing certificates: %v", err))
 	}
 
 	return nil
+}
+
+// defaultIngressClassMigration names the migration that records the former
+// default ingress-class
+const defaultIngressClassMigration = "default-ingress-class"
+
+// migrateDefaultIngressClass records nginx, the former default, as the
+// ingress-class of an existing cluster that relies on the default, so that a
+// changed default does not change its ingress controller. It runs once, as a
+// cluster set up afterwards relies on the new default.
+func migrateDefaultIngressClass() error {
+	if common.ConfigMigrationRan("scheduler-k3s", defaultIngressClassMigration) {
+		return nil
+	}
+
+	if getGlobalIngressClass() == "" && kubeconfigExists() {
+		if err := common.PropertyWrite("scheduler-k3s", "--global", "ingress-class", IngressClassNginx); err != nil {
+			return fmt.Errorf("Unable to write the ingress-class property: %w", err)
+		}
+	}
+	return common.MarkConfigMigrationRan("scheduler-k3s", defaultIngressClassMigration)
+}
+
+// kubeconfigExists returns whether the configured kubeconfig exists, which is
+// when this host manages a cluster
+func kubeconfigExists() bool {
+	_, err := os.Stat(getComputedKubeconfigPath())
+	return err == nil
 }
 
 // migrateChartPropertiesToMapFormat moves legacy per-key chart.<chart>.<key>
@@ -478,6 +513,9 @@ func TriggerSchedulerDeploy(scheduler string, appName string, imageTag string, p
 	}
 
 	if err := validateAppDeployInputs(appName); err != nil {
+		return err
+	}
+	if err := validateAppGatewayRoutes(appName); err != nil {
 		return err
 	}
 

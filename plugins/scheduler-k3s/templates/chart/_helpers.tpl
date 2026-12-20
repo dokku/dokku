@@ -104,3 +104,48 @@ Host(`{{ .domain }}`)
 {{- get $found "any" -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+dokku.gateway.routeToKeda prints "true" when requests to a process go through the keda http
+interceptor, and nothing otherwise.
+Usage: include "dokku.gateway.routeToKeda" (dict "root" $ "config" $config)
+*/}}
+{{- define "dokku.gateway.routeToKeda" -}}
+{{- $autoscaling := .config.autoscaling | default dict -}}
+{{- $trigger := $autoscaling.http_trigger | default dict -}}
+{{- if and $autoscaling.enabled (eq (toString $autoscaling.type) "keda") (eq (toString $trigger.type) "http") (.root.Capabilities.APIVersions.Has "http.keda.sh/v1alpha1") -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{/*
+dokku.gateway.routeMetadata prints the metadata of an HTTPRoute.
+Usage: include "dokku.gateway.routeMetadata" (dict "root" $ "config" $config "processName" $processName "name" $name "method" $method)
+*/}}
+{{- define "dokku.gateway.routeMetadata" -}}
+{{- $global := .root.Values.global -}}
+annotations:
+  {{ include "print.annotations" (dict "config" $global "key" "httproute") | indent 2 }}
+  {{ include "print.annotations" (dict "config" .config "key" "httproute") | indent 2 }}
+  dokku.com/managed: "true"
+  dokku.com/ingress-method: {{ .method | quote }}
+labels:
+  {{ include "print.labels" (dict "config" $global "key" "httproute") | indent 2 }}
+  {{ include "print.labels" (dict "config" .config "key" "httproute") | indent 2 }}
+  app.kubernetes.io/instance: {{ printf "%s-%s" $global.app_name .processName | quote }}
+  app.kubernetes.io/name: {{ .processName | quote }}
+  app.kubernetes.io/part-of: {{ $global.app_name | quote }}
+name: {{ .name | quote }}
+namespace: {{ $global.namespace | quote }}
+{{- end -}}
+
+{{/*
+dokku.gateway.parentRef prints the list entry that attaches an HTTPRoute to a single listener.
+Usage: include "dokku.gateway.parentRef" (dict "listenerSet" $listenerSet "listener" $listener)
+*/}}
+{{- define "dokku.gateway.parentRef" -}}
+- group: gateway.networking.k8s.io
+  kind: ListenerSet
+  name: {{ .listenerSet | quote }}
+  sectionName: {{ .listener | quote }}
+{{- end -}}

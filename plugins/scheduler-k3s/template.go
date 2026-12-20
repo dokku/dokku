@@ -66,6 +66,10 @@ type GlobalImage struct {
 }
 
 type GlobalNetwork struct {
+	// Gateway is the Gateway to attach to, unset unless the ingress class
+	// uses Gateway API
+	Gateway *GlobalGateway `yaml:"gateway,omitempty"`
+
 	// IngressClass is the default ingress class to use
 	IngressClass string `yaml:"ingress_class"`
 
@@ -183,6 +187,7 @@ type ProcessAnnotations struct {
 	CertificateAnnotations               map[string]string `yaml:"certificate,omitempty"`
 	CronJobAnnotations                   map[string]string `yaml:"cronjob,omitempty"`
 	DeploymentAnnotations                map[string]string `yaml:"deployment,omitempty"`
+	HTTPRouteAnnotations                 map[string]string `yaml:"httproute,omitempty"`
 	IngressAnnotations                   map[string]string `yaml:"ingress,omitempty"`
 	JobAnnotations                       map[string]string `yaml:"job,omitempty"`
 	KedaScalingObjectAnnotations         map[string]string `yaml:"keda_scaled_object,omitempty"`
@@ -190,6 +195,7 @@ type ProcessAnnotations struct {
 	KedaInterceptorProxyAnnotations      map[string]string `yaml:"keda_interceptor_proxy,omitempty"`
 	KedaSecretAnnotations                map[string]string `yaml:"keda_secret,omitempty"`
 	KedaTriggerAuthenticationAnnotations map[string]string `yaml:"keda_trigger_authentication,omitempty"`
+	ListenerSetAnnotations               map[string]string `yaml:"listenerset,omitempty"`
 	PodAnnotations                       map[string]string `yaml:"pod,omitempty"`
 	SecretAnnotations                    map[string]string `yaml:"secret,omitempty"`
 	ServiceAccountAnnotations            map[string]string `yaml:"serviceaccount,omitempty"`
@@ -309,6 +315,7 @@ type ProcessLabels struct {
 	CertificateLabels               map[string]string `yaml:"certificate,omitempty"`
 	CronJobLabels                   map[string]string `yaml:"cronjob,omitempty"`
 	DeploymentLabels                map[string]string `yaml:"deployment,omitempty"`
+	HTTPRouteLabels                 map[string]string `yaml:"httproute,omitempty"`
 	IngressLabels                   map[string]string `yaml:"ingress,omitempty"`
 	JobLabels                       map[string]string `yaml:"job,omitempty"`
 	KedaScalingObjectLabels         map[string]string `yaml:"keda_scaled_object,omitempty"`
@@ -316,6 +323,7 @@ type ProcessLabels struct {
 	KedaInterceptorProxyLabels      map[string]string `yaml:"keda_interceptor_proxy,omitempty"`
 	KedaSecretLabels                map[string]string `yaml:"keda_secret,omitempty"`
 	KedaTriggerAuthenticationLabels map[string]string `yaml:"keda_trigger_authentication,omitempty"`
+	ListenerSetLabels               map[string]string `yaml:"listenerset,omitempty"`
 	PodLabels                       map[string]string `yaml:"pod,omitempty"`
 	SecretLabels                    map[string]string `yaml:"secret,omitempty"`
 	ServiceAccountLabels            map[string]string `yaml:"serviceaccount,omitempty"`
@@ -325,7 +333,12 @@ type ProcessLabels struct {
 }
 
 type ProcessWeb struct {
-	Domains   []ProcessDomains  `yaml:"domains,omitempty"`
+	Domains []ProcessDomains `yaml:"domains,omitempty"`
+
+	// Gateway holds the Gateway API resources of the process, unset unless
+	// the ingress class uses Gateway API
+	Gateway *ProcessGateway `yaml:"gateway,omitempty"`
+
 	PortMaps  []ProcessPortMap  `yaml:"port_maps,omitempty"`
 	Redirects []ProcessRedirect `yaml:"redirects,omitempty"`
 	TLS       ProcessTls        `yaml:"tls"`
@@ -424,16 +437,20 @@ type ProcessTls struct {
 }
 
 type AppIssuer struct {
-	Email        string `yaml:"email"`
-	Enabled      bool   `yaml:"enabled"`
+	Email   string `yaml:"email"`
+	Enabled bool   `yaml:"enabled"`
+	// Gateway is whether the issuer solves challenges with Gateway API
+	Gateway      bool   `yaml:"gateway"`
 	IngressClass string `yaml:"ingress_class"`
 	Name         string `yaml:"name"`
 	Server       string `yaml:"server"`
 }
 
 type ClusterIssuer struct {
-	Email        string `yaml:"email"`
-	Enabled      bool   `yaml:"enabled"`
+	Email   string `yaml:"email"`
+	Enabled bool   `yaml:"enabled"`
+	// Gateway is whether the issuer solves challenges with Gateway API
+	Gateway      bool   `yaml:"gateway"`
 	IngressClass string `yaml:"ingress_class"`
 	Name         string `yaml:"name"`
 	Server       string `yaml:"server"`

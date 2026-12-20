@@ -24,7 +24,19 @@ kube-minor() {
 latest-helm() {
   declare desc="print the newest stable version of a helm chart and its kubeVersion, tab separated"
   declare REPO_URL="$1" CHART_PATH="$2"
-  local entries version
+  local chart entries version
+  if [[ "$REPO_URL" == oci://* ]]; then
+    chart="$(helm show chart "${REPO_URL%/}/$CHART_PATH")"
+    version="$(echo "$chart" | yq '.version')"
+    if [[ -z "$version" ]] || [[ "$version" == *-* ]]; then
+      echo "No stable version found for $CHART_PATH in $REPO_URL" >&2
+      return 1
+    fi
+
+    printf '%s\t%s\n' "$version" "$(echo "$chart" | yq '.kubeVersion // ""')"
+    return 0
+  fi
+
   entries="$(curl -fsSL "${REPO_URL%/}/index.yaml" | yq -o=json ".entries[\"$CHART_PATH\"]")"
   version="$(echo "$entries" | jq -r '.[].version | select(test("-") | not)' | sort -V | tail -n 1)"
   if [[ -z "$version" ]]; then

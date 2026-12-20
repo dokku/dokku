@@ -31,24 +31,6 @@ teardown() {
   teardown_local_tls
 }
 
-assert_http_localhost_header() {
-  local scheme="$1" domain="$2" port="${3:-80}" path="${4:-/}" accept_encoding="$5" expected_header="$6"
-  local retries="${HTTP_ASSERT_RETRIES:-30}" attempt=1
-
-  while [[ "$attempt" -lt "$retries" ]]; do
-    run /bin/bash -c "curl --connect-to '$domain:$port:localhost:$port' -kSsD - -o /dev/null -H 'Accept-Encoding: $accept_encoding' '$scheme://$domain:$port$path' | tr -d '\r' | grep -i '^$expected_header$'"
-    [[ "$status" -eq 0 ]] && break
-    sleep 1
-    attempt=$((attempt + 1))
-  done
-
-  echo "output: $output"
-  echo "status: $status"
-  echo "attempts: $attempt"
-  assert_success
-  assert_output_contains "$expected_header"
-}
-
 @test "(scheduler-k3s) [ingress] traefik compression middleware adds gzip response header" {
   if [[ -z "$DOCKERHUB_USERNAME" ]] || [[ -z "$DOCKERHUB_TOKEN" ]]; then
     skip "skipping due to missing docker.io credentials DOCKERHUB_USERNAME:DOCKERHUB_TOKEN"

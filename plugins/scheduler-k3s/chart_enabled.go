@@ -30,21 +30,6 @@ const (
 	ChartEnabledSourceIngressClass ChartEnabledSource = "ingress-class"
 )
 
-// ingressClassCharts are the charts whose installation is controlled by the
-// ingress-class property rather than the enable/disable toggle
-var ingressClassCharts = []string{"ingress-nginx", "traefik"}
-
-// chartSelectedByIngressClass reports whether the ingress-class property
-// leaves a chart to be installed, which is every chart except the ingress
-// chart that ingressClass does not select
-func chartSelectedByIngressClass(chart HelmChart, ingressClass string) bool {
-	selected, ok := ingressChartPaths[ingressClass]
-	if !ok || !slices.Contains(ingressClassCharts, chart.ChartPath) {
-		return true
-	}
-	return chart.ChartPath == selected
-}
-
 // ChartEnabledState is the resolved enabled state of a chart
 type ChartEnabledState struct {
 	// Enabled is whether dokku installs and upgrades the chart
@@ -128,7 +113,7 @@ func validateChartToggle(chartName string) (HelmChart, error) {
 		return HelmChart{}, err
 	}
 
-	if slices.Contains(ingressClassCharts, chart.ReleaseName) {
+	if isIngressClassChart(chart.ReleaseName) {
 		return HelmChart{}, fmt.Errorf("The %s chart is controlled by the ingress-class property and cannot be enabled or disabled", chart.ReleaseName)
 	}
 
