@@ -2,7 +2,7 @@
   "author": "Al Johri",
   "dependencies": {
     "bootstrap": "^5.3.9",
-    "sass": "^1.109.0"
+    "sass": "^2.1.0"
   },
   "description": "Test application for heroku multi buildpack.",
   "engines": {
