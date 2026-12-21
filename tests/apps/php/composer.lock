@@ -605,16 +605,16 @@
     "packages-dev": [
         {
             "name": "heroku/heroku-buildpack-php",
-            "version": "v303",
+            "version": "v304",
             "source": {
                 "type": "git",
                 "url": "https://github.com/heroku/heroku-buildpack-php.git",
-                "reference": "c65bc07a641fad6233ffbbc05f1a95ecc69e80b7"
+                "reference": "508e1c3244b61150c2813465cf0238330cc9a9b2"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/heroku/heroku-buildpack-php/zipball/c65bc07a641fad6233ffbbc05f1a95ecc69e80b7",
-                "reference": "c65bc07a641fad6233ffbbc05f1a95ecc69e80b7",
+                "url": "https://api.github.com/repos/heroku/heroku-buildpack-php/zipball/508e1c3244b61150c2813465cf0238330cc9a9b2",
+                "reference": "508e1c3244b61150c2813465cf0238330cc9a9b2",
                 "shasum": ""
             },
             "bin": [
@@ -644,9 +644,9 @@
             ],
             "support": {
                 "issues": "https://github.com/heroku/heroku-buildpack-php/issues",
-                "source": "https://github.com/heroku/heroku-buildpack-php/tree/v303"
+                "source": "https://github.com/heroku/heroku-buildpack-php/tree/v304"
             },
-            "time": "2026-11-19T14:50:16+00:00"
+            "time": "2026-12-17T15:49:51+00:00"
         }
     ],
     "aliases": [],
