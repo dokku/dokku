@@ -10,6 +10,7 @@ This documentation covers the installation, configuration, and usage of Dokku - 
     - [DigitalOcean](getting-started/install/digitalocean.md)
     - [Azure](getting-started/install/azure.md)
     - [DreamHost](getting-started/install/dreamhost.md)
+    - [NoctHost](getting-started/install/nocthost.md)
     - [Vagrant](getting-started/install/vagrant.md)
 - [Advanced Installation](getting-started/advanced-installation.md) - Custom installation options
 - [Upgrading](getting-started/upgrading/index.md) - Upgrade to newer Dokku versions

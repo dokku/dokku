@@ -7,6 +7,7 @@ For various reasons, certain hosting providers may have other steps that should 
 - [DigitalOcean Installation Notes](/docs/getting-started/install/digitalocean.md)
 - [DreamHost Cloud Installation Notes](/docs/getting-started/install/dreamhost.md)
 - [Microsoft Azure Installation Notes](/docs/getting-started/install/azure.md)
+- [NoctHost Cloud Installation Notes](/docs/getting-started/install/nocthost.md)
 
 As well, you may wish to customize your installation in some other fashion. or experiment with Vagrant. The guides below should get you started:
 
