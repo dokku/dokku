@@ -1,3 +1,13 @@
+@use "bootstrap/dist/css/bootstrap";
+
 $primary: #428bca;
 
-@import "bootstrap/scss/bootstrap";
+:root {
+  --bs-primary: #{$primary};
+  --bs-primary-rgb: 66, 139, 202;
+}
+
+.btn-primary {
+  --bs-btn-bg: #{$primary};
+  --bs-btn-border-color: #{$primary};
+}
