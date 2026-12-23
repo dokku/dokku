@@ -141,6 +141,7 @@ fn-caddy-template-compose-file() {
   fi
 
   local SIGIL_PARAMS=(CADDY_DATA_DIR="${DOKKU_LIB_ROOT}/data/caddy"
+    CADDY_PUBLISH_ADDRESSES="$(fn-format-publish-addresses "$(fn-caddy-global-publish-addresses)")"
     CADDY_IMAGE="$(fn-caddy-computed-image)"
     CADDY_LETSENCRYPT_EMAIL="$(fn-caddy-computed-letsencrypt-email)"
     CADDY_LETSENCRYPT_SERVER="$(fn-caddy-computed-letsencrypt-server)"
@@ -230,4 +231,9 @@ fn-caddy-computed-tls-internal() {
 
 fn-caddy-global-tls-internal() {
   fn-plugin-property-get-default "caddy" "--global" "tls-internal" ""
+}
+
+fn-caddy-global-publish-addresses() {
+  declare desc="get the configured host addresses the caddy ports are published on"
+  fn-plugin-property-get-default "caddy" "--global" "publish-addresses" ""
 }

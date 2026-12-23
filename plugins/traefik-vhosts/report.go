@@ -35,6 +35,7 @@ func ReportSingleApp(appName string, format string, infoFlag string) error {
 		"--traefik-computed-letsencrypt-email":       reportComputedLetsencryptEmail,
 		"--traefik-computed-letsencrypt-server":      reportComputedLetsencryptServer,
 		"--traefik-computed-log-level":               reportComputedLogLevel,
+		"--traefik-computed-publish-addresses":       reportComputedPublishAddresses,
 		"--traefik-global-api-enabled":               reportGlobalAPIEnabled,
 		"--traefik-global-api-entry-point":           reportGlobalAPIEntryPoint,
 		"--traefik-global-api-entry-point-address":   reportGlobalAPIEntryPointAddress,
@@ -50,6 +51,7 @@ func ReportSingleApp(appName string, format string, infoFlag string) error {
 		"--traefik-global-letsencrypt-email":         reportGlobalLetsencryptEmail,
 		"--traefik-global-letsencrypt-server":        reportGlobalLetsencryptServer,
 		"--traefik-global-log-level":                 reportGlobalLogLevel,
+		"--traefik-global-publish-addresses":         reportGlobalPublishAddresses,
 	}
 
 	for _, flagName := range []string{"--traefik-computed-basic-auth-password", "--traefik-global-basic-auth-password"} {
@@ -301,4 +303,12 @@ func dockerfileFromImage(pluginName string) string {
 	}
 
 	return ""
+}
+
+func reportGlobalPublishAddresses(appName string) string {
+	return common.PropertyGet("traefik", "--global", "publish-addresses")
+}
+
+func reportComputedPublishAddresses(appName string) string {
+	return reportGlobalPublishAddresses(appName)
 }

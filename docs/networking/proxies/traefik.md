@@ -163,6 +163,24 @@ dokku traefik:set --global log-level DEBUG
 
 After modifying, the Traefik container will need to be restarted.
 
+### Binding the Traefik ports to specific addresses
+
+By default, the Traefik container publishes port `80`, and port `443` when letsencrypt is enabled, on every host address. To publish them on specific host addresses only, set the `publish-addresses` property with the `--global` flag to an IP address or a comma-separated list of IP addresses with no spaces:
+
+```shell
+dokku traefik:set --global publish-addresses 127.0.0.1,10.0.0.2
+```
+
+This avoids conflicts with other services on the host that listen on the same port on a single address. Linux refuses a wildcard bind such as `0.0.0.0:443` while another process listens on, for example, `127.0.0.2:443`, but publishing on `127.0.0.1:443` or `10.0.0.2:443` succeeds. IPv6 addresses are supported.
+
+Unset the property to publish on every host address again:
+
+```shell
+dokku traefik:set --global publish-addresses
+```
+
+After modifying, the Traefik container will need to be restarted.
+
 ### Domain redirects
 
 > [!IMPORTANT]
@@ -362,6 +380,7 @@ dokku traefik:report
        Traefik computed letsencrypt email:
        Traefik computed letsencrypt server: https://acme-v02.api.letsencrypt.org/directory
        Traefik computed log level:        ERROR
+       Traefik computed publish addresses:
        Traefik global api enabled:
        Traefik global api vhost:
        Traefik global challenge mode:
@@ -372,6 +391,7 @@ dokku traefik:report
        Traefik global letsencrypt email:
        Traefik global letsencrypt server:
        Traefik global log level:
+       Traefik global publish addresses:
 ```
 
 The `global-<prop>` keys hold the raw global value and are empty when nothing has been set globally. The `computed-<prop>` keys hold the effective value used at deploy time, falling back to the built-in default when the global value is empty.
@@ -394,6 +414,7 @@ dokku traefik:report node-js-app
        Traefik computed letsencrypt email:
        Traefik computed letsencrypt server: https://acme-v02.api.letsencrypt.org/directory
        Traefik computed log level:        ERROR
+       Traefik computed publish addresses:
        Traefik global api enabled:
        Traefik global api vhost:
        Traefik global challenge mode:
@@ -404,6 +425,7 @@ dokku traefik:report node-js-app
        Traefik global letsencrypt email:
        Traefik global letsencrypt server:
        Traefik global log level:
+       Traefik global publish addresses:
 ```
 
 You can pass flags which will output only the value of the specific information you want. For example:
@@ -436,6 +458,7 @@ All traefik properties are global only. Set with `traefik:set --global <property
 | `letsencrypt-email` | global only | none | `--traefik-global-letsencrypt-email`, `--traefik-computed-letsencrypt-email` | Contact email enabling letsencrypt; empty disables https issuance |
 | `letsencrypt-server` | global only | `https://acme-v02.api.letsencrypt.org/directory` | `--traefik-global-letsencrypt-server`, `--traefik-computed-letsencrypt-server` | ACME directory used when requesting certificates |
 | `log-level` | global only | `ERROR` | `--traefik-global-log-level`, `--traefik-computed-log-level` | Traefik log level |
+| `publish-addresses` | global only | none | `--traefik-global-publish-addresses`, `--traefik-computed-publish-addresses` | Comma-separated host IP addresses the Traefik container's ports are published on; empty publishes on every host address |
 
 ### Internal properties
 

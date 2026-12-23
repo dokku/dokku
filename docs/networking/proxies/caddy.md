@@ -165,6 +165,24 @@ dokku caddy:set --global log-level DEBUG
 
 After modifying,  the Caddy container will need to be restarted.
 
+### Binding the Caddy ports to specific addresses
+
+By default, the Caddy container publishes port `80`, and port `443` when letsencrypt is enabled, on every host address. To publish them on specific host addresses only, set the `publish-addresses` property with the `--global` flag to an IP address or a comma-separated list of IP addresses with no spaces:
+
+```shell
+dokku caddy:set --global publish-addresses 127.0.0.1,10.0.0.2
+```
+
+This avoids conflicts with other services on the host that listen on the same port on a single address. Linux refuses a wildcard bind such as `0.0.0.0:443` while another process listens on, for example, `127.0.0.2:443`, but publishing on `127.0.0.1:443` or `10.0.0.2:443` succeeds. IPv6 addresses are supported.
+
+Unset the property to publish on every host address again:
+
+```shell
+dokku caddy:set --global publish-addresses
+```
+
+After modifying, the Caddy container will need to be restarted.
+
 ### Domain redirects
 
 > [!IMPORTANT]
@@ -286,12 +304,14 @@ dokku caddy:report
        Caddy computed letsencrypt server: https://acme-v02.api.letsencrypt.org/directory
        Caddy computed log level:         ERROR
        Caddy computed polling interval:  5s
+       Caddy computed publish addresses:
        Caddy computed tls internal:      false
        Caddy global image:
        Caddy global letsencrypt email:
        Caddy global letsencrypt server:
        Caddy global log level:
        Caddy global polling interval:
+       Caddy global publish addresses:
        Caddy global tls internal:
        Caddy tls internal:
 ```
@@ -311,12 +331,14 @@ dokku caddy:report node-js-app
        Caddy computed letsencrypt server: https://acme-v02.api.letsencrypt.org/directory
        Caddy computed log level:         ERROR
        Caddy computed polling interval:  5s
+       Caddy computed publish addresses:
        Caddy computed tls internal:      false
        Caddy global image:
        Caddy global letsencrypt email:
        Caddy global letsencrypt server:
        Caddy global log level:
        Caddy global polling interval:
+       Caddy global publish addresses:
        Caddy global tls internal:
        Caddy tls internal:
 ```
@@ -337,6 +359,7 @@ dokku caddy:report node-js-app --caddy-computed-image
 | `letsencrypt-email` | global only | none | `--caddy-global-letsencrypt-email`, `--caddy-computed-letsencrypt-email` | Contact email enabling letsencrypt; empty disables https issuance |
 | `letsencrypt-server` | global only | `https://acme-v02.api.letsencrypt.org/directory` | `--caddy-global-letsencrypt-server`, `--caddy-computed-letsencrypt-server` | ACME directory used when requesting certificates |
 | `log-level` | global only | `ERROR` | `--caddy-global-log-level`, `--caddy-computed-log-level` | Caddy log level |
+| `publish-addresses` | global only | none | `--caddy-global-publish-addresses`, `--caddy-computed-publish-addresses` | Comma-separated host IP addresses the Caddy container's ports are published on; empty publishes on every host address |
 | `polling-interval` | global only | `5s` | `--caddy-global-polling-interval`, `--caddy-computed-polling-interval` | Frequency at which Caddy polls the Docker API for label changes |
 | `tls-internal` | app + global | `false` | `--caddy-tls-internal`, `--caddy-global-tls-internal`, `--caddy-computed-tls-internal` | When `true`, uses Caddy's built-in self-signed TLS instead of letsencrypt |
 

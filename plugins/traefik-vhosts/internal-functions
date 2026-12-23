@@ -176,6 +176,7 @@ fn-traefik-template-compose-file() {
   TRAEFIK_DATA_DIR="${DOKKU_LIB_ROOT}/data/traefik"
   TRAEFIK_DNS_PROVIDER="$dns_provider"
   TRAEFIK_DNS_PROVIDER_ENV_VARS="$dns_provider_env_vars"
+  TRAEFIK_PUBLISH_ADDRESSES="$(fn-format-publish-addresses "$(fn-traefik-global-publish-addresses)")"
   TRAEFIK_IMAGE="$(fn-traefik-computed-image)"
   TRAEFIK_LETSENCRYPT_EMAIL="$(fn-traefik-computed-letsencrypt-email)"
   TRAEFIK_LETSENCRYPT_SERVER="$(fn-traefik-computed-letsencrypt-server)"
@@ -352,4 +353,9 @@ fn-traefik-computed-dns-provider() {
 fn-traefik-dns-provider-env-vars() {
   declare desc="returns all dns-provider-* environment variables"
   fn-plugin-property-get-all-by-prefix "traefik" "--global" "dns-provider-"
+}
+
+fn-traefik-global-publish-addresses() {
+  declare desc="get the configured host addresses the traefik ports are published on"
+  fn-plugin-property-get-default "traefik" "--global" "publish-addresses" ""
 }
