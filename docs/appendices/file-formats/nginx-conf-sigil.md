@@ -88,6 +88,19 @@ Functions that read or list files, such as `include`, `file` and `json`, use the
 
 Paths are relative to the folder. Absolute paths, paths outside of the folder and symlinks are not supported, and the folder itself may not be a symlink.
 
+## Bind addresses
+
+The `NGINX_BIND_ADDRESS_IP4` and `NGINX_BIND_ADDRESS_IP6` variables hold the computed `bind-address-ipv4` and `bind-address-ipv6` nginx properties. Each is a single address or a comma-separated list of addresses. `NGINX_BIND_ADDRESS_IP4` is empty when unset, and `NGINX_BIND_ADDRESS_IP6` defaults to `::`. A template must render one `listen` directive per address for a list to work. The default template uses this pattern:
+
+```
+{{ range $bind_ip6 := $.NGINX_BIND_ADDRESS_IP6 | split "," }}
+listen      [{{ $bind_ip6 }}]:{{ $listen_port }};{{ end }}
+{{ range $bind_ip4 := $.NGINX_BIND_ADDRESS_IP4 | split "," }}
+listen      {{ if $bind_ip4 }}{{ $bind_ip4 }}:{{ end }}{{ $listen_port }};{{ end }}
+```
+
+An empty `NGINX_BIND_ADDRESS_IP4` splits into a single empty entry, which renders `listen 80;` and binds every IPv4 address.
+
 ## HTTP/2
 
 nginx 1.25.1 deprecated the `http2` parameter on the `listen` directive in favor of a standalone `http2 on;` directive. Custom `nginx.conf.sigil` templates that hardcode `listen ... ssl http2;` will produce `nginx: [warn] the "listen ... http2" directive is deprecated` warnings when run against nginx 1.25.1 or newer.
@@ -96,12 +109,16 @@ Dokku exposes the `HTTP2_DIRECTIVE_SUPPORTED` template variable, set to `"true"`
 
 ```
 {{ if eq $.HTTP2_DIRECTIVE_SUPPORTED "true" }}
-listen      [{{ $.NGINX_BIND_ADDRESS_IP6 }}]:{{ $listen_port }} ssl;
-listen      {{ if $.NGINX_BIND_ADDRESS_IP4 }}{{ $.NGINX_BIND_ADDRESS_IP4 }}:{{end}}{{ $listen_port }} ssl;
+{{ range $bind_ip6 := $.NGINX_BIND_ADDRESS_IP6 | split "," }}
+listen      [{{ $bind_ip6 }}]:{{ $listen_port }} ssl;{{ end }}
+{{ range $bind_ip4 := $.NGINX_BIND_ADDRESS_IP4 | split "," }}
+listen      {{ if $bind_ip4 }}{{ $bind_ip4 }}:{{ end }}{{ $listen_port }} ssl;{{ end }}
 http2 on;
 {{ else }}
-listen      [{{ $.NGINX_BIND_ADDRESS_IP6 }}]:{{ $listen_port }} ssl http2;
-listen      {{ if $.NGINX_BIND_ADDRESS_IP4 }}{{ $.NGINX_BIND_ADDRESS_IP4 }}:{{end}}{{ $listen_port }} ssl http2;
+{{ range $bind_ip6 := $.NGINX_BIND_ADDRESS_IP6 | split "," }}
+listen      [{{ $bind_ip6 }}]:{{ $listen_port }} ssl http2;{{ end }}
+{{ range $bind_ip4 := $.NGINX_BIND_ADDRESS_IP4 | split "," }}
+listen      {{ if $bind_ip4 }}{{ $bind_ip4 }}:{{ end }}{{ $listen_port }} ssl http2;{{ end }}
 {{ end }}
 ```
 
@@ -167,8 +184,10 @@ Domain redirects declared via `proxy:redirect:set` are exposed to templates as t
 {{ $rd := $redirect | split "|" }}
 {{ if or (not $is_ssl) (eq (index $rd 3) "true") }}
 server {
-  listen      [{{ $.NGINX_BIND_ADDRESS_IP6 }}]:{{ $listen_port }}{{ if $is_ssl }} ssl{{ end }};
-  listen      {{ if $.NGINX_BIND_ADDRESS_IP4 }}{{ $.NGINX_BIND_ADDRESS_IP4 }}:{{end}}{{ $listen_port }}{{ if $is_ssl }} ssl{{ end }};
+  {{ range $bind_ip6 := $.NGINX_BIND_ADDRESS_IP6 | split "," }}
+  listen      [{{ $bind_ip6 }}]:{{ $listen_port }}{{ if $is_ssl }} ssl{{ end }};{{ end }}
+  {{ range $bind_ip4 := $.NGINX_BIND_ADDRESS_IP4 | split "," }}
+  listen      {{ if $bind_ip4 }}{{ $bind_ip4 }}:{{ end }}{{ $listen_port }}{{ if $is_ssl }} ssl{{ end }};{{ end }}
   server_name {{ index $rd 0 }};
   {{ if $is_ssl }}
   ssl_certificate     {{ $.APP_SSL_PATH }}/server.crt;

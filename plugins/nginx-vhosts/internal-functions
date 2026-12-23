@@ -402,6 +402,28 @@ fn-nginx-vhosts-write-http3-listeners() {
   mv -f "$STAGED_FILE" "$LISTENERS_DIR/listeners.conf"
 }
 
+fn-nginx-vhosts-default-vhost-listen-dir() {
+  declare desc="returns the directory holding the listen directives included by the default catch-all site"
+  echo "${DOKKU_LIB_ROOT}/data/nginx-vhosts/default-vhost"
+}
+
+fn-nginx-vhosts-write-default-vhost-listen() {
+  declare desc="writes the catch-all site listen directives from the global bind addresses"
+  local LISTEN_DIR="$(fn-nginx-vhosts-default-vhost-listen-dir)"
+  local BIND_ADDRESS_IP4="$(fn-plugin-property-get-default "nginx" "--global" "bind-address-ipv4" "")"
+  local BIND_ADDRESS_IP6="$(fn-plugin-property-get-default "nginx" "--global" "bind-address-ipv6" "::")"
+  local scheme STAGED_FILE
+
+  mkdir -p "$LISTEN_DIR"
+  for scheme in http https; do
+    STAGED_FILE="$(mktemp "$LISTEN_DIR/.listen-$scheme.conf.XXXXXX")"
+    sigil -f "$PLUGIN_CORE_AVAILABLE_PATH/nginx-vhosts/templates/default-vhost-listen-$scheme.conf.sigil" \
+      NGINX_BIND_ADDRESS_IP4="$BIND_ADDRESS_IP4" NGINX_BIND_ADDRESS_IP6="$BIND_ADDRESS_IP6" | cat -s >"$STAGED_FILE"
+    chmod 0644 "$STAGED_FILE"
+    mv -f "$STAGED_FILE" "$LISTEN_DIR/listen-$scheme.conf"
+  done
+}
+
 fn-nginx-vhosts-http3-listeners-render() {
   declare desc="renders a stub server with a reuseport quic listener for each quic address found in the given nginx configs"
   awk '

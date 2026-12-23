@@ -23,6 +23,8 @@ teardown() {
 # is the canonical test for the report convention.
 assert_nginx_property_set_get() {
   declare prop="$1" app_value="$2" global_value="$3"
+  local original_global_value
+  original_global_value="$(dokku nginx:report --global --format json | jq -r ".\"global-$prop\" // \"\"")"
 
   run /bin/bash -c "dokku nginx:set --global $prop"
   assert_success
@@ -62,6 +64,9 @@ assert_nginx_property_set_get() {
   run /bin/bash -c "dokku nginx:report $TEST_APP --format json | jq -r '.\"global-$prop\"'"
   assert_success
   assert_output ""
+
+  run /bin/bash -c "dokku nginx:set --global $prop '$original_global_value'"
+  assert_success
 }
 
 @test "(nginx:report) timeout properties raw/global/computed" {

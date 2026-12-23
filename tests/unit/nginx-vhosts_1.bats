@@ -57,6 +57,43 @@ teardown() {
   assert_output_contains "Invalid flag passed"
 }
 
+@test "(nginx:set) bind addresses accept comma-separated lists" {
+  run create_app
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku nginx:set $TEST_APP bind-address-ipv4 127.0.0.1,10.0.0.2"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku nginx:report $TEST_APP --nginx-bind-address-ipv4"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "127.0.0.1,10.0.0.2"
+
+  run /bin/bash -c "dokku nginx:set $TEST_APP bind-address-ipv6 ::1,fd00::2"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku nginx:set $TEST_APP bind-address-ipv4 127.0.0.1,localhost"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "dokku nginx:set $TEST_APP bind-address-ipv4 '127.0.0.1, 10.0.0.2'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "dokku nginx:report $TEST_APP --nginx-bind-address-ipv4"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "127.0.0.1,10.0.0.2"
+}
+
 @test "(nginx:report) --format json" {
   run create_app
   echo "output: $output"

@@ -48,13 +48,18 @@ func ValidateNginxPropertyValue(key string, value string) error {
 	case "proxy-http-version":
 		return nginxOneOfPropertyValue(key, value, []string{"1.0", "1.1", "2"})
 	case "bind-address-ipv4":
-		if ip := net.ParseIP(value); ip == nil || ip.To4() == nil {
-			return fmt.Errorf("Invalid value for %s: must be an IPv4 address", key)
+		for _, address := range strings.Split(value, ",") {
+			if ip := net.ParseIP(address); ip == nil || ip.To4() == nil {
+				return fmt.Errorf("Invalid value for %s: must be an IPv4 address or a comma-separated list of IPv4 addresses", key)
+			}
 		}
 		return nil
 	case "bind-address-ipv6":
-		if ip := net.ParseIP(strings.TrimSuffix(strings.TrimPrefix(value, "["), "]")); ip == nil || ip.To4() != nil {
-			return fmt.Errorf("Invalid value for %s: must be an IPv6 address", key)
+		for _, address := range strings.Split(value, ",") {
+			address = strings.TrimSuffix(strings.TrimPrefix(address, "["), "]")
+			if ip := net.ParseIP(address); ip == nil || ip.To4() != nil {
+				return fmt.Errorf("Invalid value for %s: must be an IPv6 address or a comma-separated list of IPv6 addresses", key)
+			}
 		}
 		return nil
 	case "nginx-conf-sigil-path":
