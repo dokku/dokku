@@ -21,11 +21,13 @@ func ReportSingleApp(appName string, format string, infoFlag string) error {
 		"--haproxy-computed-letsencrypt-email":  reportComputedLetsencryptEmail,
 		"--haproxy-computed-letsencrypt-server": reportComputedLetsencryptServer,
 		"--haproxy-computed-log-level":          reportComputedLogLevel,
+		"--haproxy-computed-publish-addresses":  reportComputedPublishAddresses,
 		"--haproxy-computed-refresh-conf":       reportComputedRefreshConf,
 		"--haproxy-global-image":                reportGlobalImage,
 		"--haproxy-global-letsencrypt-email":    reportGlobalLetsencryptEmail,
 		"--haproxy-global-letsencrypt-server":   reportGlobalLetsencryptServer,
 		"--haproxy-global-log-level":            reportGlobalLogLevel,
+		"--haproxy-global-publish-addresses":    reportGlobalPublishAddresses,
 		"--haproxy-global-refresh-conf":         reportGlobalRefreshConf,
 	}
 
@@ -127,4 +129,12 @@ func dockerfileFromImage(pluginName string) string {
 	}
 
 	return ""
+}
+
+func reportGlobalPublishAddresses(appName string) string {
+	return common.PropertyGet("haproxy", "--global", "publish-addresses")
+}
+
+func reportComputedPublishAddresses(appName string) string {
+	return reportGlobalPublishAddresses(appName)
 }

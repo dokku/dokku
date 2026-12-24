@@ -12,6 +12,9 @@ setup() {
 }
 
 teardown() {
+  if [[ -n "${RESTORE_PUBLISH_ADDRESSES+x}" ]]; then
+    dokku openresty:set --global publish-addresses "$RESTORE_PUBLISH_ADDRESSES" >/dev/null || true
+  fi
   dokku openresty:set --global log-level >/dev/null 2>&1 || true
   for key in bind-address-ipv6 keepalive-timeout client-body-timeout client-header-timeout client-max-body-size; do
     dokku openresty:set --global "$key" >/dev/null || true
@@ -1263,4 +1266,76 @@ setup_openresty_readiness_healthcheck_headers() {
 
   convert_to_dockerfile "$APP" "$APP_REPO_DIR"
   jq '.healthchecks.web[0].httpHeaders = [{"name": "X-Check", "value": "dokku"}, {"name": "Host", "value": "check.dokku.me"}]' "$APP_REPO_DIR/app-readiness.json" >"$APP_REPO_DIR/app.json"
+}
+
+@test "(openresty:set) --global publish-addresses" {
+  RESTORE_PUBLISH_ADDRESSES="$(dokku openresty:report --global --openresty-global-publish-addresses)"
+
+  run /bin/bash -c "dokku openresty:set --global publish-addresses 127.0.0.1,::1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku openresty:report --global --openresty-global-publish-addresses"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "127.0.0.1,::1"
+
+  run /bin/bash -c "dokku openresty:report --global --openresty-computed-publish-addresses"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "127.0.0.1,::1"
+
+  run /bin/bash -c "dokku openresty:show-config | grep -cxE ' *- \"(127\\.0\\.0\\.1|\\[::1\\]):80:80\"'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "2"
+
+  run /bin/bash -c "dokku openresty:set --global publish-addresses 127.0.0.1,localhost"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "dokku openresty:set --global publish-addresses '127.0.0.1, ::1'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "dokku openresty:set $TEST_APP publish-addresses 127.0.0.1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "dokku openresty:report --global --openresty-global-publish-addresses"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "127.0.0.1,::1"
+
+  run /bin/bash -c "dokku openresty:set --global publish-addresses"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku openresty:show-config | grep -cxE ' *- \"80:80\"'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "1"
+}
+
+@test "(openresty:set) bind addresses only accept a single address" {
+  run /bin/bash -c "dokku openresty:set $TEST_APP bind-address-ipv4 127.0.0.1,10.0.0.2"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "only accepts a single address"
+
+  run /bin/bash -c "dokku openresty:set $TEST_APP bind-address-ipv4 127.0.0.1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku openresty:set $TEST_APP bind-address-ipv4"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
 }

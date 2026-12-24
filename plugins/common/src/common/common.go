@@ -147,6 +147,8 @@ func main() {
 		if err == nil && *logRoot != "" && (flag.Arg(1) == "access-log-path" || flag.Arg(1) == "error-log-path") {
 			err = common.ValidateNginxLogPath(flag.Arg(1), flag.Arg(2), *logRoot)
 		}
+	case "validate-ip-list":
+		err = common.ValidateIPList(flag.Arg(1))
 	case "verify-app-name":
 		appName := flag.Arg(1)
 		err = common.VerifyAppName(appName)

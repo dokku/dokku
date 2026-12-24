@@ -233,10 +233,8 @@ The shipped file looks like:
 
 ```nginx
 server {
-    listen      80 default_server;
-    listen      [::]:80 default_server;
-    listen      443 ssl default_server;
-    listen      [::]:443 ssl default_server;
+    include     /var/lib/dokku/data/nginx-vhosts/default-vhost/listen-http.conf;
+    include     /var/lib/dokku/data/nginx-vhosts/default-vhost/listen-https.conf;
 
     server_name _;
     access_log  off;
@@ -246,14 +244,22 @@ server {
 }
 ```
 
+Dokku renders the included `listen-http.conf` and `listen-https.conf` files from the global `bind-address-ipv4` and `bind-address-ipv6` properties, with one `listen ... default_server` directive per address. With the properties unset, they contain:
+
+```nginx
+listen      [::]:80 default_server;
+listen      80 default_server;
+```
+
+and the same for port 443 with `ssl`. The files are rewritten when a plugin install runs and whenever an app's nginx config is built, so after changing a global bind address follow the steps in [binding to specific addresses](#binding-to-specific-addresses). Do not edit them by hand.
+
 The `00-` prefix forces nginx to load this file before `/etc/nginx/conf.d/dokku.conf`, so its `default_server` markers establish the default for each port before any per-app server blocks are loaded.
 
 On systems running nginx older than 1.19.4 (e.g., Debian Bullseye, which ships nginx 1.18.0), `ssl_reject_handshake` is not available. The postinst detects this and installs an HTTP-only variant instead:
 
 ```nginx
 server {
-    listen      80 default_server;
-    listen      [::]:80 default_server;
+    include     /var/lib/dokku/data/nginx-vhosts/default-vhost/listen-http.conf;
 
     server_name _;
     access_log  off;
@@ -319,6 +325,8 @@ Existing dokku installs upgraded from earlier versions do not get the catch-all 
 cp /var/lib/dokku/core-plugins/available/nginx-vhosts/templates/default-site.conf /etc/nginx/conf.d/00-default-vhost.conf
 dokku nginx:reload
 ```
+
+Catch-all files installed before 0.39.0 hardcode their `listen` directives and ignore the global bind addresses. Copy the shipped template over them in the same way to have the default site follow the bind addresses.
 
 If the upstream nginx default vhost is also active, disable it first (e.g. `mv /etc/nginx/sites-enabled/default{,.disabled}`) to avoid a duplicate-default-server error.
 
@@ -512,7 +520,7 @@ Values are validated when they are set:
 - `proxy-buffering`, `underscore-in-headers` and `x-forwarded-ssl` take `on` or `off`.
 - `allow-scripting`, `disable-custom-config`, `hsts`, `hsts-include-subdomains`, `hsts-preload`, `http2` and `http3` take `true` or `false`.
 - `proxy-http-version` takes `1.0`, `1.1` or `2`.
-- `bind-address-ipv4` and `bind-address-ipv6` take an IPv4 or IPv6 address.
+- `bind-address-ipv4` and `bind-address-ipv6` take an IPv4 or IPv6 address, or a comma-separated list of them with no spaces, such as `127.0.0.1,10.0.0.2`.
 - `nginx-conf-sigil-path` takes a relative path within the app, and `nginx-service-command` takes an absolute path.
 - Any other value may not contain semicolons, braces, quotes, backslashes or newlines.
 
@@ -523,8 +531,8 @@ An empty value always unsets the property. When an app uses the `k3s` scheduler,
 | access-log-format         | empty string                          | string  | Name of custom log format to use (log format must be specified elsewhere)           |
 | access-log-path           | `${NGINX_LOG_ROOT}/${APP}-access.log` | string  | Log path for nginx access logs (set to `off` to disable)                            |
 | allow-scripting           | `false`                               | boolean | Allows Lua and njs handlers in an app-supplied `nginx.conf.sigil`                   |
-| bind-address-ipv4         | `0.0.0.0`                             | string  | Default IPv4 address to bind to                                                     |
-| bind-address-ipv6         | `[::]`                                | string  | Default IPv6 address to bind to                                                     |
+| bind-address-ipv4         | `0.0.0.0`                             | string  | Default IPv4 address, or comma-separated list of addresses, to bind to              |
+| bind-address-ipv6         | `[::]`                                | string  | Default IPv6 address, or comma-separated list of addresses, to bind to              |
 | client-max-body-size      | `1m`                                  | string  | Size (with units) of client request body (usually modified for file uploads)        |
 | client-body-timeout       | `60s`                                 | string  | Timeout (with units) for reading the client request body                            |
 | client-header-timeout     | `60s`                                 | string  | Timeout (with units) for reading the client request headers                         |
@@ -567,6 +575,27 @@ Properties:
 - `bind-address-ipv6`
 
 This is useful in cases where the proxying should be internal to a network or if there are multiple network interfaces that should respond with different content.
+
+Each property takes a single address or a comma-separated list of addresses. nginx renders one `listen` directive per address:
+
+```shell
+dokku nginx:set --global bind-address-ipv4 127.0.0.1,10.0.0.2
+dokku proxy:build-config --all
+```
+
+A changed value applies to an app the next time its nginx config is built. The global values also control the listen directives of the [default site](#default-site).
+
+nginx cannot move between a wildcard bind and specific addresses on a reload, as the reload fails to bind the new addresses while the old sockets are still open. After setting or unsetting a bind address on a running server, rebuild the configs and then stop and start nginx:
+
+```shell
+dokku proxy:build-config --all
+dokku nginx:stop
+dokku nginx:start
+```
+
+Binding to specific addresses avoids conflicts with other services on the host that listen on the same port on a single address. Linux refuses a wildcard bind such as `0.0.0.0:443` while another process listens on, for example, `127.0.0.2:443`, but binding `127.0.0.1:443` or `10.0.0.2:443` succeeds.
+
+A custom `nginx.conf.sigil` that uses `NGINX_BIND_ADDRESS_IP4` or `NGINX_BIND_ADDRESS_IP6` must range over the comma-separated value for a list to work. See the [nginx.conf.sigil reference](/docs/appendices/file-formats/nginx-conf-sigil.md) for the pattern the bundled template uses.
 
 #### HSTS Header
 
@@ -791,8 +820,8 @@ All nginx-vhosts properties are settable at both the app and global scope.
 | `access-log-format` | app + global | none | `--nginx-access-log-format`, `--nginx-global-access-log-format`, `--nginx-computed-access-log-format` | Custom nginx `log_format` directive used for the access log |
 | `access-log-path` | app + global | _`{nginx-log-root}/{app}-access.log`_ | `--nginx-access-log-path`, `--nginx-global-access-log-path`, `--nginx-computed-access-log-path` | Path inside the nginx container where access logs are written |
 | `allow-scripting` | app + global | `false` | `--nginx-allow-scripting`, `--nginx-global-allow-scripting`, `--nginx-computed-allow-scripting` | When `true`, allows Lua and njs handlers in an app-supplied `nginx.conf.sigil` |
-| `bind-address-ipv4` | app + global | none | `--nginx-bind-address-ipv4`, `--nginx-global-bind-address-ipv4`, `--nginx-computed-bind-address-ipv4` | IPv4 address the nginx server block binds to |
-| `bind-address-ipv6` | app + global | `::` | `--nginx-bind-address-ipv6`, `--nginx-global-bind-address-ipv6`, `--nginx-computed-bind-address-ipv6` | IPv6 address the nginx server block binds to |
+| `bind-address-ipv4` | app + global | none | `--nginx-bind-address-ipv4`, `--nginx-global-bind-address-ipv4`, `--nginx-computed-bind-address-ipv4` | IPv4 address, or comma-separated list of addresses, the nginx server block binds to |
+| `bind-address-ipv6` | app + global | `::` | `--nginx-bind-address-ipv6`, `--nginx-global-bind-address-ipv6`, `--nginx-computed-bind-address-ipv6` | IPv6 address, or comma-separated list of addresses, the nginx server block binds to |
 | `client-body-timeout` | app + global | `60s` | `--nginx-client-body-timeout`, `--nginx-global-client-body-timeout`, `--nginx-computed-client-body-timeout` | Time allowed to read the request body from the client |
 | `client-header-timeout` | app + global | `60s` | `--nginx-client-header-timeout`, `--nginx-global-client-header-timeout`, `--nginx-computed-client-header-timeout` | Time allowed to read the request header from the client |
 | `client-max-body-size` | app + global | `1m` | `--nginx-client-max-body-size`, `--nginx-global-client-max-body-size`, `--nginx-computed-client-max-body-size` | Maximum allowed request body size |

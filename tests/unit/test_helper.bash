@@ -586,6 +586,15 @@ teardown_failing_procfile_lookup_plugin() {
   rm -rf "${PLUGIN_ENABLED_PATH:?}/$FAILING_PROCFILE_LOOKUP_PLUGIN_NAME" "${PLUGIN_AVAILABLE_PATH:?}/$FAILING_PROCFILE_LOOKUP_PLUGIN_NAME"
 }
 
+nginx_bind_address_count() {
+  declare desc="print the number of addresses an app's nginx listen directives bind to for each port"
+  local APP="$1"
+  local ipv4 ipv6
+  ipv4="$(dokku nginx:report "$APP" --nginx-computed-bind-address-ipv4)"
+  ipv6="$(dokku nginx:report "$APP" --nginx-computed-bind-address-ipv6)"
+  echo $(($(tr ',' '\n' <<<"$ipv4" | wc -l) + $(tr ',' '\n' <<<"$ipv6" | wc -l)))
+}
+
 custom_ssl_nginx_template() {
   local APP="$1"
   local APP_REPO_DIR="$2"
@@ -601,15 +610,19 @@ custom_ssl_nginx_template() {
 {{ \$upstream_port := index \$port_map_list 2 }}
 {{ if eq \$scheme "http" }}
 server {
-  listen      [::]:{{ \$listen_port }};
-  listen      {{ \$listen_port }};
+  {{ range \$bind_ip6 := $.NGINX_BIND_ADDRESS_IP6 | split "," }}
+  listen      [{{ \$bind_ip6 }}]:{{ \$listen_port }};{{ end }}
+  {{ range \$bind_ip4 := $.NGINX_BIND_ADDRESS_IP4 | split "," }}
+  listen      {{ if \$bind_ip4 }}{{ \$bind_ip4 }}:{{ end }}{{ \$listen_port }};{{ end }}
   server_name {{ $.NOSSL_SERVER_NAME }} $CUSTOM_TEMPLATE_SSL_DOMAIN;
   return 301 https://\$host:{{ $.PROXY_SSL_PORT }}\$request_uri;
 }
 {{ else if eq \$scheme "https"}}
 server {
-  listen      [::]:{{ $.PROXY_SSL_PORT }} ssl;
-  listen      {{ $.PROXY_SSL_PORT }} ssl;
+  {{ range \$bind_ip6 := $.NGINX_BIND_ADDRESS_IP6 | split "," }}
+  listen      [{{ \$bind_ip6 }}]:{{ $.PROXY_SSL_PORT }} ssl;{{ end }}
+  {{ range \$bind_ip4 := $.NGINX_BIND_ADDRESS_IP4 | split "," }}
+  listen      {{ if \$bind_ip4 }}{{ \$bind_ip4 }}:{{ end }}{{ $.PROXY_SSL_PORT }} ssl;{{ end }}
   {{ if $.SSL_SERVER_NAME }}server_name {{ $.SSL_SERVER_NAME }} $CUSTOM_TEMPLATE_SSL_DOMAIN; {{ end }}
   {{ if $.NOSSL_SERVER_NAME }}server_name {{ $.NOSSL_SERVER_NAME }} $CUSTOM_TEMPLATE_SSL_DOMAIN; {{ end }}
   ssl_certificate     {{ $.APP_SSL_PATH }}/server.crt;
@@ -659,8 +672,10 @@ custom_nginx_template() {
 {{ \$upstream_port := index \$port_map_list 2 }}
 
 server {
-  listen      [::]:{{ \$listen_port }};
-  listen      {{ \$listen_port }};
+  {{ range \$bind_ip6 := $.NGINX_BIND_ADDRESS_IP6 | split "," }}
+  listen      [{{ \$bind_ip6 }}]:{{ \$listen_port }};{{ end }}
+  {{ range \$bind_ip4 := $.NGINX_BIND_ADDRESS_IP4 | split "," }}
+  listen      {{ if \$bind_ip4 }}{{ \$bind_ip4 }}:{{ end }}{{ \$listen_port }};{{ end }}
   server_name {{ $.NOSSL_SERVER_NAME }} customtemplate.${DOKKU_DOMAIN};
 
   location    / {

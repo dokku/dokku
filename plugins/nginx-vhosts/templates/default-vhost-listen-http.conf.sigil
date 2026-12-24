@@ -1,0 +1,6 @@
+# Managed by dokku from the global nginx bind-address-ipv4 and bind-address-ipv6
+# properties. Do not edit: changes are overwritten on the next proxy:build-config.
+{{ range $bind_ip6 := $.NGINX_BIND_ADDRESS_IP6 | split "," }}
+listen      [{{ $bind_ip6 }}]:80 default_server;{{ end }}
+{{ range $bind_ip4 := $.NGINX_BIND_ADDRESS_IP4 | split "," }}
+listen      {{ if $bind_ip4 }}{{ $bind_ip4 }}:{{ end }}80 default_server;{{ end }}

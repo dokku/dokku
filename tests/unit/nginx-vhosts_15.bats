@@ -240,8 +240,10 @@ custom_nginx_template_with_limit_req() {
 {{ \$upstream_port := index \$port_map_list 2 }}
 
 server {
-  listen      [::]:{{ \$listen_port }};
-  listen      {{ \$listen_port }};
+  {{ range \$bind_ip6 := $.NGINX_BIND_ADDRESS_IP6 | split "," }}
+  listen      [{{ \$bind_ip6 }}]:{{ \$listen_port }};{{ end }}
+  {{ range \$bind_ip4 := $.NGINX_BIND_ADDRESS_IP4 | split "," }}
+  listen      {{ if \$bind_ip4 }}{{ \$bind_ip4 }}:{{ end }}{{ \$listen_port }};{{ end }}
   server_name {{ $.NOSSL_SERVER_NAME }} customtemplate.${DOKKU_DOMAIN};
 
   location    / {

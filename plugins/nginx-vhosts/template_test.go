@@ -404,6 +404,25 @@ func TestTemplate_BindAddressIPv4(t *testing.T) {
 	mustNotContain(t, out2, ":80;\n  listen      :80;")
 }
 
+func TestTemplate_BindAddressLists(t *testing.T) {
+	v := defaultVars()
+	v["NGINX_BIND_ADDRESS_IP4"] = "127.0.0.1,10.0.0.2"
+	v["NGINX_BIND_ADDRESS_IP6"] = "::1,fd00::2"
+	out := renderTemplate(t, v)
+	mustContain(t, out, "listen      127.0.0.1:80;")
+	mustContain(t, out, "listen      10.0.0.2:80;")
+	mustContain(t, out, "listen      [::1]:80;")
+	mustContain(t, out, "listen      [fd00::2]:80;")
+	mustNotContain(t, out, "listen      80;")
+	mustNotContain(t, out, "127.0.0.1,10.0.0.2")
+
+	v2 := http3Vars("https:443:5000")
+	v2["NGINX_BIND_ADDRESS_IP4"] = "127.0.0.1,10.0.0.2"
+	out2 := renderTemplate(t, v2)
+	mustContain(t, out2, "listen      127.0.0.1:443 quic;")
+	mustContain(t, out2, "listen      10.0.0.2:443 quic;")
+}
+
 func TestTemplate_UpstreamBlock(t *testing.T) {
 	v := defaultVars()
 	v["PROXY_PORT_MAP"] = "http:80:5000 http:8080:5001"

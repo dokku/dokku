@@ -57,6 +57,7 @@ func openrestyProps() []openrestyProp {
 		{"proxy-buffer-size", true, staticDefault(fmt.Sprintf("%dk", pageSize))},
 		{"proxy-buffering", true, staticDefault("on")},
 		{"proxy-buffers", true, staticDefault(fmt.Sprintf("8 %dk", pageSize))},
+		{"publish-addresses", false, staticDefault("")},
 		{"proxy-busy-buffers-size", true, staticDefault(fmt.Sprintf("%dk", pageSize*2))},
 		{"proxy-connect-timeout", true, staticDefault("60s")},
 		{"proxy-read-timeout", true, staticDefault("60s")},

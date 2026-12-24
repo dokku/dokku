@@ -10,25 +10,35 @@
 server {
   {{ if $is_ssl }}
   {{ if ne $.HTTP2_ENABLED "true" }}
-  listen      [{{ $.NGINX_BIND_ADDRESS_IP6 }}]:{{ $listen_port }} ssl;
-  listen      {{ if $.NGINX_BIND_ADDRESS_IP4 }}{{ $.NGINX_BIND_ADDRESS_IP4 }}:{{end}}{{ $listen_port }} ssl;
+  {{ range $bind_ip6 := $.NGINX_BIND_ADDRESS_IP6 | split "," }}
+  listen      [{{ $bind_ip6 }}]:{{ $listen_port }} ssl;{{ end }}
+  {{ range $bind_ip4 := $.NGINX_BIND_ADDRESS_IP4 | split "," }}
+  listen      {{ if $bind_ip4 }}{{ $bind_ip4 }}:{{ end }}{{ $listen_port }} ssl;{{ end }}
   {{ else if eq $.HTTP2_DIRECTIVE_SUPPORTED "true" }}
-  listen      [{{ $.NGINX_BIND_ADDRESS_IP6 }}]:{{ $listen_port }} ssl;
-  listen      {{ if $.NGINX_BIND_ADDRESS_IP4 }}{{ $.NGINX_BIND_ADDRESS_IP4 }}:{{end}}{{ $listen_port }} ssl;
+  {{ range $bind_ip6 := $.NGINX_BIND_ADDRESS_IP6 | split "," }}
+  listen      [{{ $bind_ip6 }}]:{{ $listen_port }} ssl;{{ end }}
+  {{ range $bind_ip4 := $.NGINX_BIND_ADDRESS_IP4 | split "," }}
+  listen      {{ if $bind_ip4 }}{{ $bind_ip4 }}:{{ end }}{{ $listen_port }} ssl;{{ end }}
   http2 on;
   {{ else }}
-  listen      [{{ $.NGINX_BIND_ADDRESS_IP6 }}]:{{ $listen_port }} ssl http2;
-  listen      {{ if $.NGINX_BIND_ADDRESS_IP4 }}{{ $.NGINX_BIND_ADDRESS_IP4 }}:{{end}}{{ $listen_port }} ssl http2;
+  {{ range $bind_ip6 := $.NGINX_BIND_ADDRESS_IP6 | split "," }}
+  listen      [{{ $bind_ip6 }}]:{{ $listen_port }} ssl http2;{{ end }}
+  {{ range $bind_ip4 := $.NGINX_BIND_ADDRESS_IP4 | split "," }}
+  listen      {{ if $bind_ip4 }}{{ $bind_ip4 }}:{{ end }}{{ $listen_port }} ssl http2;{{ end }}
   {{ end }}
   {{ if and (eq $.HTTP3_ENABLED "true") (eq $.HTTP3_SUPPORTED "true") }}
-  listen      [{{ $.NGINX_BIND_ADDRESS_IP6 }}]:{{ $listen_port }} quic;
-  listen      {{ if $.NGINX_BIND_ADDRESS_IP4 }}{{ $.NGINX_BIND_ADDRESS_IP4 }}:{{end}}{{ $listen_port }} quic;
+  {{ range $bind_ip6 := $.NGINX_BIND_ADDRESS_IP6 | split "," }}
+  listen      [{{ $bind_ip6 }}]:{{ $listen_port }} quic;{{ end }}
+  {{ range $bind_ip4 := $.NGINX_BIND_ADDRESS_IP4 | split "," }}
+  listen      {{ if $bind_ip4 }}{{ $bind_ip4 }}:{{ end }}{{ $listen_port }} quic;{{ end }}
   http3 on;
   add_header Alt-Svc 'h3=":{{ $listen_port }}"; ma=86400' always;
   {{ end }}
   {{ else }}
-  listen      [{{ $.NGINX_BIND_ADDRESS_IP6 }}]:{{ $listen_port }};
-  listen      {{ if $.NGINX_BIND_ADDRESS_IP4 }}{{ $.NGINX_BIND_ADDRESS_IP4 }}:{{end}}{{ $listen_port }};
+  {{ range $bind_ip6 := $.NGINX_BIND_ADDRESS_IP6 | split "," }}
+  listen      [{{ $bind_ip6 }}]:{{ $listen_port }};{{ end }}
+  {{ range $bind_ip4 := $.NGINX_BIND_ADDRESS_IP4 | split "," }}
+  listen      {{ if $bind_ip4 }}{{ $bind_ip4 }}:{{ end }}{{ $listen_port }};{{ end }}
   {{ end }}
   {{ if and $is_ssl $.SSL_SERVER_NAME }}server_name {{ $.SSL_SERVER_NAME }}; {{ end }}
   {{ if $.NOSSL_SERVER_NAME }}server_name {{ $.NOSSL_SERVER_NAME }}; {{ end }}
@@ -169,19 +179,27 @@ server {
 server {
   {{ if $is_ssl }}
   {{ if ne $.HTTP2_ENABLED "true" }}
-  listen      [{{ $.NGINX_BIND_ADDRESS_IP6 }}]:{{ $listen_port }} ssl;
-  listen      {{ if $.NGINX_BIND_ADDRESS_IP4 }}{{ $.NGINX_BIND_ADDRESS_IP4 }}:{{end}}{{ $listen_port }} ssl;
+  {{ range $bind_ip6 := $.NGINX_BIND_ADDRESS_IP6 | split "," }}
+  listen      [{{ $bind_ip6 }}]:{{ $listen_port }} ssl;{{ end }}
+  {{ range $bind_ip4 := $.NGINX_BIND_ADDRESS_IP4 | split "," }}
+  listen      {{ if $bind_ip4 }}{{ $bind_ip4 }}:{{ end }}{{ $listen_port }} ssl;{{ end }}
   {{ else if eq $.HTTP2_DIRECTIVE_SUPPORTED "true" }}
-  listen      [{{ $.NGINX_BIND_ADDRESS_IP6 }}]:{{ $listen_port }} ssl;
-  listen      {{ if $.NGINX_BIND_ADDRESS_IP4 }}{{ $.NGINX_BIND_ADDRESS_IP4 }}:{{end}}{{ $listen_port }} ssl;
+  {{ range $bind_ip6 := $.NGINX_BIND_ADDRESS_IP6 | split "," }}
+  listen      [{{ $bind_ip6 }}]:{{ $listen_port }} ssl;{{ end }}
+  {{ range $bind_ip4 := $.NGINX_BIND_ADDRESS_IP4 | split "," }}
+  listen      {{ if $bind_ip4 }}{{ $bind_ip4 }}:{{ end }}{{ $listen_port }} ssl;{{ end }}
   http2 on;
   {{ else }}
-  listen      [{{ $.NGINX_BIND_ADDRESS_IP6 }}]:{{ $listen_port }} ssl http2;
-  listen      {{ if $.NGINX_BIND_ADDRESS_IP4 }}{{ $.NGINX_BIND_ADDRESS_IP4 }}:{{end}}{{ $listen_port }} ssl http2;
+  {{ range $bind_ip6 := $.NGINX_BIND_ADDRESS_IP6 | split "," }}
+  listen      [{{ $bind_ip6 }}]:{{ $listen_port }} ssl http2;{{ end }}
+  {{ range $bind_ip4 := $.NGINX_BIND_ADDRESS_IP4 | split "," }}
+  listen      {{ if $bind_ip4 }}{{ $bind_ip4 }}:{{ end }}{{ $listen_port }} ssl http2;{{ end }}
   {{ end }}
   {{ else }}
-  listen      [{{ $.NGINX_BIND_ADDRESS_IP6 }}]:{{ $listen_port }};
-  listen      {{ if $.NGINX_BIND_ADDRESS_IP4 }}{{ $.NGINX_BIND_ADDRESS_IP4 }}:{{end}}{{ $listen_port }};
+  {{ range $bind_ip6 := $.NGINX_BIND_ADDRESS_IP6 | split "," }}
+  listen      [{{ $bind_ip6 }}]:{{ $listen_port }};{{ end }}
+  {{ range $bind_ip4 := $.NGINX_BIND_ADDRESS_IP4 | split "," }}
+  listen      {{ if $bind_ip4 }}{{ $bind_ip4 }}:{{ end }}{{ $listen_port }};{{ end }}
   {{ end }}
   server_name {{ $redirect_source }};
   access_log  {{ $.NGINX_ACCESS_LOG_PATH }}{{ if and ($.NGINX_ACCESS_LOG_FORMAT) (ne $.NGINX_ACCESS_LOG_PATH "off") }} {{ $.NGINX_ACCESS_LOG_FORMAT }}{{ end }};
@@ -207,12 +225,16 @@ server {
 {{ $is_ssl := eq $scheme "grpcs" }}
 server {
   {{ if eq $.HTTP2_DIRECTIVE_SUPPORTED "true" }}
-  listen      [{{ $.NGINX_BIND_ADDRESS_IP6 }}]:{{ $listen_port }}{{ if $is_ssl }} ssl{{ end }};
-  listen      {{ if $.NGINX_BIND_ADDRESS_IP4 }}{{ $.NGINX_BIND_ADDRESS_IP4 }}:{{end}}{{ $listen_port }}{{ if $is_ssl }} ssl{{ end }};
+  {{ range $bind_ip6 := $.NGINX_BIND_ADDRESS_IP6 | split "," }}
+  listen      [{{ $bind_ip6 }}]:{{ $listen_port }}{{ if $is_ssl }} ssl{{ end }};{{ end }}
+  {{ range $bind_ip4 := $.NGINX_BIND_ADDRESS_IP4 | split "," }}
+  listen      {{ if $bind_ip4 }}{{ $bind_ip4 }}:{{ end }}{{ $listen_port }}{{ if $is_ssl }} ssl{{ end }};{{ end }}
   http2 on;
   {{ else }}
-  listen      [{{ $.NGINX_BIND_ADDRESS_IP6 }}]:{{ $listen_port }}{{ if $is_ssl }} ssl{{ end }} http2;
-  listen      {{ if $.NGINX_BIND_ADDRESS_IP4 }}{{ $.NGINX_BIND_ADDRESS_IP4 }}:{{end}}{{ $listen_port }}{{ if $is_ssl }} ssl{{ end }} http2;
+  {{ range $bind_ip6 := $.NGINX_BIND_ADDRESS_IP6 | split "," }}
+  listen      [{{ $bind_ip6 }}]:{{ $listen_port }}{{ if $is_ssl }} ssl{{ end }} http2;{{ end }}
+  {{ range $bind_ip4 := $.NGINX_BIND_ADDRESS_IP4 | split "," }}
+  listen      {{ if $bind_ip4 }}{{ $bind_ip4 }}:{{ end }}{{ $listen_port }}{{ if $is_ssl }} ssl{{ end }} http2;{{ end }}
   {{ end }}
   {{ if $.NOSSL_SERVER_NAME }}server_name {{ $.NOSSL_SERVER_NAME }}; {{ end }}
   access_log  {{ $.NGINX_ACCESS_LOG_PATH }}{{ if and ($.NGINX_ACCESS_LOG_FORMAT) (ne $.NGINX_ACCESS_LOG_PATH "off") }} {{ $.NGINX_ACCESS_LOG_FORMAT }}{{ end }};

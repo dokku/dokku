@@ -47,7 +47,7 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output_contains "quic;" 2
+  assert_output_contains "quic;" "$(nginx_bind_address_count "$TEST_APP")"
   assert_output_contains "http3 on;"
   assert_output_contains "add_header Alt-Svc 'h3=\":443\"; ma=86400' always;"
   assert_output_contains "reuseport" 0
@@ -56,7 +56,7 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output "2"
+  assert_output "$(nginx_bind_address_count "$TEST_APP")"
 
   run /bin/bash -c "nginx -t"
   echo "output: $output"
@@ -124,13 +124,13 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output_contains "quic;" 2
+  assert_output_contains "quic;" "$(nginx_bind_address_count "$SECOND_APP")"
 
   run /bin/bash -c "grep -c 'quic reuseport;' $HTTP3_LISTENERS_FILE"
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output "2"
+  assert_output "$(nginx_bind_address_count "$SECOND_APP")"
 
   run /bin/bash -c "grep -h 'reuseport' $DOKKU_ROOT/*/nginx.conf"
   echo "output: $output"
@@ -151,7 +151,7 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output "2"
+  assert_output "$(nginx_bind_address_count "$SECOND_APP")"
 
   run /bin/bash -c "dokku nginx:set $SECOND_APP http3 false"
   echo "output: $output"
@@ -196,7 +196,7 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output_contains "quic;" 2
+  assert_output_contains "quic;" "$(nginx_bind_address_count "$TEST_APP")"
 
   run /bin/bash -c "dokku nginx:set $TEST_APP http3 false"
   echo "output: $output"

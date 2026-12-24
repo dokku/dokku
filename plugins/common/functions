@@ -1422,3 +1422,20 @@ fn-registry-docker-config-dir() {
     echo "$config_dir"
   fi
 }
+
+fn-format-publish-addresses() {
+  declare desc="formats a comma-separated address list as docker port publish host addresses, wrapping IPv6 addresses in square brackets"
+  declare ADDRESSES="$1"
+  local address formatted=() addresses=()
+
+  IFS="," read -r -a addresses <<<"$ADDRESSES"
+  for address in "${addresses[@]}"; do
+    if [[ "$address" == *:* ]] && [[ "$address" != \[* ]]; then
+      address="[$address]"
+    fi
+    formatted+=("$address")
+  done
+
+  local IFS=","
+  echo "${formatted[*]}"
+}

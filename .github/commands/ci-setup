@@ -41,6 +41,22 @@ verify-dns-resolution() {
   fi
 }
 
+bind-proxies-to-specific-addresses() {
+  declare desc="bind proxies to specific addresses, since a wildcard bind fails while another process on the runner holds the same port on one address"
+  local addresses="127.0.0.1" proxy
+  if [[ "$DOKKU_DOMAIN" == "dokku.me" ]]; then
+    addresses="127.0.0.1,$DOKKU_DOMAIN_IP"
+  fi
+
+  dokku nginx:set --global bind-address-ipv4 "$addresses"
+  for proxy in caddy haproxy openresty traefik; do
+    dokku "$proxy:set" --global publish-addresses "$addresses"
+  done
+  sudo dokku plugin:install
+  dokku nginx:stop
+  dokku nginx:start
+}
+
 disable-unused-apt-sources() {
   declare desc="remove apt sources ci never installs from, so an outage on one cannot fail apt-get update"
   local source_file
@@ -88,6 +104,9 @@ make ci-dependencies
 
 echo "=====> setup tests"
 ./tests/ci/setup.sh
+
+echo "=====> bind proxies to specific addresses"
+bind-proxies-to-specific-addresses
 
 echo "=====> dokku cleanup:skip"
 echo 'export DOKKU_SKIP_CLEANUP=true' | sudo tee /home/dokku/.dokkurc/dokku_skip_cleanup

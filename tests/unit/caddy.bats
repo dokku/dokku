@@ -12,6 +12,9 @@ setup() {
 }
 
 teardown() {
+  if [[ -n "${RESTORE_PUBLISH_ADDRESSES+x}" ]]; then
+    dokku caddy:set --global publish-addresses "$RESTORE_PUBLISH_ADDRESSES" >/dev/null || true
+  fi
   global_teardown
   destroy_app
   dokku caddy:stop
@@ -774,4 +777,83 @@ setup_caddy_readiness_healthcheck_headers() {
 
   convert_to_dockerfile "$APP" "$APP_REPO_DIR"
   jq '.healthchecks.web[0].attempts = 2 | .healthchecks.web[0].httpHeaders = [{"name": "X-Check", "value": "dokku check"}]' "$APP_REPO_DIR/app-readiness.json" >"$APP_REPO_DIR/app.json"
+}
+
+@test "(caddy:set) --global publish-addresses" {
+  RESTORE_PUBLISH_ADDRESSES="$(dokku caddy:report --global --caddy-global-publish-addresses)"
+
+  run /bin/bash -c "dokku caddy:set --global publish-addresses 127.0.0.1,::1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku caddy:report --global --caddy-global-publish-addresses"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "127.0.0.1,::1"
+
+  run /bin/bash -c "dokku caddy:report --global --caddy-computed-publish-addresses"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "127.0.0.1,::1"
+
+  run /bin/bash -c "dokku caddy:show-config | grep -cxE ' *- \"(127\\.0\\.0\\.1|\\[::1\\]):80:80\"'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "2"
+
+  run /bin/bash -c "dokku caddy:set --global publish-addresses 127.0.0.1,localhost"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "dokku caddy:set --global publish-addresses '127.0.0.1, ::1'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "dokku caddy:set $TEST_APP publish-addresses 127.0.0.1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "dokku caddy:report --global --caddy-global-publish-addresses"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "127.0.0.1,::1"
+
+  run /bin/bash -c "dokku caddy:set --global publish-addresses"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku caddy:show-config | grep -cxE ' *- \"80:80\"'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "1"
+}
+
+@test "(caddy) publish-addresses binds the published ports" {
+  RESTORE_PUBLISH_ADDRESSES="$(dokku caddy:report --global --caddy-global-publish-addresses)"
+
+  run /bin/bash -c "dokku caddy:set --global publish-addresses 127.0.0.1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku caddy:stop"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku caddy:start"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "docker port caddy-caddy-1 80"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "127.0.0.1:80"
 }

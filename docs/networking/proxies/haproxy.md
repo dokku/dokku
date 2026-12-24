@@ -123,6 +123,24 @@ dokku haproxy:set --global refresh-conf 5
 
 The `refresh-conf` property is global-only and cannot be set on a per-app basis. Setting an empty value will reset it to the default. After modifying, the Haproxy container will need to be restarted.
 
+### Binding the Haproxy ports to specific addresses
+
+By default, the Haproxy container publishes port `80`, and port `443` when letsencrypt is enabled, on every host address. To publish them on specific host addresses only, set the `publish-addresses` property with the `--global` flag to an IP address or a comma-separated list of IP addresses with no spaces:
+
+```shell
+dokku haproxy:set --global publish-addresses 127.0.0.1,10.0.0.2
+```
+
+This avoids conflicts with other services on the host that listen on the same port on a single address. Linux refuses a wildcard bind such as `0.0.0.0:443` while another process listens on, for example, `127.0.0.2:443`, but publishing on `127.0.0.1:443` or `10.0.0.2:443` succeeds. IPv6 addresses are supported.
+
+Unset the property to publish on every host address again:
+
+```shell
+dokku haproxy:set --global publish-addresses
+```
+
+After modifying, the Haproxy container will need to be restarted.
+
 ### Domain redirects
 
 > [!IMPORTANT]
@@ -222,11 +240,13 @@ dokku haproxy:report
        Haproxy computed letsencrypt email:
        Haproxy computed letsencrypt server: https://acme-v02.api.letsencrypt.org/directory
        Haproxy computed log level:       ERROR
+       Haproxy computed publish addresses:
        Haproxy computed refresh conf:    10
        Haproxy global image:
        Haproxy global letsencrypt email:
        Haproxy global letsencrypt server:
        Haproxy global log level:
+       Haproxy global publish addresses:
        Haproxy global refresh conf:
 ```
 
@@ -244,11 +264,13 @@ dokku haproxy:report node-js-app
        Haproxy computed letsencrypt email:
        Haproxy computed letsencrypt server: https://acme-v02.api.letsencrypt.org/directory
        Haproxy computed log level:       ERROR
+       Haproxy computed publish addresses:
        Haproxy computed refresh conf:    10
        Haproxy global image:
        Haproxy global letsencrypt email:
        Haproxy global letsencrypt server:
        Haproxy global log level:
+       Haproxy global publish addresses:
        Haproxy global refresh conf:
 ```
 
@@ -270,6 +292,7 @@ All haproxy properties are global only. Set with `haproxy:set --global <property
 | `letsencrypt-email` | global only | none | `--haproxy-global-letsencrypt-email`, `--haproxy-computed-letsencrypt-email` | Contact email enabling letsencrypt; empty disables https issuance |
 | `letsencrypt-server` | global only | `https://acme-v02.api.letsencrypt.org/directory` | `--haproxy-global-letsencrypt-server`, `--haproxy-computed-letsencrypt-server` | ACME directory used when requesting certificates |
 | `log-level` | global only | `ERROR` | `--haproxy-global-log-level`, `--haproxy-computed-log-level` | Haproxy log level |
+| `publish-addresses` | global only | none | `--haproxy-global-publish-addresses`, `--haproxy-computed-publish-addresses` | Comma-separated host IP addresses the Haproxy container's ports are published on; empty publishes on every host address |
 | `refresh-conf` | global only | `10` | `--haproxy-global-refresh-conf`, `--haproxy-computed-refresh-conf` | Seconds between Haproxy polls of the Docker API for label changes |
 
 ### Internal properties

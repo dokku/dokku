@@ -293,8 +293,10 @@ allowed_serve_paths_callback() {
 
   cat >"$APP_REPO_DIR/nginx.conf.sigil" <<'EOF'
 server {
-  listen [::]:{{ $.PROXY_PORT }};
-  listen {{ $.PROXY_PORT }};
+  {{ range $bind_ip6 := $.NGINX_BIND_ADDRESS_IP6 | split "," }}
+  listen [{{ $bind_ip6 }}]:{{ $.PROXY_PORT }};{{ end }}
+  {{ range $bind_ip4 := $.NGINX_BIND_ADDRESS_IP4 | split "," }}
+  listen {{ if $bind_ip4 }}{{ $bind_ip4 }}:{{ end }}{{ $.PROXY_PORT }};{{ end }}
   server_name {{ $.NOSSL_SERVER_NAME }};
   location /static/ {
     alias {{ $.DOKKU_LIB_ROOT }}/data/storage/{{ $.APP }}-static/;

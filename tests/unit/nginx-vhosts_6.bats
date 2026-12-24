@@ -192,7 +192,7 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output_contains "ssl;" 2
+  assert_output_contains "ssl;" "$(nginx_bind_address_count "$TEST_APP")"
   assert_output_contains "http2" 0
 
   run /bin/bash -c "dokku nginx:set $TEST_APP http2"
@@ -279,7 +279,7 @@ teardown() {
   echo "status: $status"
   assert_success
   if nginx_supports_http3; then
-    assert_output_contains "quic;" 2
+    assert_output_contains "quic;" "$(nginx_bind_address_count "$TEST_APP")"
   else
     assert_output_contains "quic" 0
     assert_output_contains "Alt-Svc" 0
@@ -292,7 +292,7 @@ teardown() {
   echo "status: $status"
   assert_success
 
-  run /bin/bash -c "dokku nginx:set $TEST_APP bind-address-ipv4 127.0.0.1"
+  run /bin/bash -c "dokku nginx:set $TEST_APP bind-address-ipv4 127.0.0.3"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -311,7 +311,7 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_output_contains "[::1]:80;"
-  assert_output_contains "127.0.0.1:80;"
+  assert_output_contains "127.0.0.3:80;"
 
   run /bin/bash -c "dokku nginx:set $TEST_APP bind-address-ipv4"
   echo "output: $output"
@@ -332,7 +332,7 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_output_contains "[::1]:80;" 0
-  assert_output_contains "127.0.0.1:80;" 0
+  assert_output_contains "127.0.0.3:80;" 0
 }
 
 @test "(nginx-vhosts) nginx:validate-config" {

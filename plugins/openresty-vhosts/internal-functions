@@ -299,6 +299,9 @@ fn-openresty-validate-properties() {
     for key in "${APP_KEYS[@]}"; do
       value="$(fn-plugin-property-get "openresty" "$scope" "$key" "")"
       [[ -z "$value" ]] && continue
+      if [[ "$key" == bind-address-ipv* ]] && [[ "$value" == *,* ]]; then
+        dokku_log_fail "Invalid openresty ${key} value for ${scope}: only a single address is supported. Update it with: dokku openresty:set ${scope} ${key} <value>"
+      fi
       if ! "$PLUGIN_CORE_AVAILABLE_PATH/common/common" validate-nginx-property --log-root "$(fn-openresty-log-root)" -- "$key" "$value"; then
         dokku_log_fail "Invalid openresty ${key} value for ${scope}. Update it with: dokku openresty:set ${scope} ${key} <value>"
       fi
@@ -782,6 +785,7 @@ fn-openresty-template-compose-file() {
   fi
 
   local SIGIL_PARAMS=(OPENRESTY_DATA_DIR="${DOKKU_LIB_ROOT}/data/openresty-vhosts/.docker-letsencrypt"
+    OPENRESTY_PUBLISH_ADDRESSES="$(fn-format-publish-addresses "$(fn-openresty-global-publish-addresses)")"
     OPENRESTY_IMAGE="$(fn-openresty-computed-image)"
     OPENRESTY_LETSENCRYPT_EMAIL="$(fn-openresty-computed-letsencrypt-email)"
     OPENRESTY_LETSENCRYPT_SERVER="$(fn-openresty-computed-letsencrypt-server)")
@@ -912,4 +916,9 @@ fn-openresty-computed-x-forwarded-ssl() {
     value="$(fn-plugin-property-get "openresty" "--global" "x-forwarded-ssl" "")"
   fi
   echo "$value"
+}
+
+fn-openresty-global-publish-addresses() {
+  declare desc="get the configured host addresses the openresty ports are published on"
+  fn-plugin-property-get-default "openresty" "--global" "publish-addresses" ""
 }

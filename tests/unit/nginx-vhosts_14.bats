@@ -12,6 +12,7 @@ load test_helper
 NGINX_DEFAULT_VHOST_PATH="/etc/nginx/conf.d/00-default-vhost.conf"
 NGINX_DEFAULT_VHOST_SOURCE_MODERN="/var/lib/dokku/core-plugins/available/nginx-vhosts/templates/default-site.conf"
 NGINX_DEFAULT_VHOST_SOURCE_LEGACY="/var/lib/dokku/core-plugins/available/nginx-vhosts/templates/default-site-legacy.conf"
+NGINX_DEFAULT_VHOST_LISTEN_DIR="/var/lib/dokku/data/nginx-vhosts/default-vhost"
 
 fn-nginx-supports-ssl-reject-handshake() {
   local nginx_version major minor patch
@@ -44,9 +45,12 @@ setup() {
   [[ -f "$DOKKU_ROOT/VHOST" ]] && cp -fp "$DOKKU_ROOT/VHOST" "$DOKKU_ROOT/VHOST.bak"
   [[ -f "$NGINX_DEFAULT_VHOST_PATH" ]] && cp -fp "$NGINX_DEFAULT_VHOST_PATH" "${NGINX_DEFAULT_VHOST_PATH}.bats-bak"
   rm -f "$NGINX_DEFAULT_VHOST_PATH"
+  ORIGINAL_GLOBAL_BIND_ADDRESS_IPV4="$(dokku nginx:report --global --format json | jq -r '."global-bind-address-ipv4" // ""')"
 }
 
 teardown() {
+  dokku nginx:set --global bind-address-ipv4 "$ORIGINAL_GLOBAL_BIND_ADDRESS_IPV4" >/dev/null || true
+  dokku plugin:install >/dev/null || true
   rm -f "$NGINX_DEFAULT_VHOST_PATH"
   if [[ -f "${NGINX_DEFAULT_VHOST_PATH}.bats-bak" ]]; then
     mv "${NGINX_DEFAULT_VHOST_PATH}.bats-bak" "$NGINX_DEFAULT_VHOST_PATH"
@@ -88,7 +92,11 @@ teardown() {
   assert_success
   run /bin/bash -c "sudo grep -F 'return 444' '$NGINX_DEFAULT_VHOST_PATH'"
   assert_success
-  run /bin/bash -c "sudo grep -F 'default_server' '$NGINX_DEFAULT_VHOST_PATH'"
+  run /bin/bash -c "sudo grep -F 'include     $NGINX_DEFAULT_VHOST_LISTEN_DIR/listen-http.conf;' '$NGINX_DEFAULT_VHOST_PATH'"
+  assert_success
+  run /bin/bash -c "sudo grep -F 'include     $NGINX_DEFAULT_VHOST_LISTEN_DIR/listen-https.conf;' '$NGINX_DEFAULT_VHOST_PATH'"
+  assert_success
+  run /bin/bash -c "grep -F '443 ssl default_server' '$NGINX_DEFAULT_VHOST_LISTEN_DIR/listen-https.conf'"
   assert_success
 
   run /bin/bash -c "sudo nginx -t"
@@ -107,8 +115,10 @@ teardown() {
 
   run /bin/bash -c "sudo grep -F 'return 444' '$NGINX_DEFAULT_VHOST_PATH'"
   assert_success
-  run /bin/bash -c "sudo grep -F 'default_server' '$NGINX_DEFAULT_VHOST_PATH'"
+  run /bin/bash -c "sudo grep -F 'include     $NGINX_DEFAULT_VHOST_LISTEN_DIR/listen-http.conf;' '$NGINX_DEFAULT_VHOST_PATH'"
   assert_success
+  run /bin/bash -c "sudo grep -F 'listen-https.conf' '$NGINX_DEFAULT_VHOST_PATH'"
+  assert_failure
   run /bin/bash -c "sudo grep -F 'ssl_reject_handshake' '$NGINX_DEFAULT_VHOST_PATH'"
   assert_failure
   run /bin/bash -c "sudo grep -E 'listen[[:space:]]+(\\[::\\]:)?443' '$NGINX_DEFAULT_VHOST_PATH'"
@@ -148,4 +158,51 @@ STOCK
   echo "output: $output"
   echo "status: $status"
   assert_success
+}
+
+@test "(nginx-vhosts) [default-site] listen files follow the global bind addresses" {
+  run /bin/bash -c "dokku nginx:set --global bind-address-ipv4 127.0.0.1,10.0.0.2"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku plugin:install"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "grep -cxE ' *listen +(127\\.0\\.0\\.1|10\\.0\\.0\\.2):80 default_server;' '$NGINX_DEFAULT_VHOST_LISTEN_DIR/listen-http.conf'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "2"
+
+  run /bin/bash -c "grep -cxE ' *listen +(127\\.0\\.0\\.1|10\\.0\\.0\\.2):443 ssl default_server;' '$NGINX_DEFAULT_VHOST_LISTEN_DIR/listen-https.conf'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "2"
+
+  run /bin/bash -c "grep -cxE ' *listen +443 ssl default_server;' '$NGINX_DEFAULT_VHOST_LISTEN_DIR/listen-https.conf'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "0"
+
+  run /bin/bash -c "dokku nginx:set --global bind-address-ipv4"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku plugin:install"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "grep -cxE ' *listen +443 ssl default_server;' '$NGINX_DEFAULT_VHOST_LISTEN_DIR/listen-https.conf'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "1"
+
+  run /bin/bash -c "grep -cxE ' *listen +\\[::\\]:443 ssl default_server;' '$NGINX_DEFAULT_VHOST_LISTEN_DIR/listen-https.conf'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "1"
 }

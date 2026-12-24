@@ -70,9 +70,13 @@ services:
     network_mode: bridge
 
     ports:
-      - "80:80"
+      {{ range $addr := $.TRAEFIK_PUBLISH_ADDRESSES | split "," }}
+      - "{{ if $addr }}{{ $addr }}:{{ end }}80:80"
+      {{ end }}
       {{ if $.TRAEFIK_LETSENCRYPT_EMAIL }}
-      - "443:443"
+      {{ range $addr := $.TRAEFIK_PUBLISH_ADDRESSES | split "," }}
+      - "{{ if $addr }}{{ $addr }}:{{ end }}443:443"
+      {{ end }}
       {{ end }}
       {{ if and ($.TRAEFIK_API_ENTRY_POINT) ($.TRAEFIK_API_ENTRY_POINT_ADDRESS) }}
       - "{{ $.TRAEFIK_API_ENTRY_POINT_ADDRESS }}:{{ $.TRAEFIK_API_ENTRY_POINT_PORT }}"

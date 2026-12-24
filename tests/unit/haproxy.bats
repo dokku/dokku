@@ -13,6 +13,9 @@ setup() {
 }
 
 teardown() {
+  if [[ -n "${RESTORE_PUBLISH_ADDRESSES+x}" ]]; then
+    dokku haproxy:set --global publish-addresses "$RESTORE_PUBLISH_ADDRESSES" >/dev/null || true
+  fi
   global_teardown
   destroy_app
   dokku haproxy:stop
@@ -427,4 +430,58 @@ teardown() {
   echo "status: $status"
   assert_failure
   assert_output_contains "haproxy:labels:remove"
+}
+
+@test "(haproxy:set) --global publish-addresses" {
+  RESTORE_PUBLISH_ADDRESSES="$(dokku haproxy:report --global --haproxy-global-publish-addresses)"
+
+  run /bin/bash -c "dokku haproxy:set --global publish-addresses 127.0.0.1,::1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku haproxy:report --global --haproxy-global-publish-addresses"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "127.0.0.1,::1"
+
+  run /bin/bash -c "dokku haproxy:report --global --haproxy-computed-publish-addresses"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "127.0.0.1,::1"
+
+  run /bin/bash -c "dokku haproxy:show-config | grep -cxE ' *- \"(127\\.0\\.0\\.1|\\[::1\\]):80:80\"'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "2"
+
+  run /bin/bash -c "dokku haproxy:set --global publish-addresses 127.0.0.1,localhost"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "dokku haproxy:set --global publish-addresses '127.0.0.1, ::1'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "dokku haproxy:set $TEST_APP publish-addresses 127.0.0.1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "dokku haproxy:report --global --haproxy-global-publish-addresses"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "127.0.0.1,::1"
+
+  run /bin/bash -c "dokku haproxy:set --global publish-addresses"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku haproxy:show-config | grep -cxE ' *- \"80:80\"'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "1"
 }

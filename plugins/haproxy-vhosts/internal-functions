@@ -53,6 +53,7 @@ fn-haproxy-template-compose-file() {
   HAPROXY_LETSENCRYPT_EMAIL="$(fn-haproxy-computed-letsencrypt-email)"
   HAPROXY_LETSENCRYPT_SERVER="$(fn-haproxy-computed-letsencrypt-server)"
   HAPROXY_REFRESH_CONF="$(fn-haproxy-computed-refresh-conf)"
+  HAPROXY_PUBLISH_ADDRESSES="$(fn-format-publish-addresses "$(fn-haproxy-global-publish-addresses)")"
   HAPROXY_DATA_DIR="${DOKKU_LIB_ROOT}/data/haproxy")
 
   sigil -f "$COMPOSE_TEMPLATE" "${SIGIL_PARAMS[@]}" | cat -s >"$OUTPUT_PATH"
@@ -116,4 +117,9 @@ fn-haproxy-computed-refresh-conf() {
     value="10"
   fi
   echo "$value"
+}
+
+fn-haproxy-global-publish-addresses() {
+  declare desc="get the configured host addresses the haproxy ports are published on"
+  fn-plugin-property-get-default "haproxy" "--global" "publish-addresses" ""
 }

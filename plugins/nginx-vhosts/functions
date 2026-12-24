@@ -731,6 +731,7 @@ nginx_build_config() {
       mkdir -p "$DOKKU_ROOT/$APP/nginx.conf.d"
       fn-nginx-vhosts-install-config "$APP" "$NGINX_CONF"
       fn-nginx-vhosts-write-http3-listeners
+      fn-nginx-vhosts-write-default-vhost-listen
 
       if [[ "$IS_DEPLOYED_WITH_LISTENERS" == "true" ]]; then
         fn-nginx-vhosts-manage-hsts "$APP" "$SSL_INUSE"
@@ -748,6 +749,7 @@ nginx_build_config() {
       dokku_log_info1 "Deleting nginx.conf"
       rm "$DOKKU_ROOT/$APP/nginx.conf"
       fn-nginx-vhosts-write-http3-listeners
+      fn-nginx-vhosts-write-default-vhost-listen
 
       if (is_deployed "$APP"); then
         dokku_log_info1 "Reloading nginx after nginx.conf deletion"

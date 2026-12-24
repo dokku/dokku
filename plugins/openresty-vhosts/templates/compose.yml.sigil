@@ -13,9 +13,13 @@ services:
     network_mode: bridge
 
     ports:
-      - "80:80"
+      {{ range $addr := $.OPENRESTY_PUBLISH_ADDRESSES | split "," }}
+      - "{{ if $addr }}{{ $addr }}:{{ end }}80:80"
+      {{ end }}
       {{ if $.OPENRESTY_LETSENCRYPT_EMAIL }}
-      - "443:443"
+      {{ range $addr := $.OPENRESTY_PUBLISH_ADDRESSES | split "," }}
+      - "{{ if $addr }}{{ $addr }}:{{ end }}443:443"
+      {{ end }}
       {{ end }}
 
     restart: unless-stopped

@@ -21,12 +21,14 @@ func ReportSingleApp(appName string, format string, infoFlag string) error {
 		"--caddy-computed-letsencrypt-email":  reportComputedLetsencryptEmail,
 		"--caddy-computed-letsencrypt-server": reportComputedLetsencryptServer,
 		"--caddy-computed-log-level":          reportComputedLogLevel,
+		"--caddy-computed-publish-addresses":  reportComputedPublishAddresses,
 		"--caddy-computed-polling-interval":   reportComputedPollingInterval,
 		"--caddy-computed-tls-internal":       reportComputedTLSInternal,
 		"--caddy-global-image":                reportGlobalImage,
 		"--caddy-global-letsencrypt-email":    reportGlobalLetsencryptEmail,
 		"--caddy-global-letsencrypt-server":   reportGlobalLetsencryptServer,
 		"--caddy-global-log-level":            reportGlobalLogLevel,
+		"--caddy-global-publish-addresses":    reportGlobalPublishAddresses,
 		"--caddy-global-polling-interval":     reportGlobalPollingInterval,
 		"--caddy-global-tls-internal":         reportGlobalTLSInternal,
 	}
@@ -152,4 +154,12 @@ func dockerfileFromImage(pluginName string) string {
 	}
 
 	return ""
+}
+
+func reportGlobalPublishAddresses(appName string) string {
+	return common.PropertyGet("caddy", "--global", "publish-addresses")
+}
+
+func reportComputedPublishAddresses(appName string) string {
+	return reportGlobalPublishAddresses(appName)
 }
