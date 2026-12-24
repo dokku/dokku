@@ -257,7 +257,7 @@ func WriteSliceToFile(input WriteSliceToFileInput) error {
 	})
 }
 
-// WriteStringToFile writes a string to a file
+// WriteStringToFileInput specifies the content, filename, permissions, and ownership for WriteStringToFile
 type WriteStringToFileInput struct {
 	Content   string
 	Filename  string
