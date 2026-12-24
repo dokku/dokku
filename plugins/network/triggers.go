@@ -1,7 +1,6 @@
 package network
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -38,33 +37,6 @@ func TriggerDockerArgsProcess(stage string, appName string, imageSourceType stri
 func TriggerInstall() error {
 	if err := common.PropertySetup("network"); err != nil {
 		return fmt.Errorf("Unable to install the network plugin: %s", err.Error())
-	}
-
-	apps, err := common.UnfilteredDokkuApps()
-	if err != nil && !errors.Is(err, common.NoAppsExist) {
-		return nil
-	}
-
-	for _, appName := range apps {
-		if common.PropertyExists("network", appName, "bind-all-interfaces") {
-			continue
-		}
-		_, err := common.CallPlugnTrigger(common.PlugnTriggerInput{
-			Trigger:     "proxy-is-enabled",
-			Args:        []string{appName},
-			StreamStdio: true,
-		})
-		if err != nil {
-			common.LogVerboseQuiet("Setting network property 'bind-all-interfaces' to false")
-			if err := common.PropertyWrite("network", appName, "bind-all-interfaces", "false"); err != nil {
-				common.LogWarn(err.Error())
-			}
-		} else {
-			common.LogVerboseQuiet("Setting network property 'bind-all-interfaces' to true")
-			if err := common.PropertyWrite("network", appName, "bind-all-interfaces", "true"); err != nil {
-				common.LogWarn(err.Error())
-			}
-		}
 	}
 
 	return nil
