@@ -187,14 +187,10 @@ fn-scheduler-docker-local-retire-images() {
     return
   fi
 
+  # built on first use: one git-get-property trigger per app is costly,
+  # and most runs find no aged-out image that still exists
   local -A SOURCE_IMAGE_APPS=()
-  local source_app source_image source_image_id
-  for source_app in $(dokku_apps "false" 2>/dev/null); do
-    source_image="$(plugn trigger git-get-property "$source_app" "source-image" 2>/dev/null || true)"
-    [[ -z "$source_image" ]] && continue
-    source_image_id="$("$DOCKER_BIN" image inspect --format '{{ .Id }}' "$source_image" 2>/dev/null | cut -d: -f2 || true)"
-    [[ -n "$source_image_id" ]] && SOURCE_IMAGE_APPS["$source_image_id"]="$source_app"
-  done
+  local source_app source_image source_image_id source_images_loaded=false
 
   DEAD_IMAGES=()
   while read line; do
@@ -216,6 +212,16 @@ fn-scheduler-docker-local-retire-images() {
     if [[ -z "$STATE" ]]; then
       DEAD_IMAGES+=("$IMAGE_ID")
       continue
+    fi
+
+    if [[ "$source_images_loaded" == "false" ]]; then
+      source_images_loaded=true
+      for source_app in $(dokku_apps "false" 2>/dev/null); do
+        source_image="$(plugn trigger git-get-property "$source_app" "source-image" </dev/null 2>/dev/null || true)"
+        [[ -z "$source_image" ]] && continue
+        source_image_id="$("$DOCKER_BIN" image inspect --format '{{ .Id }}' "$source_image" </dev/null 2>/dev/null | cut -d: -f2 || true)"
+        [[ -n "$source_image_id" ]] && SOURCE_IMAGE_APPS["$source_image_id"]="$source_app"
+      done
     fi
 
     if [[ -n "${SOURCE_IMAGE_APPS[$IMAGE_ID]}" ]]; then
