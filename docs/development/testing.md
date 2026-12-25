@@ -108,6 +108,18 @@ It is also possible to target multiple test suites at a time.
 bats tests/unit/apps_1.bats tests/unit/certs.bats
 ```
 
+#### Testing k3s upgrades from an existing cluster
+
+The file `tests/unit/scheduler-k3s-upgrade-matrix.json` lists cluster states that `scheduler-k3s:upgrade` is tested from. Each entry has the following fields:
+
+- `name`: a unique name for the entry
+- `k3s_version`: the k3s release the cluster starts at
+- `ingress_class`: the ingress class of the cluster
+- `letsencrypt_email_stag`: the email used to create the `cluster-issuers` release
+- `releases`: the installed charts, in install order, with their `release_name`, `namespace` and `version`. The optional `set` map holds extra helm values needed to install that version.
+
+The `TestUpgradeMatrix` Go test checks the planned chart upgrades of every entry. An upgrade of a real cluster is tested by a bats file per entry, named `tests/unit/scheduler-k3s-upgrade-matrix-N.bats`. To test another cluster state, add an entry and a matching bats file. These bats files have a longer time limit in CI, as they upgrade through several k3s releases.
+
 #### Executing a single test
 
 In order to increase testing velocity, a wrapper script around Bats is available that can be used to run a single test case within a suite.

@@ -1005,3 +1005,45 @@ start_retire_timer() {
     systemctl start dokku-retire.timer
   fi
 }
+
+assert_no_dokku_upgrade_plans() {
+  declare desc="asserts that no dokku-managed upgrade plans exist"
+  run /bin/bash -c "kubectl -n system-upgrade get plans -o name | grep -c dokku-k3s-"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "0"
+}
+
+assert_no_upgrade_leftovers() {
+  declare desc="asserts that an upgrade left no dokku-managed plans, node labels or cordoned nodes"
+  assert_no_dokku_upgrade_plans
+
+  run /bin/bash -c "kubectl get nodes -l dokku.com/k3s-upgrade -o name | wc -l"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "0"
+
+  run /bin/bash -c "kubectl get nodes -o jsonpath='{.items[*].spec.unschedulable}'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output ""
+}
+
+assert_charts_at_pinned_versions() {
+  declare desc="asserts that installed bundled charts are at their pinned versions, and that the releases named as arguments are installed"
+  local dependencies_json="$BATS_TEST_DIRNAME/../../plugins/scheduler-k3s/dependencies.json"
+  local required=" $* "
+  local release_name namespace version
+
+  while read -r release_name namespace version; do
+    run /bin/bash -c "helm list -n $namespace -o json | jq -r '.[] | select(.name == \"$release_name\") | .chart'"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+    if [[ -n "$output" ]] || [[ "$required" == *" $release_name "* ]]; then
+      assert_output "$release_name-$version"
+    fi
+  done < <(jq -r '.charts[] | "\(.release_name) \(.namespace) \(.version)"' "$dependencies_json")
+}
