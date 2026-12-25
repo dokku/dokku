@@ -1,0 +1,43 @@
+[
+  {
+    "name": "k3s-1.32-nginx",
+    "k3s_version": "v1.32.6+k3s1",
+    "ingress_class": "nginx",
+    "letsencrypt_email_stag": "test@dokku.me",
+    "releases": [
+      {
+        "release_name": "cert-manager",
+        "namespace": "cert-manager",
+        "version": "v1.13.3",
+        "set": {
+          "installCRDs": "true"
+        }
+      },
+      {
+        "release_name": "longhorn",
+        "namespace": "longhorn-system",
+        "version": "1.5.3"
+      },
+      {
+        "release_name": "ingress-nginx",
+        "namespace": "ingress-nginx",
+        "version": "4.10.0"
+      },
+      {
+        "release_name": "keda",
+        "namespace": "keda",
+        "version": "2.16.0"
+      },
+      {
+        "release_name": "keda-add-ons-http",
+        "namespace": "keda",
+        "version": "0.12.2"
+      },
+      {
+        "release_name": "vector",
+        "namespace": "vector",
+        "version": "0.46.0"
+      }
+    ]
+  }
+]

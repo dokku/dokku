@@ -706,19 +706,28 @@ func logPendingReleaseSkipped(input PlanChartInstallsInput, chart HelmChart, sta
 	})
 }
 
-// planChartPath runs chart planning once per Kubernetes version a k3s
-// upgrade passes through, from the lowest node version to the target, without
-// changing the cluster. Each version starts from the release state the
-// previous version's plans leave, so that a chart the path cannot carry from
-// its installed version to the target is found before any node moves. A chart
-// that is not installed and has no version supporting an intermediate version
-// is deferred, and is only an error when the target cannot install it. Every
-// enabled chart whose live release is left pending is an error once, at the
-// first version, even when the path only installs it at a later version.
-// Other checks that read the live cluster run only at the first version. Every
-// error is prefixed with its Kubernetes version and all are returned together.
+// planChartPath reports every problem planChartPathPlans finds on the way
+// through the Kubernetes versions of a k3s upgrade
 func planChartPath(ctx context.Context, base PlanChartInstallsInput, versions []string) error {
+	_, err := planChartPathPlans(ctx, base, versions)
+	return err
+}
+
+// planChartPathPlans runs chart planning once per Kubernetes version a k3s
+// upgrade passes through, from the lowest node version to the target, without
+// changing the cluster, and returns the plans of each version in order. Each
+// version starts from the release state the previous version's plans leave,
+// so that a chart the path cannot carry from its installed version to the
+// target is found before any node moves. A chart that is not installed and
+// has no version supporting an intermediate version is deferred, and is only
+// an error when the target cannot install it. Every enabled chart whose live
+// release is left pending is an error once, at the first version, even when
+// the path only installs it at a later version. Other checks that read the
+// live cluster run only at the first version. Every error is prefixed with
+// its Kubernetes version and all are returned together.
+func planChartPathPlans(ctx context.Context, base PlanChartInstallsInput, versions []string) ([][]ChartInstallPlan, error) {
 	carried := map[string]Release{}
+	pathPlans := make([][]ChartInstallPlan, 0, len(versions))
 	releaseState := base.ReleaseState
 	errs := []error{}
 	if len(versions) > 0 {
@@ -744,6 +753,7 @@ func planChartPath(ctx context.Context, base PlanChartInstallsInput, versions []
 		if err != nil {
 			errs = append(errs, fmt.Errorf("Kubernetes %s: %w", version, err))
 		}
+		pathPlans = append(pathPlans, plans)
 
 		for _, plan := range plans {
 			carried[plan.Chart.ReleaseName] = Release{
@@ -756,5 +766,5 @@ func planChartPath(ctx context.Context, base PlanChartInstallsInput, versions []
 			}
 		}
 	}
-	return errors.Join(errs...)
+	return pathPlans, errors.Join(errs...)
 }

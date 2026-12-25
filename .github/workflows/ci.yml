@@ -135,7 +135,7 @@ jobs:
       #     SSH_PASS: ${{ secrets.NGROK_SSH_PASS }}
 
       - name: run ci
-        timeout-minutes: 30
+        timeout-minutes: ${{ startsWith(matrix.index, 'scheduler-k3s-upgrade-matrix') && 90 || 30 }}
         run: sudo -E ./.github/commands/ci-run ${{ matrix.index }}
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
