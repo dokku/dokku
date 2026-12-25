@@ -57,6 +57,9 @@ teardown() {
   echo "status: $status"
   assert_success
 
+  assert_upgrade_order "$entry" "$output"
+  assert_no_skipped_minor cert-manager cert-manager
+  assert_no_skipped_minor longhorn longhorn-system
   assert_node_version "$pinned_version"
 
   local -a release_names
@@ -169,4 +172,73 @@ assert_cluster_issuers() {
   echo "status: $status"
   assert_success
   assert_output "clusterissuer.cert-manager.io/letsencrypt-stag"
+}
+
+expected_upgrade_events() {
+  declare desc="prints the k3s, chart and node upgrades expected for a matrix entry in order, with the newest chart versions each Kubernetes minor supports"
+  declare ENTRY="$1"
+  jq -r --argjson entry "$ENTRY" '
+    def kube_minor: capture("1\\.(?<minor>[0-9]+)\\.").minor | tonumber;
+    def supported($minor): [{version, kube_version}] + .fallbacks | map(select((.kube_version | kube_minor) <= $minor)) | first | .version;
+    ($entry.k3s_version | kube_minor) as $start
+    | (.k3s.version | kube_minor) as $end
+    | ($entry.releases | map({(.release_name): .version}) | add) as $installed
+    | [.charts[] | select($installed[.release_name])] as $charts
+    | foreach range($start; $end + 1) as $minor (
+        {installed: $installed};
+        .installed as $before
+        | .installed = ($charts | map({(.release_name): supported($minor)}) | add)
+        | .installed as $after
+        | .changed = [$charts[].release_name | select($before[.] != $after[.]) | "chart \(.)@\($after[.])"];
+        if $minor < $end then "k3s 1.\($minor + 1)", .changed[], "nodes 1.\($minor + 1)" else .changed[] end
+      )' "$DEPENDENCIES_JSON"
+}
+
+upgrade_events() {
+  declare desc="prints the k3s, chart and node upgrades in the output of scheduler-k3s:upgrade in order"
+  declare UPGRADE_OUTPUT="$1"
+  sed -nE \
+    -e 's/^-----> Upgrading k3s to v(1\.[0-9]+)\..*$/k3s \1/p' \
+    -e 's/^-----> Installing chart ([^ ]+)$/chart \1/p' \
+    -e 's/^=====> Upgrading server nodes to v(1\.[0-9]+)\..*$/nodes \1/p' <<<"$UPGRADE_OUTPUT"
+}
+
+assert_upgrade_order() {
+  declare desc="asserts that the charts were upgraded to the versions each Kubernetes minor supports before k3s moved to the next minor"
+  declare ENTRY="$1" UPGRADE_OUTPUT="$2"
+  local expected
+  expected="$(expected_upgrade_events "$ENTRY")"
+  [[ -n "$expected" ]]
+
+  run upgrade_events "$UPGRADE_OUTPUT"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "$expected"
+}
+
+assert_no_skipped_minor() {
+  declare desc="asserts that the revisions helm keeps of a release never skip a minor chart version"
+  declare RELEASE_NAME="$1" NAMESPACE="$2"
+  local history
+  history="$(helm history "$RELEASE_NAME" --namespace "$NAMESPACE" -o json)"
+  run skipped_minors "$history"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output ""
+}
+
+skipped_minors() {
+  declare desc="prints each pair of consecutive revisions in a helm history that skips a minor chart version"
+  declare HISTORY="$1"
+  jq -r '
+    def version: capture("-v?(?<major>[0-9]+)\\.(?<minor>[0-9]+)\\.[0-9]+$") | map_values(tonumber);
+    [.[].chart] as $charts
+    | if ($charts | length) < 2 then error("the release was never upgraded") else empty end,
+      (range(1; $charts | length) as $i
+      | ($charts[$i - 1] | version) as $from
+      | ($charts[$i] | version) as $to
+      | select((($to.major == $from.major and $to.minor <= $from.minor + 1) or ($to.major == $from.major + 1 and $to.minor == 0)) | not)
+      | "\($charts[$i - 1]) to \($charts[$i])")' <<<"$HISTORY"
 }
