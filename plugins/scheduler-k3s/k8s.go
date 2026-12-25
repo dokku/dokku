@@ -840,7 +840,7 @@ func (a *terminalSizeQueueAdapter) Next() *remotecommand.TerminalSize {
 	}
 }
 
-// GetPodLogsInput contains all the information needed to get the logs for a Kubernetes pod
+// GetLogsInput contains all the information needed to get the logs for a Kubernetes pod
 type GetLogsInput struct {
 	// Name is the Kubernetes pod name
 	Name string
@@ -893,7 +893,7 @@ func (k KubernetesClient) GetNode(ctx context.Context, input GetNodeInput) (Node
 	return kubernetesNodeToNode(*node), err
 }
 
-// GetJobInput contains all the information needed to get a Kubernetes job
+// GetPodInput contains all the information needed to get a Kubernetes pod
 type GetPodInput struct {
 	// Name is the Kubernetes pod name
 	Name string

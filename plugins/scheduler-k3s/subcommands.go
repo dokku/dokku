@@ -408,7 +408,6 @@ func CommandLabelsReport(appName string, format string, processType string, reso
 	return ReportLabelsSingleApp(appName, format, processType, resourceType, infoFlag)
 }
 
-// CommandInitialize initializes a k3s cluster on the local server
 // InitializeInput contains the options for scheduler-k3s:initialize
 type InitializeInput struct {
 	// IngressClass is the ingress class used for all outbound traffic
