@@ -718,7 +718,7 @@ fn-git-extract-rev() (
   trap "rm -f '$ARCHIVE_TMP' >/dev/null 2>&1 || true" INT TERM EXIT
 
   fn-git-cmd "$REPO_DIR" archive --format=tar -o "$ARCHIVE_TMP" "$REV" || return 1
-  fn-archive-extract-tar "$ARCHIVE_TMP" "$DEST_DIR" "tar" 0 "git"
+  fn-archive-extract-tar "$ARCHIVE_TMP" "$DEST_DIR" "tar" "git"
 )
 
 fn-git-setup-build-dir-worktree() {
