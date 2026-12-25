@@ -37,7 +37,9 @@ curl -sSL https://github.com/dokku/smoke-test-app/releases/download/2.0.0/smoke-
 
 ## Archive Safety
 
-Archive contents are validated before extraction to prevent path traversal and symlink escape attacks. Archives containing absolute paths, parent directory traversal entries (`..`), symlinks pointing outside the extraction directory, or entries written beneath a symlink in the same archive are rejected.
+Archive contents are validated before extraction to prevent path traversal and symlink escape attacks. Archives containing absolute paths, parent directory traversal entries (`..`), symlinks pointing outside the extraction directory, hard links with absolute or parent directory traversal targets, or entries written beneath a symlink in the same archive are rejected.
+
+Entries are extracted with the same names that were validated. For `tar` archives, folders shared by every entry are removed after extraction, so an archive whose contents sit in a single top-level folder is deployed from that folder.
 
 Any `.git` directories or files in the archive, including those in nested directories, are removed before the archive contents are committed to the app repository. The app repository only contains the files from the archive, and keeps its own history.
 

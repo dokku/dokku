@@ -108,11 +108,11 @@ fn-archive-validate-tar-entries() {
   TAR_FLAG="$(fn-archive-tar-flag "$ARCHIVE_TYPE")" || dokku_log_fail "Unsupported archive type for validation: ${ARCHIVE_TYPE}"
 
   if [[ -n "$TAR_FLAG" ]]; then
-    NAMES="$(tar "$TAR_FLAG" -tf "$ARCHIVE_PATH" 2>/dev/null)"
-    VERBOSE="$(tar "$TAR_FLAG" -tvf "$ARCHIVE_PATH" 2>/dev/null)"
+    NAMES="$(tar "$TAR_FLAG" -tPf "$ARCHIVE_PATH" 2>/dev/null)"
+    VERBOSE="$(tar "$TAR_FLAG" -tvPf "$ARCHIVE_PATH" 2>/dev/null)"
   else
-    NAMES="$(tar -tf "$ARCHIVE_PATH" 2>/dev/null)"
-    VERBOSE="$(tar -tvf "$ARCHIVE_PATH" 2>/dev/null)"
+    NAMES="$(tar -tPf "$ARCHIVE_PATH" 2>/dev/null)"
+    VERBOSE="$(tar -tvPf "$ARCHIVE_PATH" 2>/dev/null)"
   fi
 
   if grep -qE '^/' <<<"$NAMES"; then
@@ -129,7 +129,41 @@ fn-archive-validate-tar-entries() {
     fn-archive-validate-tar-symlink-targets "$ARCHIVE_PATH" "$ARCHIVE_TYPE" "$VERBOSE"
   fi
 
+  fn-archive-validate-tar-hardlink-targets "$ARCHIVE_PATH" "$ARCHIVE_TYPE" "$VERBOSE"
   fn-archive-validate-tar-symlink-parents "$ARCHIVE_PATH" "$ARCHIVE_TYPE" "$NAMES" "$VERBOSE"
+}
+
+fn-archive-validate-tar-hardlink-targets() {
+  declare desc="fails if a tar archive has hard links with absolute or traversal targets"
+  declare ARCHIVE_PATH="$1" ARCHIVE_TYPE="$2" VERBOSE="$3"
+
+  while IFS= read -r entry; do
+    [[ -z "$entry" ]] && continue
+    [[ "${entry:0:1}" != "h" ]] && continue
+    [[ "$entry" != *" link to "* ]] && continue
+    local remainder="${entry#* link to }" target
+    while true; do
+      target="${remainder%% link to *}"
+      fn-archive-validate-tar-hardlink-target "$ARCHIVE_PATH" "$ARCHIVE_TYPE" "$target"
+      [[ "$remainder" != *" link to "* ]] && break
+      remainder="${remainder#* link to }"
+    done
+  done <<<"$VERBOSE"
+}
+
+fn-archive-validate-tar-hardlink-target() {
+  declare desc="fails if a hard link target, or a part of the listing line that may be one, is absolute or traverses upwards"
+  declare ARCHIVE_PATH="$1" ARCHIVE_TYPE="$2" TARGET="$3"
+
+  if [[ "$TARGET" == /* ]]; then
+    fn-archive-log-security-event "rejected_unsafe_hardlink" "$ARCHIVE_TYPE" "$ARCHIVE_PATH" "absolute hardlink target=${TARGET}"
+    dokku_log_fail "Archive contains hard links with absolute targets"
+  fi
+
+  if [[ "$TARGET" =~ (^|/)\.\.(/|$) ]]; then
+    fn-archive-log-security-event "rejected_unsafe_hardlink" "$ARCHIVE_TYPE" "$ARCHIVE_PATH" "traversal hardlink target=${TARGET}"
+    dokku_log_fail "Archive contains hard links pointing outside extraction directory"
+  fi
 }
 
 fn-archive-validate-tar-symlink-targets() {
@@ -239,7 +273,7 @@ fn-archive-tar-supports-no-unsafe-links() {
 
 fn-archive-extract-tar() {
   declare desc="safely extracts a tar archive with symlink protection, leaving size limits, external symlink checks and extraction audit events out for git-sourced archives"
-  declare ARCHIVE_PATH="$1" DEST_DIR="$2" ARCHIVE_TYPE="$3" STRIP_COMPONENTS="${4:-0}" ARCHIVE_SOURCE="${5:-upload}"
+  declare ARCHIVE_PATH="$1" DEST_DIR="$2" ARCHIVE_TYPE="$3" ARCHIVE_SOURCE="${4:-upload}"
   local TAR_FLAG
   TAR_FLAG="$(fn-archive-tar-flag "$ARCHIVE_TYPE")" || dokku_log_fail "Unsupported archive type for extraction: ${ARCHIVE_TYPE}"
 
@@ -255,9 +289,6 @@ fn-archive-extract-tar() {
   local TAR_ARGS=()
   if fn-archive-tar-supports-no-unsafe-links; then
     TAR_ARGS+=("--no-unsafe-links")
-  fi
-  if [[ "$STRIP_COMPONENTS" -gt 0 ]]; then
-    TAR_ARGS+=("--strip-components=$STRIP_COMPONENTS")
   fi
 
   if [[ -n "$TAR_FLAG" ]] && [[ "${#TAR_ARGS[@]}" -gt 0 ]]; then
@@ -285,8 +316,33 @@ fn-archive-extract-tar-stdin() (
   trap "rm -f '$STDIN_TMP' >/dev/null 2>&1 || true" INT TERM EXIT
 
   cat <&0 >"$STDIN_TMP"
-  fn-archive-extract-tar "$STDIN_TMP" "$DEST_DIR" "tar" 0
+  fn-archive-extract-tar "$STDIN_TMP" "$DEST_DIR" "tar"
 )
+
+fn-archive-tar-shared-folder-count() {
+  declare desc="outputs the number of leading folders shared by every entry of a tar archive"
+  declare ARCHIVE_PATH="$1"
+  local COMMON_PREFIX
+
+  COMMON_PREFIX="$(tar -tf "$ARCHIVE_PATH" | sed -e 's#//*#/#g' -e 's#^\(\./\)*##' | sed -e 'N;s/^\(.*\).*\n\1.*$/\1\n\1/;D')"
+  echo "$COMMON_PREFIX " | awk 'BEGIN{FS="/"} {print NF-1}'
+}
+
+fn-archive-descend-lone-directories() {
+  declare desc="outputs the folder reached by entering a directory's only entry, while it is a directory, at most a given number of times"
+  declare DIR="$1" MAX_DEPTH="$2"
+  local depth=0 entry
+
+  while [[ "$depth" -lt "$MAX_DEPTH" ]]; do
+    entry="$(find "$DIR" -mindepth 1 -maxdepth 1 -printf '%y%p\n')"
+    [[ "$entry" == d* ]] || break
+    [[ "$entry" != *$'\n'* ]] || break
+    DIR="${entry:1}"
+    depth=$((depth + 1))
+  done
+
+  echo "$DIR"
+}
 
 fn-archive-extract-zip() {
   declare desc="safely extracts a zip archive with post-extraction symlink validation"

@@ -25,14 +25,14 @@ trigger-git-git-from-archive() {
   fi
 
   dokku_log_info1 "Generating build context"
+  local SHARED_FOLDERS=0
   if [[ "$ARCHIVE_TYPE" == "tar" ]]; then
-    local COMMON_PREFIX=$(tar -tf "$TMP_WORK_DIR_2/src.tar" | sed -e 'N;s/^\(.*\).*\n\1.*$/\1\n\1/;D')
-    local BOGUS_PARTS=$(echo "$COMMON_PREFIX " | awk 'BEGIN{FS="/"} {print NF-1}')
-    dokku_log_verbose "Striping $BOGUS_PARTS worth of directories from tarball"
-    fn-archive-extract-tar "$TMP_WORK_DIR_2/src.tar" "$TMP_WORK_DIR_3" "tar" "$BOGUS_PARTS"
+    SHARED_FOLDERS="$(fn-archive-tar-shared-folder-count "$TMP_WORK_DIR_2/src.tar")"
+    dokku_log_verbose "Striping $SHARED_FOLDERS worth of directories from tarball"
+    fn-archive-extract-tar "$TMP_WORK_DIR_2/src.tar" "$TMP_WORK_DIR_3" "tar"
   elif [[ "$ARCHIVE_TYPE" == "tar.gz" ]]; then
     dokku_log_verbose "Extracting gzipped tarball"
-    fn-archive-extract-tar "$TMP_WORK_DIR_2/src.tar.gz" "$TMP_WORK_DIR_3" "tar.gz" 0
+    fn-archive-extract-tar "$TMP_WORK_DIR_2/src.tar.gz" "$TMP_WORK_DIR_3" "tar.gz"
   elif [[ "$ARCHIVE_TYPE" == "zip" ]]; then
     dokku_log_verbose "Extracting zipball"
     fn-archive-extract-zip "$TMP_WORK_DIR_2/src.zip" "$TMP_WORK_DIR_3"
@@ -40,16 +40,19 @@ trigger-git-git-from-archive() {
 
   chmod -R u+r "$TMP_WORK_DIR_3"
 
+  local SOURCE_DIR
+  SOURCE_DIR="$(fn-archive-descend-lone-directories "$TMP_WORK_DIR_3" "$SHARED_FOLDERS")"
+
   # drop any top-level folder components that resulted from the folder extraction
-  if [[ "$(find "$TMP_WORK_DIR_3" -maxdepth 1 -printf %y)" == "dd" ]]; then
+  if [[ "$(find "$SOURCE_DIR" -maxdepth 1 -printf %y)" == "dd" ]]; then
     dokku_log_verbose "Stripping top-level archive folder components"
-    local subpath="$(find "$TMP_WORK_DIR_3" -mindepth 1 -maxdepth 1 -type d)"
+    local subpath="$(find "$SOURCE_DIR" -mindepth 1 -maxdepth 1 -type d)"
     pushd "$subpath" >/dev/null
     find . -mindepth 1 -maxdepth 1 -exec mv {} "$TMP_WORK_DIR" \;
     popd &>/dev/null || pushd "/tmp" >/dev/null
   else
     dokku_log_verbose "Moving unarchived files and folders into place"
-    pushd "$TMP_WORK_DIR_3" >/dev/null
+    pushd "$SOURCE_DIR" >/dev/null
     find . -mindepth 1 -maxdepth 1 -exec mv {} "$TMP_WORK_DIR" \;
     popd &>/dev/null || pushd "/tmp" >/dev/null
   fi

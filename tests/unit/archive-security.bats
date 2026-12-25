@@ -167,6 +167,53 @@ with tarfile.open(output, "w") as t:
 PY
 }
 
+create_hardlink_tar() {
+  local OUTPUT="$1" FORMAT="${2:-tar}" TARGET="$3"
+  python3 - "$OUTPUT" "$FORMAT" "$TARGET" <<'PY'
+import io, sys, tarfile
+output, fmt, target = sys.argv[1], sys.argv[2], sys.argv[3]
+mode = "w:gz" if fmt == "tar.gz" else "w"
+with tarfile.open(output, mode, format=tarfile.USTAR_FORMAT) as t:
+    payload = b"web: python3 -m http.server $PORT\n"
+    fi = tarfile.TarInfo("myapp/Procfile")
+    fi.size = len(payload)
+    t.addfile(fi, io.BytesIO(payload))
+    link = tarfile.TarInfo("myapp/linked.txt")
+    link.type = tarfile.LNKTYPE
+    link.linkname = target
+    t.addfile(link)
+PY
+}
+
+create_repeated_separator_tar() {
+  local OUTPUT="$1"
+  python3 - "$OUTPUT" <<'PY'
+import io, sys, tarfile
+with tarfile.open(sys.argv[1], "w", format=tarfile.USTAR_FORMAT) as t:
+    for name, data in [("myapp/app.json", b"{}\n"), ("myapp//nested/file.txt", b"nested\n")]:
+        fi = tarfile.TarInfo(name)
+        fi.size = len(data)
+        t.addfile(fi, io.BytesIO(data))
+PY
+}
+
+create_named_entries_tar() {
+  local OUTPUT="$1"
+  shift
+  python3 - "$OUTPUT" "$@" <<'PY'
+import io, sys, tarfile
+with tarfile.open(sys.argv[1], "w", format=tarfile.USTAR_FORMAT) as t:
+    for name in sys.argv[2:]:
+        fi = tarfile.TarInfo(name)
+        if name.endswith("/"):
+            fi.type = tarfile.DIRTYPE
+            t.addfile(fi)
+        else:
+            fi.size = 1
+            t.addfile(fi, io.BytesIO(b"x"))
+PY
+}
+
 @test "(archive-security) git:from-archive rejects tar with absolute symlink target" {
   create_absolute_symlink_tar "$ARCHIVE_TMP_DIR/evil.tar" "tar"
   run /bin/bash -c "cat $ARCHIVE_TMP_DIR/evil.tar | dokku git:from-archive $TEST_APP --"
@@ -406,4 +453,104 @@ PY
   echo "status: $status"
   assert_success
   assert_output "20000"
+}
+
+@test "(archive-security) git:from-archive rejects tar with absolute hard link target" {
+  create_hardlink_tar "$ARCHIVE_TMP_DIR/evil.tar" "tar" "/tmp/dokku-archive-security-canary.txt"
+  run /bin/bash -c "cat $ARCHIVE_TMP_DIR/evil.tar | dokku git:from-archive $TEST_APP --"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Archive contains hard links with absolute targets"
+}
+
+@test "(archive-security) git:from-archive rejects tar.gz with traversal hard link target" {
+  create_hardlink_tar "$ARCHIVE_TMP_DIR/evil.tar.gz" "tar.gz" "myapp/../../tmp/dokku-archive-security-canary.txt"
+  run /bin/bash -c "cat $ARCHIVE_TMP_DIR/evil.tar.gz | dokku git:from-archive --archive-type tar.gz $TEST_APP --"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Archive contains hard links pointing outside extraction directory"
+}
+
+@test "(archive-security) certs:add rejects tar with absolute hard link target" {
+  create_hardlink_tar "$ARCHIVE_TMP_DIR/evil-certs.tar" "tar" "/tmp/dokku-archive-security-canary.txt"
+  run /bin/bash -c "cat $ARCHIVE_TMP_DIR/evil-certs.tar | dokku certs:add $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Archive contains hard links with absolute targets"
+}
+
+@test "(archive-security) tar validation accepts hard links between archive entries" {
+  create_hardlink_tar "$ARCHIVE_TMP_DIR/safe.tar" "tar" "myapp/Procfile"
+  run /bin/bash -c "export $(dokku_env); source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-validate-tar-entries $ARCHIVE_TMP_DIR/safe.tar tar"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+}
+
+@test "(archive-security) tar extraction keeps entries with repeated separators under the shared folder" {
+  create_repeated_separator_tar "$ARCHIVE_TMP_DIR/layout.tar"
+  mkdir -p "$ARCHIVE_TMP_DIR/out"
+  run /bin/bash -c "export $(dokku_env); source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-tar-shared-folder-count $ARCHIVE_TMP_DIR/layout.tar"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "1"
+
+  run /bin/bash -c "export $(dokku_env); source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-extract-tar $ARCHIVE_TMP_DIR/layout.tar $ARCHIVE_TMP_DIR/out tar && fn-archive-descend-lone-directories $ARCHIVE_TMP_DIR/out 1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "$ARCHIVE_TMP_DIR/out/myapp"
+  [[ -f "$ARCHIVE_TMP_DIR/out/myapp/nested/file.txt" ]]
+  [[ ! -e /nested ]]
+}
+
+@test "(archive-security) tar shared folder count ignores leading dot folders" {
+  create_named_entries_tar "$ARCHIVE_TMP_DIR/dot.tar" "./myapp/a.txt" "./myapp/b.txt"
+  run /bin/bash -c "export $(dokku_env); source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-tar-shared-folder-count $ARCHIVE_TMP_DIR/dot.tar"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "1"
+
+  create_named_entries_tar "$ARCHIVE_TMP_DIR/single.tar" "a/b/c.txt"
+  run /bin/bash -c "export $(dokku_env); source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-tar-shared-folder-count $ARCHIVE_TMP_DIR/single.tar"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "2"
+
+  create_named_entries_tar "$ARCHIVE_TMP_DIR/flat.tar" "a.txt" "b.txt"
+  run /bin/bash -c "export $(dokku_env); source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-tar-shared-folder-count $ARCHIVE_TMP_DIR/flat.tar"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "0"
+}
+
+@test "(archive-security) lone directory descent stops at folders with several entries and at symlinks" {
+  mkdir -p "$ARCHIVE_TMP_DIR/tree/a/b" "$ARCHIVE_TMP_DIR/linked" "$ARCHIVE_TMP_DIR/elsewhere/inner"
+  touch "$ARCHIVE_TMP_DIR/tree/a/b/x" "$ARCHIVE_TMP_DIR/tree/a/b/y"
+  ln -s "$ARCHIVE_TMP_DIR/elsewhere" "$ARCHIVE_TMP_DIR/linked/link"
+
+  run /bin/bash -c "export $(dokku_env); source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-descend-lone-directories $ARCHIVE_TMP_DIR/tree 5"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "$ARCHIVE_TMP_DIR/tree/a/b"
+
+  run /bin/bash -c "export $(dokku_env); source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-descend-lone-directories $ARCHIVE_TMP_DIR/tree 1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "$ARCHIVE_TMP_DIR/tree/a"
+
+  run /bin/bash -c "export $(dokku_env); source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-descend-lone-directories $ARCHIVE_TMP_DIR/linked 5"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "$ARCHIVE_TMP_DIR/linked"
 }
