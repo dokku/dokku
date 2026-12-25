@@ -484,7 +484,7 @@ PY
 
 @test "(archive-security) tar validation accepts hard links between archive entries" {
   create_hardlink_tar "$ARCHIVE_TMP_DIR/safe.tar" "tar" "myapp/Procfile"
-  run /bin/bash -c "source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-validate-tar-entries $ARCHIVE_TMP_DIR/safe.tar tar"
+  run /bin/bash -c "export $(dokku_env); source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-validate-tar-entries $ARCHIVE_TMP_DIR/safe.tar tar"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -493,13 +493,13 @@ PY
 @test "(archive-security) tar extraction keeps entries with repeated separators under the shared folder" {
   create_repeated_separator_tar "$ARCHIVE_TMP_DIR/layout.tar"
   mkdir -p "$ARCHIVE_TMP_DIR/out"
-  run /bin/bash -c "source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-tar-shared-folder-count $ARCHIVE_TMP_DIR/layout.tar"
+  run /bin/bash -c "export $(dokku_env); source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-tar-shared-folder-count $ARCHIVE_TMP_DIR/layout.tar"
   echo "output: $output"
   echo "status: $status"
   assert_success
   assert_output "1"
 
-  run /bin/bash -c "source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-extract-tar $ARCHIVE_TMP_DIR/layout.tar $ARCHIVE_TMP_DIR/out tar && fn-archive-descend-lone-directories $ARCHIVE_TMP_DIR/out 1"
+  run /bin/bash -c "export $(dokku_env); source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-extract-tar $ARCHIVE_TMP_DIR/layout.tar $ARCHIVE_TMP_DIR/out tar && fn-archive-descend-lone-directories $ARCHIVE_TMP_DIR/out 1"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -510,21 +510,21 @@ PY
 
 @test "(archive-security) tar shared folder count ignores leading dot folders" {
   create_named_entries_tar "$ARCHIVE_TMP_DIR/dot.tar" "./myapp/a.txt" "./myapp/b.txt"
-  run /bin/bash -c "source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-tar-shared-folder-count $ARCHIVE_TMP_DIR/dot.tar"
+  run /bin/bash -c "export $(dokku_env); source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-tar-shared-folder-count $ARCHIVE_TMP_DIR/dot.tar"
   echo "output: $output"
   echo "status: $status"
   assert_success
   assert_output "1"
 
   create_named_entries_tar "$ARCHIVE_TMP_DIR/single.tar" "a/b/c.txt"
-  run /bin/bash -c "source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-tar-shared-folder-count $ARCHIVE_TMP_DIR/single.tar"
+  run /bin/bash -c "export $(dokku_env); source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-tar-shared-folder-count $ARCHIVE_TMP_DIR/single.tar"
   echo "output: $output"
   echo "status: $status"
   assert_success
   assert_output "2"
 
   create_named_entries_tar "$ARCHIVE_TMP_DIR/flat.tar" "a.txt" "b.txt"
-  run /bin/bash -c "source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-tar-shared-folder-count $ARCHIVE_TMP_DIR/flat.tar"
+  run /bin/bash -c "export $(dokku_env); source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-tar-shared-folder-count $ARCHIVE_TMP_DIR/flat.tar"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -536,19 +536,19 @@ PY
   touch "$ARCHIVE_TMP_DIR/tree/a/b/x" "$ARCHIVE_TMP_DIR/tree/a/b/y"
   ln -s "$ARCHIVE_TMP_DIR/elsewhere" "$ARCHIVE_TMP_DIR/linked/link"
 
-  run /bin/bash -c "source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-descend-lone-directories $ARCHIVE_TMP_DIR/tree 5"
+  run /bin/bash -c "export $(dokku_env); source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-descend-lone-directories $ARCHIVE_TMP_DIR/tree 5"
   echo "output: $output"
   echo "status: $status"
   assert_success
   assert_output "$ARCHIVE_TMP_DIR/tree/a/b"
 
-  run /bin/bash -c "source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-descend-lone-directories $ARCHIVE_TMP_DIR/tree 1"
+  run /bin/bash -c "export $(dokku_env); source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-descend-lone-directories $ARCHIVE_TMP_DIR/tree 1"
   echo "output: $output"
   echo "status: $status"
   assert_success
   assert_output "$ARCHIVE_TMP_DIR/tree/a"
 
-  run /bin/bash -c "source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-descend-lone-directories $ARCHIVE_TMP_DIR/linked 5"
+  run /bin/bash -c "export $(dokku_env); source $PLUGIN_CORE_AVAILABLE_PATH/common/functions && fn-archive-descend-lone-directories $ARCHIVE_TMP_DIR/linked 5"
   echo "output: $output"
   echo "status: $status"
   assert_success
