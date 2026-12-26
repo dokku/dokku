@@ -133,9 +133,9 @@ setup-plugins() {
 setup-sshcommand() {
   echo "Ensure proper sshcommand path"
   echo '/usr/bin/dokku' >"${DOKKU_ROOT}/.sshcommand"
-  if [[ -f .ssh/authorized_keys ]]; then
+  if [[ -f "${DOKKU_ROOT}/.ssh/authorized_keys" ]]; then
     sed -i.bak 's#/usr/local/bin/dokku#/usr/bin/dokku#' "${DOKKU_ROOT}/.ssh/authorized_keys"
-    rm "${DOKKU_ROOT}/.ssh/authorized_keys"
+    rm -f "${DOKKU_ROOT}/.ssh/authorized_keys.bak"
   fi
 }
 
