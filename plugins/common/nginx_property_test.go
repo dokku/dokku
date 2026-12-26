@@ -40,7 +40,7 @@ func TestValidateNginxPropertyValue(t *testing.T) {
 		"access-log-path":         {"relative.log", "/var/log/app.log; error_log off"},
 		"allow-scripting":         {"yes"},
 		"bind-address-ipv4":       {"::1", "localhost", "127.0.0.1,", "127.0.0.1,localhost", "127.0.0.1;10.0.0.2", "127.0.0.1, 10.0.0.2"},
-		"bind-address-ipv6":       {"127.0.0.1", "::1,", "::1,127.0.0.1", "::1, fd00::2"},
+		"bind-address-ipv6":       {"127.0.0.1", "::1,", "::1,127.0.0.1", "::1, fd00::2", "[::1", "::1]"},
 		"client-body-timeout":     {"60s;", "forever"},
 		"client-max-body-size":    {"1m\n"},
 		"disable-custom-config":   {"yes"},

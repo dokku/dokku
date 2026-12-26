@@ -56,7 +56,9 @@ func ValidateNginxPropertyValue(key string, value string) error {
 		return nil
 	case "bind-address-ipv6":
 		for _, address := range strings.Split(value, ",") {
-			address = strings.TrimSuffix(strings.TrimPrefix(address, "["), "]")
+			if strings.HasPrefix(address, "[") && strings.HasSuffix(address, "]") {
+				address = address[1 : len(address)-1]
+			}
 			if ip := net.ParseIP(address); ip == nil || ip.To4() != nil {
 				return fmt.Errorf("Invalid value for %s: must be an IPv6 address or a comma-separated list of IPv6 addresses", key)
 			}

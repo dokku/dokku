@@ -74,11 +74,34 @@ fn-nginx-bind-address-ipv6() {
   fn-get-property --app "$APP" "bind-address-ipv6"
 }
 
+fn-nginx-strip-ipv6-brackets() {
+  declare desc="strips matching surrounding brackets from each comma-separated IPv6 address"
+  declare VALUE="$1"
+  local IFS=','
+  local -a addresses=()
+  local -a normalized=()
+  local addr
+
+  [[ -z "$VALUE" ]] && return 0
+  read -ra addresses <<<"$VALUE"
+  for addr in "${addresses[@]}"; do
+    if [[ "$addr" == \[*\] ]]; then
+      addr="${addr#\[}"
+      addr="${addr%\]}"
+    fi
+    normalized+=("$addr")
+  done
+  (
+    IFS=','
+    echo "${normalized[*]}"
+  )
+}
+
 fn-nginx-computed-bind-address-ipv6() {
   declare desc="get the computed ipv6 bind address"
   declare APP="$1"
 
-  fn-get-property --app "$APP" --computed "bind-address-ipv6"
+  fn-nginx-strip-ipv6-brackets "$(fn-get-property --app "$APP" --computed "bind-address-ipv6")"
 }
 
 fn-nginx-global-bind-address-ipv6() {
@@ -411,7 +434,7 @@ fn-nginx-vhosts-write-default-vhost-listen() {
   declare desc="writes the catch-all site listen directives from the global bind addresses"
   local LISTEN_DIR="$(fn-nginx-vhosts-default-vhost-listen-dir)"
   local BIND_ADDRESS_IP4="$(fn-plugin-property-get-default "nginx" "--global" "bind-address-ipv4" "")"
-  local BIND_ADDRESS_IP6="$(fn-plugin-property-get-default "nginx" "--global" "bind-address-ipv6" "::")"
+  local BIND_ADDRESS_IP6="$(fn-nginx-strip-ipv6-brackets "$(fn-plugin-property-get-default "nginx" "--global" "bind-address-ipv6" "::")")"
   local scheme STAGED_FILE
 
   mkdir -p "$LISTEN_DIR"
