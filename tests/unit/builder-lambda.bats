@@ -245,6 +245,24 @@ teardown() {
   assert_success
 }
 
+@test "(builder-lambda) [source] app source laid out as a git repository" {
+  run /bin/bash -c "dokku builder:set $TEST_APP selected lambda"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku scheduler:set $TEST_APP selected null"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run deploy_app lambda-python "dokku@$DOKKU_DOMAIN:$TEST_APP" add_source_repository_layout
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_source_program_not_run
+}
+
 inject_lambda_yml() {
   local APP="$1"
   local APP_REPO_DIR="$2"
