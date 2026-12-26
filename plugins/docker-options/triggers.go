@@ -125,14 +125,16 @@ func emitFilteredOptions(appName, phase, imageSourceType string, options []strin
 			continue
 		}
 
-		switch imageSourceType {
-		case "dockerfile", "nixpacks", "railpack":
-			if hasAnyPrefix(option, "--link", "-v", "--volume") {
-				continue
-			}
-		case "herokuish":
-			if hasAnyPrefix(option, "--file", "--build-args") {
-				continue
+		if phase == "build" {
+			switch imageSourceType {
+			case "dockerfile", "nixpacks", "railpack":
+				if hasAnyPrefix(option, "--link", "-v", "--volume") {
+					continue
+				}
+			case "herokuish":
+				if hasAnyPrefix(option, "--file", "--build-arg") {
+					continue
+				}
 			}
 		}
 

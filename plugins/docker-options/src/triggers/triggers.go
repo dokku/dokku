@@ -29,12 +29,10 @@ func main() {
 		err = dockeroptions.TriggerDockerArgs("build", appName, imageSourceType, "")
 	case "docker-args-deploy":
 		appName := flag.Arg(0)
-		imageSourceType := flag.Arg(1)
-		err = dockeroptions.TriggerDockerArgs("deploy", appName, imageSourceType, "")
+		err = dockeroptions.TriggerDockerArgs("deploy", appName, "", "")
 	case "docker-args-run":
 		appName := flag.Arg(0)
-		imageSourceType := flag.Arg(1)
-		err = dockeroptions.TriggerDockerArgs("run", appName, imageSourceType, "")
+		err = dockeroptions.TriggerDockerArgs("run", appName, "", "")
 	case "docker-args-process-deploy":
 		appName := flag.Arg(0)
 		imageSourceType := flag.Arg(1)
