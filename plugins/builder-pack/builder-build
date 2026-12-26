@@ -63,15 +63,15 @@ trigger-builder-pack-builder-build() {
   fi
 
   if [ -n "$BUILDPACK_URL" ]; then
-    PACK_ARGS+=("--builder")
+    PACK_ARGS+=("--buildpack")
     PACK_ARGS+=("$BUILDPACK_URL")
   elif [ -f "$SOURCECODE_WORK_DIR/.buildpacks" ]; then
-    while read -r buildpack; do
+    while read -r buildpack || [[ -n "$buildpack" ]]; do
       if [ -z "$buildpack" ]; then
         continue
       fi
 
-      PACK_ARGS+=("--builder")
+      PACK_ARGS+=("--buildpack")
       PACK_ARGS+=("$buildpack")
     done <"$SOURCECODE_WORK_DIR/.buildpacks"
   fi
