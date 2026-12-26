@@ -27,6 +27,7 @@ var hostReservedEnvKeys = map[string]bool{
 var hostReservedEnvPrefixes = []string{
 	"BASH_",
 	"BUILDKIT_",
+	"BUILDX_",
 	"DOCKER_",
 	"DOKKU_",
 	"GIT_",

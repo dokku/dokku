@@ -108,6 +108,12 @@ dokku builder:set node-js-app skip-cleanup
 
 For backwards compatibility with bootstrap-time configuration, the `DOKKU_SKIP_CLEANUP` environment variable in `/etc/environment` or `~dokku/.dokkurc/*` is still honored when the `skip-cleanup` property is unset. The property is the canonical interface and takes precedence when set.
 
+#### Source control information in images
+
+Builds do not record the commit or remote of the build directory in the image. Dokku sets `BUILDX_GIT_INFO=false` and `BUILDX_GIT_LABELS=false` for every command, and neither can be changed from `/etc/default/dokku`, `~dokku/.dokkurc` or the app config.
+
+The deployed commit is available to the app in the environment variable named by [`git:set rev-env-var`](/docs/deployment/methods/git.md#configuring-the-git_rev-environment-variable), `GIT_REV` by default.
+
 ### Displaying builder reports for an app
 
 You can get a report about the app's builder status using the `builder:report` command:
