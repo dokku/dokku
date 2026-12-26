@@ -148,7 +148,7 @@ execute_dokku_cmd() {
   PLUGIN_ALIASES["lambda"]="builder-lambda"
   PLUGIN_ALIASES["nixpacks"]="builder-nixpacks"
   PLUGIN_ALIASES["pack"]="builder-pack"
-  PLUGIN_ALIASES["rails"]="builder-railpack"
+  PLUGIN_ALIASES["railpack"]="builder-railpack"
 
   local plugin_alias_source="${PLUGIN_NAME%%:*}"
   local plugin_alias_target="${PLUGIN_ALIASES[$plugin_alias_source]}"
