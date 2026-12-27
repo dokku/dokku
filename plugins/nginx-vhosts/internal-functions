@@ -249,6 +249,21 @@ fn-nginx-computed-dns-zone() {
   fn-get-property --app "$APP" --computed "dns-zone"
 }
 
+fn-nginx-listener-host() {
+  declare desc="get the upstream hostname for an app process type on the network nginx uses to reach it"
+  declare APP="$1" PROC_TYPE="$2" DNS_ZONE="$3"
+  local NETWORK
+
+  NETWORK="$(plugn trigger network-get-property "$APP" initial-network)"
+  NETWORK="${NETWORK:-bridge}"
+  if [[ "${NETWORK,,}" == "host" ]]; then
+    echo "127.0.0.1"
+    return
+  fi
+
+  echo "${APP}.${PROC_TYPE}.${NETWORK,,}.${DNS_ZONE}"
+}
+
 fn-nginx-global-dns-zone() {
   declare desc="get the global dns-zone value"
   declare APP="$1"

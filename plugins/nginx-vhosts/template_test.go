@@ -30,7 +30,7 @@ func defaultVars() map[string]interface{} {
 		"SSL_INUSE":                   "",
 		"APP_SSL_PATH":                "/home/dokku/app/tls",
 		"DOKKU_APP_WEB_LISTENERS":     "127.0.0.1:5000",
-		"DOKKU_APP_WEB_LISTENER_HOST": "app.web.docker",
+		"DOKKU_APP_WEB_LISTENER_HOST": "app.web.bridge.docker",
 		"PROXY_PORT_MAP":              "http:80:5000",
 		"PROXY_UPSTREAM_PORTS":        "5000",
 		"PROXY_PORT":                  "80",
@@ -130,7 +130,7 @@ func TestTemplate_HTTPOnlyBasicProxyWithResolver(t *testing.T) {
 	mustContain(t, out, "listen      [::]:80;")
 	mustContain(t, out, "resolver 127.0.0.1:1053 valid=10s ipv6=off;")
 	mustContain(t, out, "resolver_timeout 5s;")
-	mustContain(t, out, `set $dokku_upstream "app.web.docker:5000";`)
+	mustContain(t, out, `set $dokku_upstream "app.web.bridge.docker:5000";`)
 	mustContain(t, out, "proxy_pass http://$dokku_upstream;")
 	mustNotContain(t, out, "upstream app-5000 {")
 }
@@ -367,7 +367,7 @@ func TestTemplate_GRPCNoSSLWithResolver(t *testing.T) {
 	v["PROXY_UPSTREAM_PORTS"] = "50051"
 	out := renderTemplate(t, v)
 	mustContain(t, out, "resolver 127.0.0.1:1053 valid=10s ipv6=off;")
-	mustContain(t, out, `set $dokku_upstream "app.web.docker:50051";`)
+	mustContain(t, out, `set $dokku_upstream "app.web.bridge.docker:50051";`)
 	mustContain(t, out, "grpc_pass grpc://$dokku_upstream;")
 }
 
