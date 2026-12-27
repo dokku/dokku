@@ -493,7 +493,7 @@ fn-nginx-vhosts-render-template() {
       SIGIL_PARAMS+=("DOKKU_APP_${UPP_PROC_TYPE}_LISTENERS=$LISTENERS")
       LISTENER_HOST=""
       if [[ -n "$NGINX_DNS_ZONE" ]]; then
-        LISTENER_HOST="${APP}.${PROC_TYPE}.${NGINX_DNS_ZONE}"
+        LISTENER_HOST="$(fn-nginx-listener-host "$APP" "$PROC_TYPE" "$NGINX_DNS_ZONE")"
       fi
       SIGIL_PARAMS+=("DOKKU_APP_${UPP_PROC_TYPE}_LISTENER_HOST=$LISTENER_HOST")
     done < <(plugn trigger ps-current-scale "$APP")

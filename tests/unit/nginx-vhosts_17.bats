@@ -13,6 +13,7 @@ teardown() {
   dokku --quiet nginx:set --global dns-resolver
   dokku --quiet nginx:set --global dns-zone
   destroy_app
+  delete_network "$TEST_NETWORK" || true
   [[ -f "$DOKKU_ROOT/VHOST.bak" ]] && mv "$DOKKU_ROOT/VHOST.bak" "$DOKKU_ROOT/VHOST" && chown dokku:dokku "$DOKKU_ROOT/VHOST"
   global_teardown
 }
@@ -87,9 +88,39 @@ teardown() {
   assert_success
   assert_output_contains "resolver 127.0.0.1:1053 valid=10s ipv6=off"
   assert_output_contains "set \$dokku_upstream"
-  assert_output_contains "${TEST_APP}.web.docker:"
+  assert_output_contains "${TEST_APP}.web.bridge.docker:"
   assert_output_contains "proxy_pass http://\$dokku_upstream"
   assert_output_not_contains "upstream ${TEST_APP}-"
+}
+
+@test "(nginx-vhosts) dns-resolver upstream uses the app's initial-network" {
+  run create_network "$TEST_NETWORK"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku network:set $TEST_APP initial-network $TEST_NETWORK"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku nginx:set --global dns-resolver 127.0.0.1:1053"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run deploy_app python dokku@$DOKKU_DOMAIN:$TEST_APP
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku nginx:show-config $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "set \$dokku_upstream \"${TEST_APP}.web.${TEST_NETWORK}.docker:"
+
+  assert_http_localhost_response http "$TEST_APP.$DOKKU_DOMAIN" 80 / "" 200
 }
 
 @test "(nginx-vhosts) unsetting dns-resolver reverts to IP-based upstream" {
