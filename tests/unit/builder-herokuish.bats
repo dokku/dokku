@@ -287,6 +287,29 @@ teardown() {
   assert_failure
 }
 
+@test "(builder-herokuish) [source] app source laid out as a git repository" {
+  run /bin/bash -c "dokku builder-herokuish:set $TEST_APP allowed true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku builder:set $TEST_APP selected herokuish"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku scheduler:set $TEST_APP selected null"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run deploy_app python "dokku@$DOKKU_DOMAIN:$TEST_APP" add_source_repository_layout
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_source_program_not_run
+}
+
 @test "(builder-herokuish) run" {
   run /bin/bash -c "dokku config:set $TEST_APP SECRET_KEY=fjdkslafjdk"
   echo "output: $output"

@@ -778,6 +778,52 @@ add_requirements_txt_cnb() {
   add_requirements_txt "$APP" "$APP_REPO_DIR"
 }
 
+source_program_marker() {
+  declare desc="prints the file a program from an app's source writes when it runs"
+  declare APP="$1"
+  echo "/var/tmp/dokku-source-program-$APP"
+}
+
+add_source_repository_layout() {
+  declare desc="lays out a directory as a repository whose config names a program in the directory"
+  declare APP="$1" DIRECTORY="$2"
+  local MARKER
+  MARKER="$(source_program_marker "$APP")"
+  rm -f "$MARKER"
+
+  mkdir -p "$DIRECTORY/objects/info" "$DIRECTORY/refs/heads"
+  echo "placeholder" >"$DIRECTORY/objects/info/placeholder"
+  echo "ref: refs/heads/main" >"$DIRECTORY/HEAD"
+  printf '%040d\n' 1 >"$DIRECTORY/refs/heads/main"
+  git config --file "$DIRECTORY/config" core.repositoryformatversion 1
+  git config --file "$DIRECTORY/config" core.bare false
+  git config --file "$DIRECTORY/config" core.worktree .
+  git config --file "$DIRECTORY/config" remote.origin.url .
+  git config --file "$DIRECTORY/config" remote.origin.promisor true
+  git config --file "$DIRECTORY/config" remote.origin.uploadpack ./write-marker
+  printf '#!/bin/sh\nid -un >"%s"\nexit 1\n' "$MARKER" >"$DIRECTORY/write-marker"
+  chmod +x "$DIRECTORY/write-marker"
+}
+
+add_dockerfile_source_repository_layout() {
+  declare desc="replaces an app with a minimal Dockerfile app laid out as a repository"
+  declare APP="$1" DIRECTORY="$2"
+  rm -f "$DIRECTORY/app.json" "$DIRECTORY/Procfile"
+  printf 'FROM busybox:1.36\nEXPOSE 5000\nCMD ["httpd", "-f", "-p", "5000", "-h", "/etc"]\n' >"$DIRECTORY/Dockerfile"
+  add_source_repository_layout "$APP" "$DIRECTORY"
+}
+
+assert_source_program_not_run() {
+  declare desc="fails if a program from the app's source ran on the host"
+  local MARKER
+  MARKER="$(source_program_marker "$TEST_APP")"
+  run test -e "$MARKER"
+  echo "marker: $MARKER"
+  echo "status: $status"
+  rm -f "$MARKER"
+  assert_failure
+}
+
 create_network() {
   local NETWORK_NAME="${1:-$TEST_NETWORK}"
 

@@ -38,6 +38,8 @@ DOKKU_DISTRO=$(
 # Specify twice so that only host-level
 # configuration can ever override the DOCKER_BIN value
 export DOCKER_BIN=${DOCKER_BIN:="docker"}
+export BUILDX_GIT_INFO=false
+export BUILDX_GIT_LABELS=false
 
 export DOKKU_IMAGE=${DOKKU_IMAGE:="gliderlabs/herokuish:latest-24"}
 export DOKKU_CNB_BUILDER=${DOKKU_CNB_BUILDER:="heroku/builder:24"}

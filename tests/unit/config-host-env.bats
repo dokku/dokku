@@ -39,7 +39,7 @@ teardown() {
 }
 
 @test "(config) [host env] internal export leaves out reserved keys" {
-  run dokku config:set --no-restart "$TEST_APP" BASH_ENV=/tmp/x DOCKER_BIN=sh PATH=/app/bin SIGIL_DELIMS='[[,]]' DATABASE_URL=postgres://db
+  run dokku config:set --no-restart "$TEST_APP" BASH_ENV=/tmp/x DOCKER_BIN=sh PATH=/app/bin SIGIL_DELIMS='[[,]]' BUILDX_GIT_INFO=true BUILDX_GIT_LABELS=full DATABASE_URL=postgres://db
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -53,6 +53,7 @@ teardown() {
   assert_output_not_contains "DOCKER_BIN"
   assert_output_not_contains "export PATH"
   assert_output_not_contains "SIGIL_DELIMS"
+  assert_output_not_contains "BUILDX_"
 }
 
 @test "(config) [host env] app config does not change the calling shell" {

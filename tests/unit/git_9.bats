@@ -113,6 +113,19 @@ teardown() {
   assert_output "blob"
 }
 
+@test "(git:from-archive) archive laid out as a git repository" {
+  run /bin/bash -c "dokku builder:set $TEST_APP selected dockerfile"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  add_dockerfile_source_repository_layout "$TEST_APP" "$SOURCE_ROOT/src"
+
+  deploy_source_archive
+  assert_success
+  assert_source_program_not_run
+}
+
 @test "(git:from-image) build directory that includes a git repository" {
   local BUILD_DIR="/var/lib/dokku/data/git/$TEST_APP/build-dir/src"
   commit_source_repository "$SOURCE_ROOT/src"
