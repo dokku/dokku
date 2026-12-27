@@ -82,17 +82,19 @@ func TestCertManagerUpgradeFromCurrentRelease(t *testing.T) {
 
 func TestLonghornUpgradeSteps(t *testing.T) {
 	cases := []struct {
-		name   string
-		target string
-		want   []string
+		name      string
+		installed string
+		target    string
+		want      []string
 	}{
-		{name: "the pinned version is reached through 1.12", target: "1.13.1", want: []string{"1.12.2", "1.13.1"}},
-		{name: "a cluster capped to the fallback stays on 1.12", target: "1.12.2", want: []string{"1.12.2"}},
+		{name: "an old release moves one minor at a time", installed: "1.5.3", target: "1.13.1", want: []string{"1.6.4", "1.7.3", "1.8.2", "1.9.2", "1.10.5", "1.11.2", "1.12.2", "1.13.1"}},
+		{name: "the pinned version is reached through 1.12", installed: "1.11.2", target: "1.13.1", want: []string{"1.12.2", "1.13.1"}},
+		{name: "a cluster capped to the fallback stays on 1.12", installed: "1.11.2", target: "1.12.2", want: []string{"1.12.2"}},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			hooks, err := selectChartHooks("longhorn", "1.11.2", tc.target)
+			hooks, err := selectChartHooks("longhorn", tc.installed, tc.target)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -100,7 +102,7 @@ func TestLonghornUpgradeSteps(t *testing.T) {
 			steps := summarizeSteps(chartUpgradeSteps(ChartInstallPlan{
 				Chart:             HelmChart{ReleaseName: "longhorn", Version: "1.13.1"},
 				Hooks:             hooks,
-				InstalledRevision: Release{Name: "longhorn", Version: "1.11.2"},
+				InstalledRevision: Release{Name: "longhorn", Version: tc.installed},
 				Target:            ChartTarget{Version: tc.target},
 			}))
 

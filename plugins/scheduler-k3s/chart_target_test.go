@@ -102,6 +102,7 @@ func TestResolveChartTargetForBundledCharts(t *testing.T) {
 		"v1.25.16+k3s4",
 		"v1.29.15+k3s1",
 		"v1.30.14+k3s2",
+		"v1.32.6+k3s1",
 		"v1.33.6+k3s1",
 		"v1.36.7+k3s1",
 		"v1.37.4+k3s1",
