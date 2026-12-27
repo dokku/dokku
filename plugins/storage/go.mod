@@ -6,7 +6,7 @@ require (
 	github.com/dokku/dokku/plugins/common v0.0.0-00010101000000-000000000000
 	github.com/dokku/dokku/plugins/docker-options v0.0.0-00010101000000-000000000000
 	github.com/mattn/go-isatty v0.0.24
-	github.com/onsi/gomega v1.47.0
+	github.com/onsi/gomega v1.47.2
 	github.com/spf13/pflag v1.1.0
 )
 
