@@ -6,14 +6,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/dokku/dokku/plugins/common"
 	dockeroptions "github.com/dokku/dokku/plugins/docker-options"
 )
 
-// TriggerDockerArgsProcessDeploy outputs the logs plugin docker options for an app
-func TriggerDockerArgsProcessDeploy(appName string) error {
+// TriggerDockerArgsProcessDeploy outputs the logs plugin docker options for a
+// process of an app
+func TriggerDockerArgsProcessDeploy(appName string, processType string) error {
 	stdin, err := io.ReadAll(os.Stdin)
 	if err != nil {
 		return err
@@ -24,38 +24,20 @@ func TriggerDockerArgsProcessDeploy(appName string) error {
 		"json-file": true,
 	}
 
-	ignoreMaxSize := false
-	options, err := dockeroptions.GetDockerOptionsForPhase(appName, "deploy")
+	logDriver, err := configuredLogDriver(appName, processType)
 	if err != nil {
 		return err
 	}
 
-	hasDriverOpt := false
-	for _, option := range options {
-		if !strings.HasPrefix(option, "--log-driver=") {
-			continue
-		}
-
-		hasDriverOpt = true
-		logDriver := strings.TrimPrefix(option, "--log-driver=")
-		if !allowedDrivers[logDriver] {
-			ignoreMaxSize = true
-		}
-		break
-	}
-
-	if !hasDriverOpt {
+	if logDriver == "" {
 		result, _ := common.CallExecCommand(common.ExecCommandInput{
 			Command: common.DockerBin(),
 			Args:    []string{"system", "info", "--format", "{{ .LoggingDriver }}"},
 		})
-
-		if !allowedDrivers[result.StdoutContents()] {
-			ignoreMaxSize = true
-		}
+		logDriver = result.StdoutContents()
 	}
 
-	if !ignoreMaxSize {
+	if allowedDrivers[logDriver] {
 		maxSize := common.PropertyGet("logs", appName, "max-size")
 		if maxSize == "" {
 			maxSize = common.PropertyGetDefault("logs", "--global", "max-size", MaxSize)
@@ -68,6 +50,29 @@ func TriggerDockerArgsProcessDeploy(appName string) error {
 
 	fmt.Print(string(stdin))
 	return nil
+}
+
+// configuredLogDriver returns the log driver set through docker options for a
+// process. A driver scoped to the process is used over an app-wide one. The
+// driver is empty when neither is set.
+func configuredLogDriver(appName string, processType string) (string, error) {
+	scopes := []string{dockeroptions.DefaultProcessType}
+	if processType != "" && processType != dockeroptions.DefaultProcessType {
+		scopes = []string{processType, dockeroptions.DefaultProcessType}
+	}
+
+	for _, scope := range scopes {
+		options, err := dockeroptions.GetSpecifiedDockerOptionsForProcessPhase(appName, scope, "deploy", []string{"--log-driver"})
+		if err != nil {
+			return "", err
+		}
+
+		if drivers := options["--log-driver"]; len(drivers) > 0 {
+			return drivers[0], nil
+		}
+	}
+
+	return "", nil
 }
 
 // TriggerInstall initializes log configuration
