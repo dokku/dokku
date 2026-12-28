@@ -1016,3 +1016,21 @@ failing_check_callback() {
   assert_success
   assert_output "1"
 }
+
+@test "(scheduler-docker-local) [publish] detects options that publish ports" {
+  for args in "-p 80:5000" "-p=80:5000" "-p80:5000" "--publish 80:5000" "--publish=80:5000" "-P" "-P=true" "--publish-all" "--publish-all=true"; do
+    run /bin/bash -c "source '$PLUGIN_CORE_AVAILABLE_PATH/scheduler-docker-local/internal-functions'; fn-scheduler-docker-local-publishes-ports --init $args"
+    echo "args: $args"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+  done
+
+  for args in "" "-P=false" "--publish-all=false" "--pid=host" "--privileged" "-v /a:/b"; do
+    run /bin/bash -c "source '$PLUGIN_CORE_AVAILABLE_PATH/scheduler-docker-local/internal-functions'; fn-scheduler-docker-local-publishes-ports --init $args"
+    echo "args: $args"
+    echo "output: $output"
+    echo "status: $status"
+    assert_failure
+  done
+}

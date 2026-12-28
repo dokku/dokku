@@ -5,6 +5,22 @@ source "$PLUGIN_AVAILABLE_PATH/config/functions"
 set -eo pipefail
 [[ $DOKKU_TRACE ]] && set -x
 
+fn-scheduler-docker-local-publishes-ports() {
+  declare desc="checks if a list of docker args publishes ports"
+  local arg
+
+  for arg in "$@"; do
+    case "$arg" in
+      -P=false | --publish-all=false) ;;
+      -p* | -P | -P=* | --publish | --publish=* | --publish-all | --publish-all=*)
+        return 0
+        ;;
+    esac
+  done
+
+  return 1
+}
+
 fn-scheduler-docker-local-init-process() {
   declare APP="$1"
   fn-plugin-property-get-default "scheduler-docker-local" "$APP" "init-process" ""

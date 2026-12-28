@@ -60,12 +60,9 @@ fn-scheduler-deploy-process() {
   done < <(fn-docker-args-split "$DOCKER_ARGS")
 
   local port_published=false
-  for arg in "${ARG_ARRAY[@]}"; do
-    if [[ "$arg" == "-p "* ]] || [[ "$arg" =~ "--publish "* ]] || [[ "$arg" == "-P" ]] || [[ "$arg" =~ "--publish-all"* ]]; then
-      port_published=true
-      break
-    fi
-  done
+  if fn-scheduler-docker-local-publishes-ports "${ARG_ARRAY[@]}"; then
+    port_published=true
+  fi
 
   if [[ "$port_published" == "true" ]]; then
     local warned_on_publish=false
