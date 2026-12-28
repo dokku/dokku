@@ -17,6 +17,7 @@ import (
 	"github.com/dokku/dokku/plugins/common"
 	"github.com/dokku/dokku/plugins/config"
 	"github.com/dokku/dokku/plugins/cron"
+	dockeroptions "github.com/dokku/dokku/plugins/docker-options"
 	nginxvhosts "github.com/dokku/dokku/plugins/nginx-vhosts"
 	"github.com/dokku/dokku/plugins/registry"
 	"github.com/fatih/color"
@@ -1212,7 +1213,7 @@ func TriggerSchedulerRun(scheduler string, appName string, envCount int, args []
 		}
 	}
 
-	securityContext, err := getSecurityContext(appName, "run")
+	securityContext, err := getSecurityContext(appName, dockeroptions.DefaultProcessType, "run")
 	if err != nil {
 		return fmt.Errorf("Error getting security context: %w", err)
 	}

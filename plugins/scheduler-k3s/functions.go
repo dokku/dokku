@@ -2398,9 +2398,10 @@ func isNamespacedSysctl(name string) bool {
 }
 
 // parseSysctls converts docker-option key=value pairs into sysctls sorted by name,
-// rejecting any sysctl that cannot take effect within a pod's namespaces.
+// rejecting any sysctl that cannot take effect within a pod's namespaces. The last
+// value is used for a sysctl that is given more than once.
 func parseSysctls(values []string) ([]Sysctl, error) {
-	sysctls := []Sysctl{}
+	sysctlValues := map[string]string{}
 	for _, value := range values {
 		name, sysctlValue, found := strings.Cut(value, "=")
 		if !found || name == "" {
@@ -2411,7 +2412,12 @@ func parseSysctls(values []string) ([]Sysctl, error) {
 			return nil, fmt.Errorf("Sysctl %s is not namespaced and cannot be set on a pod, apply it to the nodes with 'dokku scheduler-k3s:node-sysctls:set %s <value>' instead", name, name)
 		}
 
-		sysctls = append(sysctls, Sysctl{Name: name, Value: sysctlValue})
+		sysctlValues[name] = sysctlValue
+	}
+
+	sysctls := make([]Sysctl, 0, len(sysctlValues))
+	for name, value := range sysctlValues {
+		sysctls = append(sysctls, Sysctl{Name: name, Value: value})
 	}
 
 	sort.Slice(sysctls, func(i int, j int) bool {
@@ -2421,43 +2427,95 @@ func parseSysctls(values []string) ([]Sysctl, error) {
 	return sysctls, nil
 }
 
-func getSecurityContext(appName string, phase string) (SecurityContext, error) {
-	securityContext := SecurityContext{}
-	deployOptions, err := dockeroptions.GetSpecifiedDockerOptionsForPhase(appName, phase, []string{
-		"--cap-add",
-		"--cap-drop",
-		"--privileged",
-		"--sysctl",
-	})
-	if err != nil {
-		return SecurityContext{}, fmt.Errorf("Error getting deploy options: %w", err)
+// securityContextOptions are the docker options that are translated into a
+// kubernetes security context
+var securityContextOptions = []string{
+	"--cap-add",
+	"--cap-drop",
+	"--privileged",
+	"--sysctl",
+}
+
+// getSecurityContext returns the security context for the docker options of an
+// app in the specified phase. Options scoped to the process type are added to
+// the app-wide ones. When both scopes set --privileged or the same sysctl, the
+// value scoped to the process type is used.
+func getSecurityContext(appName string, processType string, phase string) (SecurityContext, error) {
+	scopes := []string{dockeroptions.DefaultProcessType}
+	if processType != "" && processType != dockeroptions.DefaultProcessType {
+		scopes = append(scopes, processType)
 	}
 
-	if _, ok := deployOptions["--privileged"]; ok {
-		securityContext.Privileged = true
-	}
-	if capAdd, ok := deployOptions["--cap-add"]; ok {
-		capabilities := []string{}
-		for _, cap := range capAdd {
-			capabilities = append(capabilities, strings.ToUpper(cap))
+	securityContext := SecurityContext{}
+	sysctlOptions := []string{}
+	for _, scope := range scopes {
+		options, err := dockeroptions.GetSpecifiedDockerOptionsForProcessPhase(appName, scope, phase, securityContextOptions)
+		if err != nil {
+			return SecurityContext{}, fmt.Errorf("Error getting %s options: %w", phase, err)
 		}
-		securityContext.Capabilities.Add = capabilities
-	}
-	if capDrop, ok := deployOptions["--cap-drop"]; ok {
-		capabilities := []string{}
-		for _, cap := range capDrop {
-			capabilities = append(capabilities, strings.ToUpper(cap))
+
+		if values, ok := options["--privileged"]; ok {
+			securityContext.Privileged = isPrivileged(values)
 		}
-		securityContext.Capabilities.Drop = capabilities
+		securityContext.Capabilities.Add = appendCapabilities(securityContext.Capabilities.Add, options["--cap-add"])
+		securityContext.Capabilities.Drop = appendCapabilities(securityContext.Capabilities.Drop, options["--cap-drop"])
+		sysctlOptions = append(sysctlOptions, options["--sysctl"]...)
 	}
-	if sysctlOptions, ok := deployOptions["--sysctl"]; ok {
+
+	if len(sysctlOptions) > 0 {
 		sysctls, err := parseSysctls(sysctlOptions)
 		if err != nil {
 			return SecurityContext{}, err
 		}
 		securityContext.Sysctls = sysctls
 	}
+
 	return securityContext, nil
+}
+
+// processSecurityContext returns the security context for a deployed process
+// type, or nil when no security options are scoped to it and it uses the
+// app-wide one
+func processSecurityContext(appName string, processType string) (*SecurityContext, error) {
+	options, err := dockeroptions.GetSpecifiedDockerOptionsForProcessPhase(appName, processType, "deploy", securityContextOptions)
+	if err != nil {
+		return nil, fmt.Errorf("Error getting deploy options: %w", err)
+	}
+
+	if len(options) == 0 {
+		return nil, nil
+	}
+
+	securityContext, err := getSecurityContext(appName, processType, "deploy")
+	if err != nil {
+		return nil, err
+	}
+
+	return &securityContext, nil
+}
+
+// isPrivileged reports whether the values given to --privileged enable it. The
+// last value is used, and the option enables it when given without a value.
+func isPrivileged(values []string) bool {
+	if len(values) == 0 {
+		return true
+	}
+
+	privileged, err := strconv.ParseBool(values[len(values)-1])
+	return err != nil || privileged
+}
+
+// appendCapabilities adds uppercased capabilities to a list, skipping the ones
+// it already holds
+func appendCapabilities(capabilities []string, values []string) []string {
+	for _, value := range values {
+		capability := strings.ToUpper(value)
+		if !slices.Contains(capabilities, capability) {
+			capabilities = append(capabilities, capability)
+		}
+	}
+
+	return capabilities
 }
 
 func getProcessSpecificKustomizeRootPath(appName string) string {

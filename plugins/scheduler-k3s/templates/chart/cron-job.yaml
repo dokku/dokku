@@ -3,6 +3,10 @@
 # Skip {{ $processName }} as it is not a cron job
 {{- continue }}
 {{- end }}
+{{- $securityContext := default (dict) $.Values.global.security_context }}
+{{- if hasKey $config "security_context" }}
+{{- $securityContext = $config.security_context }}
+{{- end }}
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -79,10 +83,10 @@ spec:
             app.kubernetes.io/part-of: {{ $.Values.global.app_name | quote }}
             dokku.com/cron-hash: {{ $config.cron.hash | quote }}
         spec:
-          {{- if and (hasKey $.Values.global "security_context") $.Values.global.security_context.sysctls }}
+          {{- if $securityContext.sysctls }}
           securityContext:
             sysctls:
-            {{- range $.Values.global.security_context.sysctls }}
+            {{- range $securityContext.sysctls }}
             - name: {{ .name | quote }}
               value: {{ .value | quote }}
             {{- end }}
@@ -124,22 +128,22 @@ spec:
                 {{- end }}
               {{- end }}
             {{- end }}
-            {{- if hasKey $.Values.global "security_context" }}
+            {{- if or $securityContext.privileged $securityContext.capabilities }}
             securityContext:
-              {{- if $.Values.global.security_context.privileged }}
+              {{- if $securityContext.privileged }}
               privileged: true
               {{- end }}
-              {{- if hasKey $.Values.global.security_context "capabilities" }}
+              {{- if hasKey $securityContext "capabilities" }}
               capabilities:
-                {{- if hasKey $.Values.global.security_context.capabilities "add" }}
+                {{- if hasKey $securityContext.capabilities "add" }}
                 add:
-                  {{- range $.Values.global.security_context.capabilities.add }}
+                  {{- range $securityContext.capabilities.add }}
                   - {{ . | quote }}
                   {{- end }}
                 {{- end }}
-                {{- if hasKey $.Values.global.security_context.capabilities "drop" }}
+                {{- if hasKey $securityContext.capabilities "drop" }}
                 drop:
-                  {{- range $.Values.global.security_context.capabilities.drop }}
+                  {{- range $securityContext.capabilities.drop }}
                   - {{ . | quote }}
                   {{- end }}
                 {{- end }}

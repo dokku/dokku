@@ -131,6 +131,46 @@ teardown() {
   assert_success
 }
 
+@test "(scheduler-k3s) docker-options scoped to a process" {
+  if [[ -z "$DOCKERHUB_USERNAME" ]] || [[ -z "$DOCKERHUB_TOKEN" ]]; then
+    skip "skipping due to missing docker.io credentials DOCKERHUB_USERNAME:DOCKERHUB_TOKEN"
+  fi
+
+  INGRESS_CLASS=nginx install_k3s
+
+  run /bin/bash -c "dokku apps:create $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku ps:scale $TEST_APP web=1 worker=1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku docker-options:add --process worker $TEST_APP deploy '--cap-add=NET_ADMIN'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run deploy_app python dokku@$DOKKU_DOMAIN:$TEST_APP
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "kubectl get deployment $TEST_APP-worker -o json | jq -c '.spec.template.spec.containers[0].securityContext.capabilities.add'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output '["NET_ADMIN"]'
+
+  run /bin/bash -c "kubectl get deployment $TEST_APP-web -o json | jq -c '.spec.template.spec.containers[0].securityContext.capabilities.add'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "null"
+}
+
 wait_for_daemonset_deletion() {
   declare desc="waits for a daemonset to be removed from the api server"
   declare NAME="$1"
