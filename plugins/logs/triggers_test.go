@@ -21,6 +21,8 @@ func TestConfiguredLogDriver(t *testing.T) {
 		{name: "process space form", worker: []string{"--log-driver syslog"}, processType: "worker", want: "syslog"},
 		{name: "process wins over app-wide", app: []string{"--log-driver=local"}, worker: []string{"--log-driver syslog"}, processType: "worker", want: "syslog"},
 		{name: "other process uses app-wide", app: []string{"--log-driver=local"}, worker: []string{"--log-driver syslog"}, processType: "web", want: "local"},
+		{name: "last app-wide driver wins", app: []string{"--log-driver json-file", "--log-driver=syslog"}, processType: "web", want: "syslog"},
+		{name: "last process driver wins", worker: []string{"--log-driver=syslog", "--log-driver json-file"}, processType: "worker", want: "json-file"},
 		{name: "no process type uses app-wide", app: []string{"--log-driver=local"}, worker: []string{"--log-driver syslog"}, want: "local"},
 	}
 

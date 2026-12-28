@@ -53,8 +53,9 @@ func TriggerDockerArgsProcessDeploy(appName string, processType string) error {
 }
 
 // configuredLogDriver returns the log driver set through docker options for a
-// process. A driver scoped to the process is used over an app-wide one. The
-// driver is empty when neither is set.
+// process. A driver scoped to the process is used over an app-wide one, and the
+// last one is used when a scope has several, as docker does. The driver is empty
+// when neither is set.
 func configuredLogDriver(appName string, processType string) (string, error) {
 	scopes := []string{dockeroptions.DefaultProcessType}
 	if processType != "" && processType != dockeroptions.DefaultProcessType {
@@ -68,7 +69,7 @@ func configuredLogDriver(appName string, processType string) (string, error) {
 		}
 
 		if drivers := options["--log-driver"]; len(drivers) > 0 {
-			return drivers[0], nil
+			return drivers[len(drivers)-1], nil
 		}
 	}
 
