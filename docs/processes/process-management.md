@@ -439,6 +439,8 @@ dokku ps:set node-js-app restart-policy on-failure
 dokku ps:set node-js-app restart-policy on-failure:20
 ```
 
+A `--restart` option added with `docker-options:add` does not change the restart policy of an app on deploy. The next time plugins are installed, such as during an upgrade, an app-wide `--restart` option in the `deploy` phase is removed and its value is moved to `restart-policy`, unless the app already has a policy or the value is the built-in default. An option added with `--process` is left in place and has no effect.
+
 The number of retries given with `on-failure:` must be a positive integer. Other values are refused when set, and a deploy fails if a previously stored policy does not match one of the formats above.
 
 The default policy (`on-failure:10`) may be restored by passing an empty value:

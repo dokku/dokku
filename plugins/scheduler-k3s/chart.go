@@ -15,6 +15,7 @@ import (
 	"github.com/dokku/dokku/plugins/common"
 	"github.com/dokku/dokku/plugins/config"
 	"github.com/dokku/dokku/plugins/cron"
+	dockeroptions "github.com/dokku/dokku/plugins/docker-options"
 	"github.com/dokku/dokku/plugins/registry"
 	"github.com/dokku/dokku/plugins/storage"
 	"github.com/kballard/go-shellquote"
@@ -300,7 +301,7 @@ func BuildAppChart(ctx context.Context, appName, imageTag string, opts BuildOpti
 		return cleanup(fmt.Errorf("Error getting keda values: %w", err))
 	}
 
-	securityContext, err := getSecurityContext(appName, "deploy")
+	securityContext, err := getSecurityContext(appName, dockeroptions.DefaultProcessType, "deploy")
 	if err != nil {
 		return cleanup(fmt.Errorf("Error getting security context: %w", err))
 	}
@@ -463,17 +464,23 @@ func BuildAppChart(ctx context.Context, appName, imageTag string, opts BuildOpti
 			return cleanup(fmt.Errorf("Error building volumes for process type %s: %w", processType, err))
 		}
 
+		securityContext, err := processSecurityContext(appName, processType)
+		if err != nil {
+			return cleanup(fmt.Errorf("Error getting security context for process type %s: %w", processType, err))
+		}
+
 		processValues := ProcessValues{
-			Annotations:  annotations,
-			Autoscaling:  autoscaling,
-			Args:         args,
-			DeploymentID: resolveProcessDeploymentID(processType, deploymentId, opts.RestartProcessType, opts.PriorProcessDeploymentIDs),
-			Healthchecks: processHealthchecks,
-			Labels:       labels,
-			ProcessType:  ProcessType_Worker,
-			Replicas:     int32(processCount),
-			Resources:    processResources,
-			Volumes:      processVolumes,
+			Annotations:     annotations,
+			Autoscaling:     autoscaling,
+			Args:            args,
+			DeploymentID:    resolveProcessDeploymentID(processType, deploymentId, opts.RestartProcessType, opts.PriorProcessDeploymentIDs),
+			Healthchecks:    processHealthchecks,
+			Labels:          labels,
+			ProcessType:     ProcessType_Worker,
+			Replicas:        int32(processCount),
+			Resources:       processResources,
+			SecurityContext: securityContext,
+			Volumes:         processVolumes,
 		}
 
 		if processType == "web" {
@@ -616,6 +623,15 @@ func BuildAppChart(ctx context.Context, appName, imageTag string, opts BuildOpti
 	if err != nil {
 		return cleanup(fmt.Errorf("Error listing cron jobs: %w", err))
 	}
+
+	var cronContext *SecurityContext
+	if len(cronTasks) > 0 {
+		cronContext, err = cronSecurityContext(appName)
+		if err != nil {
+			return cleanup(fmt.Errorf("Error getting security context for cron tasks: %w", err))
+		}
+	}
+
 	for _, cronTask := range cronTasks {
 		suffix := ""
 		for _, cronJob := range cronJobs {
@@ -677,11 +693,12 @@ func BuildAppChart(ctx context.Context, appName, imageTag string, opts BuildOpti
 				ConcurrencyPolicy:     ProcessCronConcurrencyPolicy(concurrencyPolicy),
 				ActiveDeadlineSeconds: cron.DefaultTTLSeconds,
 			},
-			Labels:      labels,
-			ProcessType: ProcessType_Cron,
-			Replicas:    1,
-			Resources:   processResources,
-			Volumes:     cronVolumes,
+			Labels:          labels,
+			ProcessType:     ProcessType_Cron,
+			Replicas:        1,
+			Resources:       processResources,
+			SecurityContext: cronContext,
+			Volumes:         cronVolumes,
 		}
 		values.Processes[cronTask.ID] = processValues
 	}

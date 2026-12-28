@@ -22,7 +22,8 @@ The `docker-options` plugin allows users to specify custom [container options](h
 Dokku deploys your app in multiple "phases" and the `docker-options` plugin allows you to pass arguments to their underlying docker container:
 
 - `build`: The `build` phase is used to provide container options that are available during the build process for use by the various builders.
-    - A given builder may strip out or ignore options that are unsupported by the builder in question - as an example, the `dockerfile` builder does not support mounted volumes.
+    - Options that a builder does not support are ignored during this phase. The `dockerfile`, `nixpacks`, `railpack` and `pack` builders only keep options supported by their build command, so options such as `--link` and `-v` are ignored by the `dockerfile`, `nixpacks` and `railpack` builders. The `herokuish` builder ignores `--file` and `--build-arg`, and the `lambda` builder ignores all options.
+    - Options are only filtered by builder during the `build` phase. All options are passed to containers created in the `deploy` and `run` phases.
 - `deploy`: The `deploy` phase is used to provide container options that are set on _deployed_ process types. This covers every process type specified in an app `Procfile` as well as any default processes your app may deploy.
     - The `deploy` phase is usually the correct phase to add options for running containers.
 - `run`: The `run` phase is used to provide container options to one-off containers created by `dokku run`, `dokku run:detached`, and any cron tasks specified in your `app.json`.
@@ -42,7 +43,7 @@ Container options configured via the `docker-options` plugin are not used to mod
 
 Docker options are written in Docker's own vocabulary and are passed verbatim to `docker run` by the `docker-local` scheduler. Other schedulers translate only the subset that has an equivalent in their own runtime, and ignore the rest.
 
-The `k3s` scheduler translates `--cap-add`, `--cap-drop`, `--privileged`, and `--sysctl` into their Kubernetes equivalents. See the [k3s scheduler documentation](/docs/deployment/schedulers/k3s.md) for details, including the restriction that only namespaced sysctls can be set on a pod.
+The `k3s` scheduler translates `--cap-add`, `--cap-drop`, `--privileged`, and `--sysctl` into their Kubernetes equivalents. See the [k3s scheduler documentation](/docs/deployment/schedulers/k3s.md) for details, including the restriction that only namespaced sysctls can be set on a pod. Options [scoped to a process type](#process-specific-options) with `--process` are applied to the deployment of that process type only.
 
 ```shell
 dokku docker-options:add node-js-app deploy "--sysctl net.ipv4.ip_unprivileged_port_start=1024"

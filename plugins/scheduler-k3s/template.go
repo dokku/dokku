@@ -154,6 +154,10 @@ type ProcessValues struct {
 	Resources    ProcessResourcesMap `yaml:"resources,omitempty"`
 	Web          ProcessWeb          `yaml:"web,omitempty"`
 
+	// SecurityContext is used instead of the global security context when set,
+	// including when it is empty
+	SecurityContext *SecurityContext `yaml:"security_context,omitempty"`
+
 	// Volumes holds one entry per container mount. The chart renders a
 	// volumeMounts entry for each of them and a pod volume for each distinct
 	// Name, so mounting one storage entry at two container paths belongs here

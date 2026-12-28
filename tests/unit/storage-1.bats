@@ -685,7 +685,7 @@ teardown() {
   assert_success
   run /bin/bash -c "sudo cat /var/lib/dokku/config/storage/$TEST_APP/legacy-mounts-migrated"
   assert_success
-  assert_output "2"
+  assert_output "3"
 
   # Cleanup: unmount + destroy the synthesized legacy entry. We need
   # the entry name from list-entries since legacy-<hash> is content-derived.
@@ -743,7 +743,7 @@ teardown() {
   assert_success
   run /bin/bash -c "sudo cat /var/lib/dokku/config/storage/$TEST_APP/legacy-mounts-migrated"
   assert_success
-  assert_output "2"
+  assert_output "3"
 
   run /bin/bash -c "sudo test -e $flag_dir/$TEST_APP"
   assert_failure

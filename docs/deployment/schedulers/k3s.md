@@ -1308,7 +1308,7 @@ The kernel maintains a per-namespace copy of `net.*` (network namespace) as well
 
 #### Namespaced sysctls
 
-Namespaced sysctls are set with the `docker-options` plugin, and are translated into the pod's `securityContext.sysctls`. A `ps:restart` is required to apply them.
+Namespaced sysctls are set with the `docker-options` plugin, and are translated into the pod's `securityContext.sysctls`. A `ps:restart` is required to apply them. Pass `--process` to `docker-options:add` to set a sysctl on a single process type.
 
 ```shell
 dokku docker-options:add node-js-app deploy "--sysctl net.ipv4.ip_unprivileged_port_start=1024"
@@ -1761,6 +1761,8 @@ This plugin implements various functionality through `plugn` triggers to integra
         - `--privileged`
         - `--sysctl` (namespaced sysctls only, see [Setting kernel sysctls](#setting-kernel-sysctls))
     - `--cap-add` and `--privileged` can only be added by `root` on the Dokku server. See [Options that require root](/docs/advanced-usage/docker-options.md#options-that-require-root).
+    - Options added with `--process` are combined with the app-wide `deploy` options for the deployment of that process type. Capabilities from both are applied. When both set `--privileged` or the same sysctl, the value scoped to the process type is used.
+    - Cron tasks and `dokku run` use the app-wide options of the `run` phase, and do not use the `deploy` options.
 - `cron`
     - A cron task pod evicted or preempted, such as during a node drain, is replaced instead of failing the run. A run that cannot start within 5 minutes of its schedule, such as while the controller manager restarts, is skipped.
 - `enter`

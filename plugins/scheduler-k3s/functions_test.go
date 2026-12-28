@@ -612,6 +612,11 @@ func TestParseSysctls(t *testing.T) {
 			},
 		},
 		{
+			name:   "last value of a repeated sysctl is used",
+			values: []string{"kernel.sem=250", "kernel.sem=500"},
+			want:   []Sysctl{{Name: "kernel.sem", Value: "500"}},
+		},
+		{
 			name:   "value containing an equals sign is preserved",
 			values: []string{"net.ipv4.tcp_rmem=4096 87380 6291456"},
 			want:   []Sysctl{{Name: "net.ipv4.tcp_rmem", Value: "4096 87380 6291456"}},

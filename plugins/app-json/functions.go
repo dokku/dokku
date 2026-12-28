@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -150,6 +151,53 @@ func cleanupDeploymentContainer(containerID string, phase string) error {
 	return nil
 }
 
+// filterDeployTaskDockerArgs removes the docker arguments that should not apply
+// to a deployment task container, such as resource limits, published ports and
+// the restart policy
+func filterDeployTaskDockerArgs(args []string) []string {
+	valueOptions := []string{
+		"--cpus",
+		"--gpus",
+		"--memory",
+		"--memory-reservation",
+		"--memory-swap",
+		"--publish",
+		"--restart",
+		"-p",
+	}
+	booleanFlags := []string{
+		"--publish-all",
+		"-P",
+	}
+
+	filtered := []string{}
+	skipNext := false
+	for _, arg := range args {
+		if skipNext {
+			skipNext = false
+			continue
+		}
+
+		if slices.Contains(valueOptions, arg) {
+			skipNext = true
+			continue
+		}
+
+		name, _, _ := strings.Cut(arg, "=")
+		if slices.Contains(valueOptions, name) || slices.Contains(booleanFlags, name) {
+			continue
+		}
+
+		if strings.HasPrefix(arg, "-p") {
+			continue
+		}
+
+		filtered = append(filtered, arg)
+	}
+
+	return filtered
+}
+
 func executeScript(appName string, image string, imageTag string, phase string) error {
 	common.LogInfo1(fmt.Sprintf("Checking for %s task", phase))
 	command := ""
@@ -232,44 +280,7 @@ func executeScript(appName string, image string, imageTag string, phase string) 
 	}
 	dockerArgs = append(dockerArgs, words...)
 
-	filteredArgs := []string{
-		"--cpus",
-		"--gpus",
-		"--memory",
-		"--memory-reservation",
-		"--memory-swap",
-		"--publish",
-		"--publish-all",
-		"--restart",
-		"-p",
-		"-P",
-	}
-	for _, filteredArg := range filteredArgs {
-		// re := regexp.MustCompile("--" + filteredArg + "=[0-9A-Za-z!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~]+ ")
-
-		skipNext := false
-		var filteredDockerArgs []string
-		for _, dockerArg := range dockerArgs {
-			if skipNext {
-				skipNext = false
-				continue
-			}
-
-			if strings.HasPrefix(dockerArg, filteredArg+"=") {
-				continue
-			}
-
-			if dockerArg == filteredArg {
-				skipNext = true
-				continue
-			}
-
-			filteredDockerArgs = append(filteredDockerArgs, dockerArg)
-		}
-
-		dockerArgs = filteredDockerArgs
-	}
-
+	dockerArgs = filterDeployTaskDockerArgs(dockerArgs)
 	dockerArgs = append(dockerArgs, "--label=dokku_phase_script="+phase)
 	if isHerokuishImage && !isCnbImage {
 		dockerArgs = append(dockerArgs, "-v", fmt.Sprintf("cache-%s:/tmp/cache", appName))

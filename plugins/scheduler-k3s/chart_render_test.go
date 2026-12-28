@@ -30,6 +30,14 @@ func storageAttachment(containerPath string, subpath string) *storage.Attachment
 func renderProcessChart(t *testing.T, templateName string, processName string, values ProcessValues) string {
 	t.Helper()
 
+	return renderSecurityContextChart(t, templateName, SecurityContext{}, map[string]ProcessValues{processName: values})
+}
+
+// renderSecurityContextChart renders one of the chart templates against the
+// given processes and app-wide security context
+func renderSecurityContextChart(t *testing.T, templateName string, securityContext SecurityContext, processes map[string]ProcessValues) string {
+	t.Helper()
+
 	appValues := AppValues{
 		Global: GlobalValues{
 			AppName:      "demo",
@@ -39,8 +47,9 @@ func renderProcessChart(t *testing.T, templateName string, processName string, v
 				Name: "dokku/demo:latest",
 				Type: "herokuish",
 			},
+			SecurityContext: securityContext,
 		},
-		Processes: map[string]ProcessValues{processName: values},
+		Processes: processes,
 	}
 
 	encoded, err := yaml.Marshal(appValues)

@@ -1348,7 +1348,70 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
+  assert_output "--log-opt=max-size=20m --restart=on-failure:10"
+
+  run /bin/bash -c "dokku docker-options:remove $TEST_APP deploy --log-driver=json-file" 2>&1
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku docker-options:remove $TEST_APP deploy --log-driver=local" 2>&1
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "echo "" | dokku plugin:trigger docker-args-process-deploy $TEST_APP 2>&1 | xargs"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
   assert_output "--restart=on-failure:10"
+}
+
+@test "(logs) logs:set max-size with a log-driver docker option separated by a space" {
+  run create_app
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku docker-options:add $TEST_APP deploy '--log-driver journald'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run_plugin_script logs docker-args-process-deploy "$TEST_APP dockerfile latest web </dev/null"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_not_contains "max-size"
+}
+
+@test "(logs) logs:set max-size with a log-driver scoped to a process" {
+  run create_app
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku docker-options:add $TEST_APP deploy --log-driver=local"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku docker-options:add --process worker $TEST_APP deploy --log-driver=journald"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run_plugin_script logs docker-args-process-deploy "$TEST_APP dockerfile latest web </dev/null"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "--log-opt=max-size="
+
+  run_plugin_script logs docker-args-process-deploy "$TEST_APP dockerfile latest worker </dev/null"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_not_contains "max-size"
 }
 
 @test "(logs:report) emits new stripped JSON keys alongside legacy" {

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/dokku/dokku/plugins/common"
+	"github.com/dokku/dokku/plugins/common/shellwords"
 	dockeroptions "github.com/dokku/dokku/plugins/docker-options"
 )
 
@@ -162,19 +163,76 @@ func getProcessSpecificProcfilePath(appName string) string {
 	return existingProcfile
 }
 
-func getRestartPolicy(appName string) (string, error) {
+// restartPolicyOption is a stored --restart docker option
+type restartPolicyOption struct {
+	// option is the docker option as stored
+	option string
+
+	// policy is the unquoted value of the option
+	policy string
+}
+
+// getRestartPolicyOptions returns the app-wide --restart docker options of an
+// app for the deploy phase, in stored order
+func getRestartPolicyOptions(appName string) ([]restartPolicyOption, error) {
 	options, err := dockeroptions.GetDockerOptionsForPhase(appName, "deploy")
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
+	restartOptions := []restartPolicyOption{}
 	for _, option := range options {
-		if strings.HasPrefix(option, "--restart=") {
-			return strings.TrimPrefix(option, "--restart="), nil
+		unquoted := option
+		if words, err := shellwords.Split(option); err == nil {
+			unquoted = strings.Join(words, " ")
+		}
+
+		for _, prefix := range []string{"--restart=", "--restart "} {
+			if policy, ok := strings.CutPrefix(unquoted, prefix); ok {
+				restartOptions = append(restartOptions, restartPolicyOption{option: option, policy: policy})
+				break
+			}
 		}
 	}
 
-	return "", nil
+	return restartOptions, nil
+}
+
+// migrateRestartPolicy moves the app-wide --restart docker options of an app to
+// the restart-policy property. The last valid policy is used, as docker does.
+// It is not written when it matches the default, or when the app already has a
+// restart policy.
+func migrateRestartPolicy(appName string) error {
+	options, err := getRestartPolicyOptions(appName)
+	if err != nil {
+		return err
+	}
+
+	policy := ""
+	for _, option := range options {
+		if !isValidRestartPolicy(option.policy) {
+			common.LogWarn(fmt.Sprintf("Skipping migration of invalid restart policy %q for %s", option.policy, appName))
+			continue
+		}
+		policy = option.policy
+	}
+
+	existing := reportRestartPolicy(appName)
+	if existing != "" && policy != "" && existing != policy {
+		common.LogWarn(fmt.Sprintf("Dropping the --restart docker option of %s, as its restart-policy is set to %s", appName, existing))
+	} else if existing == "" && policy != "" && policy != DefaultProperties["restart-policy"] {
+		if err := common.PropertyWrite("ps", appName, "restart-policy", policy); err != nil {
+			return err
+		}
+	}
+
+	for _, option := range options {
+		if err := dockeroptions.RemoveDockerOptionFromPhases(appName, []string{"deploy"}, option.option); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func getProcessCount(appName string) (int, error) {

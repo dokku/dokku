@@ -272,56 +272,68 @@ func RemoveDockerOptionFromProcessPhases(appName string, processTypes []string, 
 }
 
 // GetSpecifiedDockerOptionsForPhase returns the docker options for the specified
-// phase (default scope) that are in the desiredOptions list. It expects
-// desiredOptions entries in the form "--option" and matches against options
-// stored as "--option", "--option=value", or "--option value".
+// phase (default scope) that are in the desiredOptions list. See
+// GetSpecifiedDockerOptionsForProcessPhase for how options are matched.
 func GetSpecifiedDockerOptionsForPhase(appName string, phase string, desiredOptions []string) (map[string][]string, error) {
+	return GetSpecifiedDockerOptionsForProcessPhase(appName, DefaultProcessType, phase, desiredOptions)
+}
+
+// GetSpecifiedDockerOptionsForProcessPhase returns the docker options stored
+// under the given process-type scope for the specified phase that are in the
+// desiredOptions list. It expects desiredOptions entries in the form "--option"
+// and matches against options stored as "--option", "--option=value", or
+// "--option value". Values are returned without shell quoting, in stored order.
+// An option stored without a value has an entry with no values.
+func GetSpecifiedDockerOptionsForProcessPhase(appName string, processType string, phase string, desiredOptions []string) (map[string][]string, error) {
 	foundOptions := map[string][]string{}
-	options, err := GetDockerOptionsForPhase(appName, phase)
+	options, err := GetDockerOptionsForProcessPhase(appName, processType, phase)
 	if err != nil {
 		return foundOptions, err
 	}
 
 	for _, option := range options {
-		for _, desiredOption := range desiredOptions {
-			if option == desiredOption {
-				foundOptions[desiredOption] = []string{}
-				break
-			}
+		name, value, hasValue := parseStoredOption(option, desiredOptions)
+		if name == "" {
+			continue
+		}
 
-			if strings.HasPrefix(option, fmt.Sprintf("%s=", desiredOption)) {
-				if _, ok := foundOptions[desiredOption]; !ok {
-					foundOptions[desiredOption] = []string{}
-				}
-
-				parts := strings.SplitN(option, "=", 2)
-				if len(parts) != 2 {
-					common.LogWarn(fmt.Sprintf("Invalid docker option found for %s: %s", appName, option))
-					continue
-				}
-
-				foundOptions[desiredOption] = append(foundOptions[desiredOption], parts[1])
-				break
-			}
-
-			if strings.HasPrefix(option, fmt.Sprintf("%s ", desiredOption)) {
-				if _, ok := foundOptions[desiredOption]; !ok {
-					foundOptions[desiredOption] = []string{}
-				}
-
-				parts := strings.SplitN(option, " ", 2)
-				if len(parts) != 2 {
-					common.LogWarn(fmt.Sprintf("Invalid docker option found for %s: %s", appName, option))
-					continue
-				}
-
-				foundOptions[desiredOption] = append(foundOptions[desiredOption], parts[1])
-				break
-			}
+		if _, ok := foundOptions[name]; !ok {
+			foundOptions[name] = []string{}
+		}
+		if hasValue {
+			foundOptions[name] = append(foundOptions[name], value)
 		}
 	}
 
 	return foundOptions, nil
+}
+
+// parseStoredOption matches a stored option against a list of option names and
+// returns the matching name and the unquoted value. The name is only looked for
+// in the first shell word, as docker does, so a quoted word that contains a
+// space never matches. A value stored as several words is joined with spaces. An
+// option that cannot be split into shell words is split on whitespace. The name
+// is empty when no option name matches.
+func parseStoredOption(option string, names []string) (name string, value string, hasValue bool) {
+	words, err := shellwords.Split(option)
+	if err != nil {
+		words = strings.Fields(option)
+	}
+	if len(words) == 0 {
+		return "", "", false
+	}
+
+	for _, name := range names {
+		if words[0] == name {
+			return name, strings.Join(words[1:], " "), len(words) > 1
+		}
+
+		if value, ok := strings.CutPrefix(words[0], name+"="); ok {
+			return name, strings.Join(append([]string{value}, words[1:]...), " "), true
+		}
+	}
+
+	return "", "", false
 }
 
 // ListProcessTypesWithOptions returns the sorted list of process types that

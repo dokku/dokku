@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/dokku/dokku/plugins/common"
-	dockeroptions "github.com/dokku/dokku/plugins/docker-options"
 )
 
 // TriggerAppRestart restarts an app
@@ -128,25 +127,8 @@ func TriggerInstall() error {
 	}
 
 	for _, appName := range apps {
-		policy, err := getRestartPolicy(appName)
-		if err != nil {
-			return err
-		}
-
-		if policy == "" {
-			continue
-		}
-
-		if !isValidRestartPolicy(policy) {
-			common.LogWarn(fmt.Sprintf("Skipping migration of invalid restart policy %q for %s", policy, appName))
-		} else if policy != DefaultProperties["restart-policy"] {
-			if err := common.PropertyWrite("ps", appName, "restart-policy", policy); err != nil {
-				common.LogWarn(err.Error())
-			}
-		}
-
-		if err := dockeroptions.RemoveDockerOptionFromPhases(appName, []string{"deploy"}, fmt.Sprintf("--restart=%s", policy)); err != nil {
-			common.LogWarn(err.Error())
+		if err := migrateRestartPolicy(appName); err != nil {
+			common.LogWarn(fmt.Sprintf("Unable to migrate the restart policy of %s: %s", appName, err.Error()))
 		}
 	}
 

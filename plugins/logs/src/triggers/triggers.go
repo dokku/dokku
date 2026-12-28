@@ -28,7 +28,8 @@ func main() {
 		err = logs.TriggerBackupGlobalImport(flag.Arg(0))
 	case "docker-args-process-deploy":
 		appName := flag.Arg(0)
-		err = logs.TriggerDockerArgsProcessDeploy(appName)
+		processType := flag.Arg(3)
+		err = logs.TriggerDockerArgsProcessDeploy(appName, processType)
 	case "install":
 		err = logs.TriggerInstall()
 	case "logs-get-property":

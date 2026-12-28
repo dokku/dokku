@@ -211,6 +211,18 @@ func HostPathForDocker(path string) string {
 	return path
 }
 
+// entryPathForDockerPath returns the storage entry path that HostPathForDocker
+// maps to a path as the Docker daemon sees it. Reports false when no entry path
+// maps to it.
+func entryPathForDockerPath(path string) (string, bool) {
+	libRoot := common.GetenvWithDefault("DOKKU_LIB_ROOT", "/var/lib/dokku")
+	libHost := os.Getenv("DOKKU_LIB_HOST_ROOT")
+	if libHost != "" && (path == libHost || strings.HasPrefix(path, libHost+"/")) {
+		return libRoot + strings.TrimPrefix(path, libHost), true
+	}
+	return path, HostPathForDocker(path) == path
+}
+
 // StorageDirectoryConfigFile is the root-owned file that records the
 // resolved storage directory for the storage directory sudo helpers.
 const StorageDirectoryConfigFile = "/etc/dokku/storage-directory"

@@ -29,6 +29,14 @@ A storage entry is the source of truth for the underlying volume - a host direct
 
 The legacy `storage:mount <app> <host>:<container>` form continues to work on docker-local. On a k3s app it is rejected; create a named entry with `storage:create --scheduler k3s` and mount it instead. Existing colon-form mounts are migrated automatically the first time the new code runs - they show up as `legacy-<hash>` entries in `storage:list-entries`.
 
+Mounts added with `docker-options:add` in the `deploy` and `run` phases, using either `-v` or `--volume`, are migrated the same way, once per app. Run `storage:migrate <app>` to migrate options added later. The following are left as docker options, and continue to work as such on docker-local. A warning is shown for all but the first:
+
+- Anonymous volumes, such as `-v /cache`.
+- Mounts that a storage entry does not support, such as a path containing a space or an unknown mount option.
+- Mounts of a path under `/var/lib/dokku` when Dokku runs in a container and that path is not the one on the host, as a storage entry would mount a different directory.
+- Mounts at a container path that already has a different mount in the same phase, or the same mount with different settings.
+- Mounts of apps that do not use the docker-local scheduler.
+
 The storage plugin supports the following mount points:
 
 - explicit paths that exist on the host (docker-local)
@@ -660,4 +668,4 @@ The following property is recorded internally by the storage plugin and is not e
 
 | Property | Scope | Description | Source |
 |---|---|---|---|
-| `legacy-mounts-migrated` | per-app | Per-app marker recording that the app's legacy `-v` docker-options entries were drained into named storage entries plus attachments. Only set when at least one `-v` line was actually migrated; apps that have never had legacy mounts never receive this marker | `plugins/storage/migrate.go` writes `"true"` after a successful drain |
+| `legacy-mounts-migrated` | per-app | Per-app marker recording that the app's `-v` and `--volume` docker options were examined, and drained into named storage entries plus attachments where possible. Also set when every mount was left in place; apps that have never had such an option never receive this marker | `plugins/storage/migrate.go` writes `"3"` after examining the app. Older releases wrote `"true"` or `"2"`, and such apps are examined once more |

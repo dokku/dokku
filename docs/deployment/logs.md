@@ -76,6 +76,8 @@ dokku logs:set node-js-app max-size
 
 Valid values include any integer number followed by a unit of measure (`k`, `m`, or `g`) or the string `unlimited`. Setting to `unlimited` will result in Dokku omitting the log option.
 
+The `max-size` value is only applied to containers that use the `local` or `json-file` log driver. The log driver is taken from a `--log-driver` [docker option](/docs/advanced-usage/docker-options.md) in the `deploy` phase, with an option scoped to the process type used over an app-wide one. If neither is set, the default log driver of the Docker daemon is used.
+
 The `max-size` property can also be set globally. The global default is `10m`, and the global value is used when no app-specific value is set.
 
 ```shell
