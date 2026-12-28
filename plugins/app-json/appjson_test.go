@@ -2,6 +2,7 @@ package appjson
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -153,5 +154,30 @@ func TestGetReleaseCommandReturnsLookupErrors(t *testing.T) {
 
 	if _, err := getReleaseCommand("test-app"); err == nil {
 		t.Fatal("expected the lookup error to be returned, got none")
+	}
+}
+
+func TestFilterDeployTaskDockerArgs(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"short publish all keeps the next option", []string{"-P", "-v", "/a:/b"}, []string{"-v", "/a:/b"}},
+		{"short publish all with a value", []string{"-P=true", "-v", "/a:/b"}, []string{"-v", "/a:/b"}},
+		{"publish all keeps the next option", []string{"--publish-all", "-v", "/a:/b"}, []string{"-v", "/a:/b"}},
+		{"publish all with a value", []string{"--publish-all=true", "-v", "/a:/b"}, []string{"-v", "/a:/b"}},
+		{"attached port", []string{"-p80:5000", "-v", "/a:/b"}, []string{"-v", "/a:/b"}},
+		{"value options with a space", []string{"-p", "80:5000", "--publish", "81:5000", "--memory", "1g", "--restart", "always", "--init"}, []string{"--init"}},
+		{"value options with an equals sign", []string{"-p=80:5000", "--publish=81:5000", "--cpus=1", "--gpus=all", "--memory-swap=1g", "--init"}, []string{"--init"}},
+		{"similar names are kept", []string{"--pid=host", "--privileged", "--memory-swappiness=1"}, []string{"--pid=host", "--privileged", "--memory-swappiness=1"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := filterDeployTaskDockerArgs(tc.args); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("got %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

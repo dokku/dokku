@@ -89,6 +89,32 @@ teardown() {
   assert_output_not_exists
 }
 
+@test "(app-json) [docker-options] deployment task with published ports and a mount" {
+  local mount_dir="/tmp/$TEST_APP-mount"
+
+  run /bin/bash -c "mkdir -p $mount_dir && echo mounted-file-contents >$mount_dir/marker"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku checks:disable $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku docker-options:add $TEST_APP deploy '-P' '-v $mount_dir:/rdmtest-mount'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run deploy_app python "dokku@$DOKKU_DOMAIN:$TEST_APP" read_mount_predeploy_callback
+  echo "output: $output"
+  echo "status: $status"
+  rm -rf "$mount_dir"
+  assert_success
+  assert_output_contains "mounted-file-contents"
+}
+
 persist_scale_callback_a() {
   local APP="$1"
   local APP_REPO_DIR="$2"
@@ -144,6 +170,22 @@ whitespace_healthcheck_path_callback() {
         "type": "readiness"
       }
     ]
+  }
+}
+EOF
+}
+
+read_mount_predeploy_callback() {
+  local APP="$1"
+  local APP_REPO_DIR="$2"
+  [[ -z "$APP" ]] && local APP="$TEST_APP"
+
+  cat >"$APP_REPO_DIR/app.json" <<EOF
+{
+  "scripts": {
+    "dokku": {
+      "predeploy": "cat /rdmtest-mount/marker"
+    }
   }
 }
 EOF
