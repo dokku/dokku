@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/dokku/dokku/plugins/common"
+	"github.com/dokku/dokku/plugins/common/shellwords"
 	dockeroptions "github.com/dokku/dokku/plugins/docker-options"
 )
 
@@ -121,74 +123,166 @@ func migrateApp(appName string, force bool) error {
 	}
 	processTypes = append(processTypes, named...)
 
-	drained := false
+	examined := false
 	for _, processType := range processTypes {
-		scopeDrained, err := migrateProcessScope(appName, processType)
+		scopeExamined, err := migrateProcessScope(appName, processType)
 		if err != nil {
 			return err
 		}
-		drained = drained || scopeDrained
+		examined = examined || scopeExamined
 	}
 
 	// An app that never had legacy state keeps no marker at all, so
 	// `storage:report` (and future tooling) can still tell it apart from one
-	// that did and was drained. An app already carrying an older marker keeps
-	// one, advanced to the current version so it stops being rescanned.
-	if !drained && migrated == "" {
+	// that did. An app whose mounts were all left in docker options does get
+	// one, so it is not rescanned on every install. An app already carrying an
+	// older marker keeps one, advanced to the current version so it stops being
+	// rescanned.
+	if !examined && migrated == "" {
 		return nil
 	}
 
 	return common.PropertyWrite(PluginName, appName, MigratedProperty, MigratedPropertyVersion)
 }
 
-// migrateProcessScope drains one process-type scope's legacy `-v` lines into
-// attachments. Reports whether anything was drained.
+// legacyMount is a mount held in docker options, together with every stored
+// option that declares it
+type legacyMount struct {
+	parsed  StorageListEntry
+	options []legacyMountOption
+}
+
+// legacyMountOption is a stored docker option and the phase it is stored in
+type legacyMountOption struct {
+	phase  string
+	option string
+}
+
+// phases returns the phases the mount is declared in, without duplicates
+func (m *legacyMount) phases() []string {
+	phases := []string{}
+	for _, option := range m.options {
+		if !slices.Contains(phases, option.phase) {
+			phases = append(phases, option.phase)
+		}
+	}
+	return phases
+}
+
+// migrateProcessScope converts one process-type scope's mount options into
+// attachments. Mounts that cannot be converted are left in docker options.
+// Reports whether the scope held any mount option.
 func migrateProcessScope(appName string, processType string) (bool, error) {
-	deployLines, err := dockeroptions.GetDockerOptionsForProcessPhase(appName, processType, PhaseDeploy)
-	if err != nil {
-		return false, err
-	}
-	runLines, err := dockeroptions.GetDockerOptionsForProcessPhase(appName, processType, PhaseRun)
-	if err != nil {
-		return false, err
-	}
+	mounts := map[StorageListEntry]*legacyMount{}
+	examined := false
+	for _, phase := range []string{PhaseDeploy, PhaseRun} {
+		options, err := dockeroptions.GetDockerOptionsForProcessPhase(appName, processType, phase)
+		if err != nil {
+			return false, err
+		}
 
-	deployMounts := filterMountLines(deployLines)
-	runMounts := filterMountLines(runLines)
+		for _, option := range options {
+			value, ok := mountOptionValue(option)
+			if !ok {
+				continue
+			}
+			examined = true
 
-	// Group identical mount strings across phases.
-	phaseMap := map[string][]string{}
-	for _, mount := range deployMounts {
-		phaseMap[mount] = appendUnique(phaseMap[mount], PhaseDeploy)
-	}
-	for _, mount := range runMounts {
-		phaseMap[mount] = appendUnique(phaseMap[mount], PhaseRun)
-	}
+			parsed := ParseMountPath(value)
+			if parsed.HostPath == "" || parsed.ContainerPath == "" {
+				continue
+			}
 
-	mounts := make([]string, 0, len(phaseMap))
-	for mount := range phaseMap {
-		mounts = append(mounts, mount)
+			if mounts[parsed] == nil {
+				mounts[parsed] = &legacyMount{parsed: parsed}
+			}
+			mounts[parsed].options = append(mounts[parsed].options, legacyMountOption{phase: phase, option: option})
+		}
 	}
-	sort.Strings(mounts)
 
 	if len(mounts) == 0 {
-		return false, nil
+		return examined, nil
 	}
 
+	if scheduler := appSchedulerFor(appName); scheduler != SchedulerDockerLocal {
+		common.LogWarn(fmt.Sprintf("Leaving the volume docker options of %s in place, as storage entries for the %s scheduler cannot be created from them", appName, scheduler))
+		return examined, nil
+	}
+
+	sorted := make([]*legacyMount, 0, len(mounts))
 	for _, mount := range mounts {
-		if err := migrateMount(appName, processType, mount, phaseMap[mount]); err != nil {
+		sorted = append(sorted, mount)
+	}
+	sort.Slice(sorted, func(i int, j int) bool {
+		return mountSortKey(sorted[i].parsed) < mountSortKey(sorted[j].parsed)
+	})
+
+	for _, mount := range sorted {
+		if err := migrateMount(appName, processType, mount); err != nil {
 			return false, err
 		}
 	}
 
-	return true, nil
+	return examined, nil
 }
 
-func migrateMount(appName string, processType string, mount string, phases []string) error {
-	parsed := ParseMountPath(mount)
-	entry := LegacyMountToEntry(mount)
+// mountSortKey returns a key that orders mounts by host and container path
+func mountSortKey(mount StorageListEntry) string {
+	return fmt.Sprintf("%s:%s:%t:%s", mount.HostPath, mount.ContainerPath, mount.Readonly, mount.VolumeOptions)
+}
 
-	if EntryExists(entry.Name) {
+// mountOptionValue returns the unquoted value of a stored `-v` or `--volume`
+// docker option. An option that cannot be split into shell words is matched as
+// is.
+func mountOptionValue(option string) (string, bool) {
+	words, err := shellwords.Split(option)
+	if err != nil {
+		words = strings.Fields(option)
+	}
+	if len(words) == 0 {
+		return "", false
+	}
+
+	if words[0] == "-v" || words[0] == "--volume" {
+		return strings.Join(words[1:], " "), true
+	}
+
+	value := strings.Join(words, " ")
+	for _, prefix := range []string{"--volume=", "-v=", "-v"} {
+		if trimmed, ok := strings.CutPrefix(value, prefix); ok {
+			return trimmed, true
+		}
+	}
+
+	return "", false
+}
+
+// migrateMount converts one mount into a storage entry and an attachment, and
+// removes the docker options that declared it. The options are left in place,
+// with a warning, when the mount is not valid for a storage entry or conflicts
+// with another mount of the app.
+func migrateMount(appName string, processType string, mount *legacyMount) error {
+	entry := legacyEntryFor(mount.parsed.HostPath)
+	attachment := &Attachment{
+		EntryName:     entry.Name,
+		ContainerPath: mount.parsed.ContainerPath,
+		Phases:        mount.phases(),
+		ProcessType:   processType,
+		Readonly:      mount.parsed.Readonly,
+		VolumeOptions: mount.parsed.VolumeOptions,
+	}
+
+	if err := entry.Validate(); err != nil {
+		warnMountLeftInPlace(appName, mount, err)
+		return nil
+	}
+	if err := attachment.ValidateForDockerLocal(); err != nil {
+		warnMountLeftInPlace(appName, mount, err)
+		return nil
+	}
+
+	entryExists := EntryExists(entry.Name)
+	if entryExists {
 		existing, err := LoadEntry(entry.Name)
 		if err != nil {
 			return err
@@ -196,96 +290,126 @@ func migrateMount(appName string, processType string, mount string, phases []str
 		if existing.HostPath != entry.HostPath || existing.Scheduler != entry.Scheduler {
 			return fmt.Errorf("legacy entry %q already exists with conflicting fields", entry.Name)
 		}
-	} else {
-		if err := SaveEntry(entry); err != nil {
-			return err
-		}
 	}
 
-	containerPath := parsed.ContainerPath
-	if containerPath == "" {
-		// Defensive: legacy mounts must have a container path; skip if not.
-		return nil
-	}
-
-	attachment := &Attachment{
-		EntryName:     entry.Name,
-		ContainerPath: containerPath,
-		Phases:        phases,
-		ProcessType:   processType,
-		Readonly:      parsed.Readonly,
-		VolumeOptions: parsed.VolumeOptions,
-	}
-
-	// A named scope whose mount the default scope already covers needs no
-	// attachment of its own - the default one reaches that process anyway, and
-	// recording both would manufacture two -v flags for one container path.
-	// The docker-options line is still drained so it stops being emitted twice.
+	var conflict error
 	err := UpdateAttachments(appName, func(existing []*Attachment) ([]*Attachment, error) {
-		if attachmentExists(existing, attachment) || coveredByDefaultScope(existing, attachment) {
+		updated, err := mergeLegacyAttachment(appName, existing, attachment)
+		if err != nil {
+			conflict = err
 			return existing, nil
 		}
-		return append(existing, attachment), nil
+
+		if !entryExists {
+			if err := SaveEntry(entry); err != nil {
+				return nil, err
+			}
+		}
+		return updated, nil
 	})
 	if err != nil {
 		return err
 	}
-
-	mountedPhases := []string{}
-	for _, phase := range phases {
-		mountedPhases = append(mountedPhases, phase)
+	if conflict != nil {
+		warnMountLeftInPlace(appName, mount, conflict)
+		return nil
 	}
-	if err := dockeroptions.RemoveDockerOptionFromProcessPhases(appName, []string{processType}, mountedPhases, fmt.Sprintf("-v %s", mount)); err != nil {
-		return err
+
+	for _, option := range mount.options {
+		if err := dockeroptions.RemoveDockerOptionFromProcessPhases(appName, []string{processType}, []string{option.phase}, option.option); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-// coveredByDefaultScope reports whether a named-scope candidate binds the same
-// entry at the same container path as an attachment already in the default
-// scope. Always false for a default-scope candidate, which is its own cover.
-func coveredByDefaultScope(attachments []*Attachment, candidate *Attachment) bool {
-	if candidate.EffectiveProcessType() == DefaultProcessType {
-		return false
+// warnMountLeftInPlace warns that the docker options of a mount were not
+// converted into a storage entry
+func warnMountLeftInPlace(appName string, mount *legacyMount, reason error) {
+	for _, option := range mount.options {
+		common.LogWarn(fmt.Sprintf("Leaving the %s docker option %q of %s in place: %s", option.phase, option.option, appName, reason.Error()))
 	}
+}
 
-	for _, existing := range attachments {
-		if existing.EffectiveProcessType() != DefaultProcessType {
+// mergeLegacyAttachment returns the attachments of an app with a migrated one
+// added. The phases of an attachment the app already has are extended instead
+// of adding a second one. Phases of a process mount that an identical
+// default-scope attachment already mounts are skipped, as recording both would
+// manufacture two -v flags for one container path. An error is returned when
+// the mount conflicts with an existing attachment, in which case the existing
+// attachments are not modified.
+func mergeLegacyAttachment(appName string, existing []*Attachment, candidate *Attachment) ([]*Attachment, error) {
+	phases := candidate.Phases
+	var current *Attachment
+	others := []*Attachment{}
+	for _, attachment := range existing {
+		if attachment.EntryName == candidate.EntryName &&
+			attachment.ContainerPath == candidate.ContainerPath &&
+			attachment.EffectiveProcessType() == candidate.EffectiveProcessType() {
+			current = attachment
 			continue
 		}
-		if existing.EntryName == candidate.EntryName && existing.ContainerPath == candidate.ContainerPath {
-			return true
+		others = append(others, attachment)
+	}
+
+	if current != nil {
+		if !mountsIdentically(current, candidate) {
+			return nil, fmt.Errorf("%s is already mounted with different settings", candidate.ContainerPath)
+		}
+		phases = phasesWithout(phases, current.Phases)
+	}
+
+	if candidate.EffectiveProcessType() != DefaultProcessType {
+		for _, attachment := range others {
+			if attachment.EffectiveProcessType() == DefaultProcessType &&
+				attachment.EntryName == candidate.EntryName &&
+				attachment.ContainerPath == candidate.ContainerPath &&
+				mountsIdentically(attachment, candidate) {
+				phases = phasesWithout(phases, attachment.Phases)
+			}
 		}
 	}
-	return false
+
+	if len(phases) == 0 {
+		return existing, nil
+	}
+
+	overlapping := []*Attachment{}
+	for _, attachment := range others {
+		if len(phasesWithout(phases, attachment.Phases)) < len(phases) {
+			overlapping = append(overlapping, attachment)
+		}
+	}
+	if err := ensureContainerPathFree(appName, overlapping, candidate); err != nil {
+		return nil, err
+	}
+
+	if current != nil {
+		current.Phases = append(current.Phases, phases...)
+		return existing, nil
+	}
+
+	added := *candidate
+	added.Phases = phases
+	return append(existing, &added), nil
 }
 
-func filterMountLines(lines []string) []string {
-	out := []string{}
-	for _, line := range lines {
-		if strings.HasPrefix(line, "-v ") {
-			out = append(out, strings.TrimPrefix(line, "-v "))
-		}
-	}
-	return out
+// mountsIdentically reports whether an attachment of the same entry and
+// container path mounts the whole volume with the same settings as a migrated
+// one
+func mountsIdentically(attachment *Attachment, candidate *Attachment) bool {
+	return attachment.Subpath == "" &&
+		attachment.Readonly == candidate.Readonly &&
+		attachment.VolumeOptions == candidate.VolumeOptions
 }
 
-func appendUnique(slice []string, value string) []string {
-	for _, existing := range slice {
-		if existing == value {
-			return slice
+// phasesWithout returns the phases that are not in the excluded list
+func phasesWithout(phases []string, excluded []string) []string {
+	remaining := []string{}
+	for _, phase := range phases {
+		if !slices.Contains(excluded, phase) {
+			remaining = append(remaining, phase)
 		}
 	}
-	return append(slice, value)
-}
-
-func attachmentExists(attachments []*Attachment, candidate *Attachment) bool {
-	for _, existing := range attachments {
-		if existing.EntryName == candidate.EntryName &&
-			existing.ContainerPath == candidate.ContainerPath &&
-			existing.EffectiveProcessType() == candidate.EffectiveProcessType() {
-			return true
-		}
-	}
-	return false
+	return remaining
 }

@@ -360,9 +360,12 @@ func (e *Entry) Validate() error {
 // stable across runs so re-running the migration is idempotent and so
 // two apps mounting the same host path converge on a single entry.
 func LegacyMountToEntry(mountPath string) *Entry {
-	parsed := ParseMountPath(mountPath)
-	host := parsed.HostPath
+	return legacyEntryFor(ParseMountPath(mountPath).HostPath)
+}
 
+// legacyEntryFor returns the docker-local entry for a host path or docker
+// named volume
+func legacyEntryFor(host string) *Entry {
 	hashInput := host
 	if !strings.HasPrefix(host, "/") {
 		hashInput = "vol:" + host

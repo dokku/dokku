@@ -1,11 +1,13 @@
 package storage
 
 import (
+	"io"
 	"os"
 	"os/user"
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -553,5 +555,273 @@ func TestMigrateAppSkipsProcessScopeCoveredByDefault(t *testing.T) {
 	}
 	if got := phaseOptions(t, "alpha", "deploy"); len(got) != 0 {
 		t.Errorf("expected the default scope drained, got %v", got)
+	}
+}
+
+// attachmentSummaries renders attachments as
+// host:container:process:phases[:ro][:options] so tests can compare them
+func attachmentSummaries(t *testing.T, app string) []string {
+	t.Helper()
+	attachments, err := LoadAttachments(app)
+	if err != nil {
+		t.Fatalf("LoadAttachments: %v", err)
+	}
+
+	summaries := []string{}
+	for _, attachment := range attachments {
+		entry, err := LoadEntry(attachment.EntryName)
+		if err != nil {
+			t.Fatalf("LoadEntry: %v", err)
+		}
+		phases := append([]string{}, attachment.Phases...)
+		sort.Strings(phases)
+		summary := strings.Join([]string{entry.HostPath, attachment.ContainerPath, attachment.EffectiveProcessType(), strings.Join(phases, "+")}, ":")
+		if attachment.Readonly {
+			summary += ":ro"
+		}
+		summaries = append(summaries, summary)
+	}
+	return summaries
+}
+
+// captureStderr returns what fn writes to stderr
+func captureStderr(t *testing.T, fn func()) string {
+	t.Helper()
+
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stderr := os.Stderr
+	os.Stderr = writer
+	defer func() { os.Stderr = stderr }()
+	fn()
+	writer.Close()
+
+	output, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(output)
+}
+
+func TestMigrateAppMountForms(t *testing.T) {
+	cases := []struct {
+		name        string
+		deploy      []string
+		run         []string
+		worker      []string
+		attachments []string
+		wantDeploy  []string
+		wantRun     []string
+		wantWorker  []string
+		wantWarning bool
+	}{
+		{name: "short with a space", deploy: []string{"-v /a:/b"}, attachments: []string{"/a:/b:_default_:deploy"}},
+		{name: "short with an equals sign", deploy: []string{"-v=/a:/b"}, attachments: []string{"/a:/b:_default_:deploy"}},
+		{name: "short attached", deploy: []string{"-v/a:/b"}, attachments: []string{"/a:/b:_default_:deploy"}},
+		{name: "long with a space", deploy: []string{"--volume /a:/b"}, attachments: []string{"/a:/b:_default_:deploy"}},
+		{name: "long with an equals sign", deploy: []string{"--volume=/a:/b:ro"}, attachments: []string{"/a:/b:_default_:deploy:ro"}},
+		{name: "quoted path", deploy: []string{"-v '/a(1):/b'"}, attachments: []string{"/a(1):/b:_default_:deploy"}},
+		{name: "fully quoted option", deploy: []string{"'--volume=/a(1):/b'"}, attachments: []string{"/a(1):/b:_default_:deploy"}},
+		{name: "other options are kept", deploy: []string{"--volume-driver local", "--volumes-from db"}, wantDeploy: []string{"--volume-driver local", "--volumes-from db"}},
+		{
+			name:        "forms are grouped across phases",
+			deploy:      []string{"-v /a:/b"},
+			run:         []string{"--volume /a:/b"},
+			attachments: []string{"/a:/b:_default_:deploy+run"},
+		},
+		{
+			name:        "read-only in one phase only",
+			deploy:      []string{"-v /a:/b"},
+			run:         []string{"-v /a:/b:ro"},
+			attachments: []string{"/a:/b:_default_:deploy"},
+			wantRun:     []string{"-v /a:/b:ro"},
+			wantWarning: true,
+		},
+		{
+			name:        "app-wide run mount does not cover a process",
+			run:         []string{"-v /a:/b"},
+			worker:      []string{"-v /a:/b"},
+			attachments: []string{"/a:/b:_default_:run", "/a:/b:worker:deploy"},
+		},
+		{
+			name:        "process mount with a different read-only flag",
+			deploy:      []string{"-v /a:/b"},
+			worker:      []string{"-v /a:/b:ro"},
+			attachments: []string{"/a:/b:_default_:deploy"},
+			wantWorker:  []string{"-v /a:/b:ro"},
+			wantWarning: true,
+		},
+		{
+			name:        "process mount with a different host path",
+			deploy:      []string{"-v /a:/b"},
+			worker:      []string{"-v /c:/b"},
+			attachments: []string{"/a:/b:_default_:deploy"},
+			wantWorker:  []string{"-v /c:/b"},
+			wantWarning: true,
+		},
+		{name: "host path with a space", deploy: []string{"-v '/a b:/c'"}, wantDeploy: []string{"-v '/a b:/c'"}, wantWarning: true},
+		{name: "container path with a space", deploy: []string{"-v '/a:/b c'"}, wantDeploy: []string{"-v '/a:/b c'"}, wantWarning: true},
+		{name: "unsupported volume option", deploy: []string{"-v /a:/b:bogus"}, wantDeploy: []string{"-v /a:/b:bogus"}, wantWarning: true},
+		{name: "anonymous volume", deploy: []string{"-v /cache"}, wantDeploy: []string{"-v /cache"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, dokkuRoot := setupMigrationEnv(t)
+			stageApp(t, dokkuRoot, "alpha", map[string][]string{"deploy": tc.deploy, "run": tc.run})
+			stageProcessOptions(t, "alpha", "worker", "deploy", tc.worker)
+
+			warnings := captureStderr(t, func() {
+				if err := migrateApp("alpha", false); err != nil {
+					t.Fatalf("migrateApp: %v", err)
+				}
+			})
+
+			if got := attachmentSummaries(t, "alpha"); !equalSorted(got, tc.attachments) {
+				t.Errorf("attachments = %v, want %v", got, tc.attachments)
+			}
+			if got := phaseOptions(t, "alpha", "deploy"); !equalSorted(got, tc.wantDeploy) {
+				t.Errorf("deploy options = %v, want %v", got, tc.wantDeploy)
+			}
+			if got := phaseOptions(t, "alpha", "run"); !equalSorted(got, tc.wantRun) {
+				t.Errorf("run options = %v, want %v", got, tc.wantRun)
+			}
+			if got := processPhaseOptions(t, "alpha", "worker", "deploy"); !equalSorted(got, tc.wantWorker) {
+				t.Errorf("worker options = %v, want %v", got, tc.wantWorker)
+			}
+			if got := warnings != ""; got != tc.wantWarning {
+				t.Errorf("warnings = %q, want a warning: %t", warnings, tc.wantWarning)
+			}
+
+			if len(tc.attachments) == 0 {
+				entries, err := ListEntries()
+				if err != nil {
+					t.Fatalf("ListEntries: %v", err)
+				}
+				if len(entries) != 0 {
+					t.Errorf("expected no entries to be saved, got %d", len(entries))
+				}
+			}
+		})
+	}
+}
+
+func TestMigrateAppRerunAddsMissingPhase(t *testing.T) {
+	_, dokkuRoot := setupMigrationEnv(t)
+	stageApp(t, dokkuRoot, "alpha", map[string][]string{"deploy": {"-v /a:/b"}})
+	if err := migrateApp("alpha", false); err != nil {
+		t.Fatalf("migrateApp: %v", err)
+	}
+
+	stageApp(t, dokkuRoot, "alpha", map[string][]string{"run": {"--volume=/a:/b"}})
+	if err := migrateApp("alpha", true); err != nil {
+		t.Fatalf("migrateApp: %v", err)
+	}
+
+	if got := attachmentSummaries(t, "alpha"); !equalSorted(got, []string{"/a:/b:_default_:deploy+run"}) {
+		t.Errorf("attachments = %v", got)
+	}
+	if got := phaseOptions(t, "alpha", "run"); len(got) != 0 {
+		t.Errorf("expected the run option to be removed, got %v", got)
+	}
+}
+
+func TestMigrateAppRerunKeepsOverlappingPhase(t *testing.T) {
+	_, dokkuRoot := setupMigrationEnv(t)
+	stageApp(t, dokkuRoot, "alpha", map[string][]string{"run": {"-v /c:/b"}})
+	stageProcessOptions(t, "alpha", "worker", "deploy", []string{"-v /a:/b"})
+	if err := migrateApp("alpha", false); err != nil {
+		t.Fatalf("migrateApp: %v", err)
+	}
+
+	stageApp(t, dokkuRoot, "alpha", map[string][]string{"deploy": {"-v /c:/b"}})
+	warnings := captureStderr(t, func() {
+		if err := migrateApp("alpha", true); err != nil {
+			t.Fatalf("migrateApp: %v", err)
+		}
+	})
+
+	if got := attachmentSummaries(t, "alpha"); !equalSorted(got, []string{"/a:/b:worker:deploy", "/c:/b:_default_:run"}) {
+		t.Errorf("attachments = %v", got)
+	}
+	if got := phaseOptions(t, "alpha", "deploy"); !equalSorted(got, []string{"-v /c:/b"}) {
+		t.Errorf("expected the deploy option to be kept, got %v", got)
+	}
+	if warnings == "" {
+		t.Error("expected a warning")
+	}
+}
+
+func TestMigrateAppKeepsMountCoveredBySubpath(t *testing.T) {
+	for _, processType := range []string{DefaultProcessType, "worker"} {
+		t.Run(processType, func(t *testing.T) {
+			libRoot, dokkuRoot := setupMigrationEnv(t)
+			entry := LegacyMountToEntry("/a:/b")
+			if err := SaveEntry(entry); err != nil {
+				t.Fatal(err)
+			}
+			writeAttachmentsFile(t, libRoot, "alpha", []*Attachment{
+				{EntryName: entry.Name, ContainerPath: "/b", Phases: []string{PhaseDeploy}, Subpath: "uploads"},
+			})
+
+			stageApp(t, dokkuRoot, "alpha", nil)
+			stageProcessOptions(t, "alpha", processType, "deploy", []string{"-v /a:/b"})
+			if err := migrateApp("alpha", false); err != nil {
+				t.Fatalf("migrateApp: %v", err)
+			}
+
+			if got := attachmentSummaries(t, "alpha"); len(got) != 1 {
+				t.Errorf("attachments = %v", got)
+			}
+			if got := processPhaseOptions(t, "alpha", processType, "deploy"); !equalSorted(got, []string{"-v /a:/b"}) {
+				t.Errorf("expected the option to be kept, got %v", got)
+			}
+		})
+	}
+}
+
+func TestMigrateAppLeavesOtherSchedulers(t *testing.T) {
+	_, dokkuRoot := setupMigrationEnv(t)
+	previous := appSchedulerFor
+	appSchedulerFor = func(string) string { return SchedulerK3s }
+	t.Cleanup(func() { appSchedulerFor = previous })
+
+	options := []string{"--volume=/c:/d", "-v /a:/b"}
+	stageApp(t, dokkuRoot, "alpha", map[string][]string{"deploy": options})
+	if err := migrateApp("alpha", false); err != nil {
+		t.Fatalf("migrateApp: %v", err)
+	}
+
+	if got := attachmentSummaries(t, "alpha"); len(got) != 0 {
+		t.Errorf("attachments = %v, want none", got)
+	}
+	if got := phaseOptions(t, "alpha", "deploy"); !equalSorted(got, options) {
+		t.Errorf("expected the options to be kept, got %v", got)
+	}
+}
+
+func TestMigrateLegacyMountsWarnsOnce(t *testing.T) {
+	_, dokkuRoot := setupMigrationEnv(t)
+	stageApp(t, dokkuRoot, "alpha", map[string][]string{"deploy": {"-v '/a b:/c'"}})
+
+	migrate := func() string {
+		return captureStderr(t, func() {
+			if err := MigrateLegacyMounts(); err != nil {
+				t.Fatalf("MigrateLegacyMounts: %v", err)
+			}
+		})
+	}
+
+	if warnings := migrate(); warnings == "" {
+		t.Error("expected a warning on the first run")
+	}
+	if got := common.PropertyGet(PluginName, "alpha", MigratedProperty); got != MigratedPropertyVersion {
+		t.Errorf("marker = %q, want %q", got, MigratedPropertyVersion)
+	}
+	if warnings := migrate(); warnings != "" {
+		t.Errorf("expected no warning on the second run, got %q", warnings)
 	}
 }

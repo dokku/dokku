@@ -186,6 +186,45 @@ teardown() {
   assert_success
 }
 
+@test "(storage:migrate) converts --volume and quoted docker-options mounts" {
+  run /bin/bash -c "dokku docker-options:add $TEST_APP deploy '--volume /tmp/rdmtest-a:/a' '--volume=/tmp/rdmtest-b:/b' \"-v '/tmp/rdmtest(1):/quoted'\" \"-v '/tmp/rdmtest c:/c'\""
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku docker-options:list $TEST_APP --phase deploy"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "-v '/tmp/rdmtest(1):/quoted'"
+
+  run /bin/bash -c "dokku storage:migrate $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku storage:list $TEST_APP --format json | jq -r '.[] | .host_path + \":\" + .container_path' | sort | xargs"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "/tmp/rdmtest(1):/quoted /tmp/rdmtest-a:/a /tmp/rdmtest-b:/b"
+
+  run /bin/bash -c "dokku storage:report $TEST_APP --format json | jq -r 'to_entries[] | select(.key | test(\"^attachment.*container-path$\")) | .value' | sort | xargs"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "/a /b /quoted"
+
+  run /bin/bash -c "dokku docker-options:list $TEST_APP --phase deploy"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "-v '/tmp/rdmtest c:/c'"
+
+  run /bin/bash -c "dokku storage:unmount --all $TEST_APP"
+  assert_success
+}
+
 @test "(storage) [process-type] a process-scoped mount reaches only its own process" {
   run /bin/bash -c "dokku storage:create rdmtest-shared"
   assert_success
