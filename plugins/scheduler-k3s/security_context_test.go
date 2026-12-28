@@ -54,6 +54,12 @@ func TestGetSecurityContextMergesScopes(t *testing.T) {
 			},
 		},
 		{
+			name:   "an option quoted together with its value is not matched",
+			app:    []string{"'--privileged true'", `"--cap-add ALL"`, `--cap-add\ SYS_ADMIN`, "'--sysctl net.core.somaxconn=1024'"},
+			worker: []string{"'--privileged true'", "'--cap-add SYS_ADMIN'"},
+			want:   SecurityContext{},
+		},
+		{
 			name: "app-wide privileged can be disabled",
 			app:  []string{"--privileged=false"},
 			want: SecurityContext{},

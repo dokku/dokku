@@ -309,24 +309,27 @@ func GetSpecifiedDockerOptionsForProcessPhase(appName string, processType string
 }
 
 // parseStoredOption matches a stored option against a list of option names and
-// returns the matching name and the unquoted value. A value stored as several
-// words is joined with spaces. An option that cannot be split into shell words
-// is matched as is. The name is empty when no option name matches.
+// returns the matching name and the unquoted value. The name is only looked for
+// in the first shell word, as docker does, so a quoted word that contains a
+// space never matches. A value stored as several words is joined with spaces. An
+// option that cannot be split into shell words is split on whitespace. The name
+// is empty when no option name matches.
 func parseStoredOption(option string, names []string) (name string, value string, hasValue bool) {
-	unquoted := option
-	if words, err := shellwords.Split(option); err == nil {
-		unquoted = strings.Join(words, " ")
+	words, err := shellwords.Split(option)
+	if err != nil {
+		words = strings.Fields(option)
+	}
+	if len(words) == 0 {
+		return "", "", false
 	}
 
 	for _, name := range names {
-		if unquoted == name {
-			return name, "", false
+		if words[0] == name {
+			return name, strings.Join(words[1:], " "), len(words) > 1
 		}
 
-		for _, separator := range []string{"=", " "} {
-			if value, ok := strings.CutPrefix(unquoted, name+separator); ok {
-				return name, value, true
-			}
+		if value, ok := strings.CutPrefix(words[0], name+"="); ok {
+			return name, strings.Join(append([]string{value}, words[1:]...), " "), true
 		}
 	}
 

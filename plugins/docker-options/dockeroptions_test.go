@@ -468,6 +468,9 @@ func TestGetSpecifiedDockerOptionsForProcessPhase(t *testing.T) {
 			"--sysctl 'kernel.sem=251 32000 100 128'",
 			"'--sysctl=kernel.sem=252 32000 100 128'",
 			"--log-driver=it's",
+			"'--cap-add IGNORED'",
+			`"--log-driver ignored"`,
+			`--cap-drop\ IGNORED`,
 		},
 		"worker.deploy": {"--cap-add=SYS_PTRACE"},
 	}
