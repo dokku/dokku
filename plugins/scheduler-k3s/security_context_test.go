@@ -189,3 +189,75 @@ func TestDeploymentSysctls(t *testing.T) {
 		t.Errorf("process sysctls: got %#v, want %#v", got, want)
 	}
 }
+
+func TestCronSecurityContext(t *testing.T) {
+	setupDockerOptions(t, "test-app", map[string][]string{
+		"_default_.deploy": {"--privileged", "--cap-add=SYS_TIME"},
+		"_default_.run":    {"--cap-add=NET_ADMIN"},
+	})
+
+	got, err := cronSecurityContext("test-app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &SecurityContext{Capabilities: SecurityContextCapabilities{Add: []string{"NET_ADMIN"}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %#v, want %#v", got, want)
+	}
+}
+
+func TestCronSecurityContextWithoutRunOptions(t *testing.T) {
+	setupDockerOptions(t, "test-app", map[string][]string{"_default_.deploy": {"--privileged"}})
+
+	got, err := cronSecurityContext("test-app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, &SecurityContext{}) {
+		t.Errorf("got %#v, want an empty context", got)
+	}
+}
+
+func TestCronJobSecurityContext(t *testing.T) {
+	global := SecurityContext{Privileged: true, Sysctls: []Sysctl{{Name: "kernel.sem", Value: "250"}}}
+	cases := []struct {
+		name            string
+		securityContext *SecurityContext
+		wantContainer   interface{}
+		wantPod         interface{}
+	}{
+		{
+			name:            "run options",
+			securityContext: &SecurityContext{Capabilities: SecurityContextCapabilities{Add: []string{"NET_ADMIN"}}, Sysctls: []Sysctl{{Name: "kernel.sem", Value: "500"}}},
+			wantContainer:   map[string]interface{}{"capabilities": map[string]interface{}{"add": []interface{}{"NET_ADMIN"}}},
+			wantPod:         map[string]interface{}{"sysctls": []interface{}{map[string]interface{}{"name": "kernel.sem", "value": "500"}}},
+		},
+		{name: "no run options", securityContext: &SecurityContext{}},
+	}
+
+	specPath := []string{"spec", "jobTemplate", "spec", "template", "spec"}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			manifest := renderSecurityContextChart(t, "cron-job.yaml", global, map[string]ProcessValues{
+				"cron-id": {
+					Cron:            ProcessCron{ID: "cron-id", Hash: "abc", Schedule: "@daily", Suffix: "xyz"},
+					ProcessType:     ProcessType_Cron,
+					SecurityContext: tc.securityContext,
+				},
+			})
+
+			contexts := containerSecurityContexts(t, manifest, specPath...)
+			if len(contexts) != 1 {
+				t.Fatalf("expected one cron job, got %d:\n%s", len(contexts), manifest)
+			}
+			for _, got := range contexts {
+				if !reflect.DeepEqual(got, tc.wantContainer) {
+					t.Errorf("container: got %#v, want %#v", got, tc.wantContainer)
+				}
+			}
+			if got := podSpecFrom(t, manifest, specPath...)["securityContext"]; !reflect.DeepEqual(got, tc.wantPod) {
+				t.Errorf("pod: got %#v, want %#v", got, tc.wantPod)
+			}
+		})
+	}
+}

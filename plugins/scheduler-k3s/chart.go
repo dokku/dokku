@@ -623,6 +623,15 @@ func BuildAppChart(ctx context.Context, appName, imageTag string, opts BuildOpti
 	if err != nil {
 		return cleanup(fmt.Errorf("Error listing cron jobs: %w", err))
 	}
+
+	var cronContext *SecurityContext
+	if len(cronTasks) > 0 {
+		cronContext, err = cronSecurityContext(appName)
+		if err != nil {
+			return cleanup(fmt.Errorf("Error getting security context for cron tasks: %w", err))
+		}
+	}
+
 	for _, cronTask := range cronTasks {
 		suffix := ""
 		for _, cronJob := range cronJobs {
@@ -684,11 +693,12 @@ func BuildAppChart(ctx context.Context, appName, imageTag string, opts BuildOpti
 				ConcurrencyPolicy:     ProcessCronConcurrencyPolicy(concurrencyPolicy),
 				ActiveDeadlineSeconds: cron.DefaultTTLSeconds,
 			},
-			Labels:      labels,
-			ProcessType: ProcessType_Cron,
-			Replicas:    1,
-			Resources:   processResources,
-			Volumes:     cronVolumes,
+			Labels:          labels,
+			ProcessType:     ProcessType_Cron,
+			Replicas:        1,
+			Resources:       processResources,
+			SecurityContext: cronContext,
+			Volumes:         cronVolumes,
 		}
 		values.Processes[cronTask.ID] = processValues
 	}

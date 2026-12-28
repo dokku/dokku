@@ -2494,6 +2494,19 @@ func processSecurityContext(appName string, processType string) (*SecurityContex
 	return &securityContext, nil
 }
 
+// cronSecurityContext returns the security context for the scheduled cron tasks
+// of an app, which use the app-wide run options as `dokku run` does. It is never
+// nil, so that it is used over the context of the deployed processes even when
+// no run options are set.
+func cronSecurityContext(appName string) (*SecurityContext, error) {
+	securityContext, err := getSecurityContext(appName, dockeroptions.DefaultProcessType, "run")
+	if err != nil {
+		return nil, err
+	}
+
+	return &securityContext, nil
+}
+
 // isPrivileged reports whether the values given to --privileged enable it. The
 // last value is used, and the option enables it when given without a value.
 func isPrivileged(values []string) bool {
