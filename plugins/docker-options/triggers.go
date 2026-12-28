@@ -57,8 +57,9 @@ func TriggerPostDelete(appName string) error {
 
 // TriggerDockerArgs implements the legacy docker-args-{build,deploy,run}
 // triggers. It echoes stdin verbatim, then appends the default-scope options
-// for the given phase after applying image-source-type filtering.
-func TriggerDockerArgs(phase, appName, imageSourceType, processType string) error {
+// for the given phase. The image source type is only known, and only used to
+// filter options, in the build phase.
+func TriggerDockerArgs(phase, appName, imageSourceType string) error {
 	stdin, err := io.ReadAll(os.Stdin)
 	if err != nil {
 		return err
@@ -78,10 +79,10 @@ func TriggerDockerArgs(phase, appName, imageSourceType, processType string) erro
 
 // TriggerDockerArgsProcessDeploy implements docker-args-process-deploy. It
 // echoes stdin verbatim, then appends the deploy-phase options for the
-// process-specific scope (filtered by image source type). Default-scope
-// options are emitted by TriggerDockerArgs (docker-args-deploy), which the
-// scheduler invokes alongside the per-process trigger.
-func TriggerDockerArgsProcessDeploy(appName, imageSourceType, processType string) error {
+// process-specific scope. Default-scope options are emitted by
+// TriggerDockerArgs (docker-args-deploy), which the scheduler invokes alongside
+// the per-process trigger.
+func TriggerDockerArgsProcessDeploy(appName, processType string) error {
 	stdin, err := io.ReadAll(os.Stdin)
 	if err != nil {
 		return err
@@ -100,13 +101,13 @@ func TriggerDockerArgsProcessDeploy(appName, imageSourceType, processType string
 		return err
 	}
 
-	return emitFilteredOptions(appName, "deploy", imageSourceType, options)
+	return emitFilteredOptions(appName, "deploy", "", options)
 }
 
 // emitFilteredOptions writes filtered docker options to stdout, prefixed with
-// a single space so concatenation with prior output stays well-formed. It
-// reproduces the filtering historically performed by the bash docker-args-*
-// triggers.
+// a single space so concatenation with prior output stays well-formed. Options
+// a builder does not support are only dropped in the build phase, as the
+// containers created in other phases support every docker option.
 func emitFilteredOptions(appName, phase, imageSourceType string, options []string) error {
 	for _, option := range options {
 		option = strings.TrimSpace(option)
@@ -125,21 +126,27 @@ func emitFilteredOptions(appName, phase, imageSourceType string, options []strin
 			continue
 		}
 
-		switch imageSourceType {
-		case "dockerfile", "nixpacks", "railpack":
-			if hasAnyPrefix(option, "--link", "-v", "--volume") {
-				continue
-			}
-		case "herokuish":
-			if hasAnyPrefix(option, "--file", "--build-args") {
-				continue
-			}
+		if phase == "build" && isUnsupportedBuildOption(imageSourceType, option) {
+			continue
 		}
 
 		fmt.Printf(" %s", option)
 	}
 
 	return nil
+}
+
+// isUnsupportedBuildOption reports whether the builder for an image source type
+// does not support an option in the build phase
+func isUnsupportedBuildOption(imageSourceType string, option string) bool {
+	switch imageSourceType {
+	case "dockerfile", "nixpacks", "railpack":
+		return hasAnyPrefix(option, "--link", "-v", "--volume")
+	case "herokuish":
+		return hasAnyPrefix(option, "--file", "--build-arg")
+	}
+
+	return false
 }
 
 func hasAnyPrefix(s string, prefixes ...string) bool {

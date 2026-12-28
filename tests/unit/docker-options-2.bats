@@ -425,3 +425,60 @@ EOF
   echo "status: $status"
   assert_success
 }
+
+@test "(docker-options) [phase] builder filtering only applies to the build phase" {
+  run /bin/bash -c "dokku docker-options:add --process worker $TEST_APP deploy '-v /tmp/rdmtest:/data' '--link rdmtest-db'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  for source_type in dockerfile nixpacks railpack herokuish pack; do
+    run_plugin_script docker-options docker-args-process-deploy "$TEST_APP $source_type latest worker 1 </dev/null"
+    echo "source type: $source_type"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+    assert_output_contains "-v /tmp/rdmtest:/data"
+    assert_output_contains "--link rdmtest-db"
+  done
+
+  run /bin/bash -c "dokku docker-options:add $TEST_APP deploy,run,build '-v /tmp/rdmtest:/shared'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  for trigger in docker-args-deploy docker-args-run; do
+    run_plugin_script docker-options "$trigger" "$TEST_APP dockerfile </dev/null"
+    echo "trigger: $trigger"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+    assert_output_contains "-v /tmp/rdmtest:/shared"
+  done
+
+  run_plugin_script docker-options docker-args-build "$TEST_APP dockerfile </dev/null"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_not_contains "/tmp/rdmtest:/shared"
+}
+
+@test "(docker-options) [phase] herokuish builds skip --build-arg" {
+  run /bin/bash -c "dokku docker-options:add $TEST_APP build '--build-arg RDMTEST=1' '--memory 1g'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run_plugin_script docker-options docker-args-build "$TEST_APP herokuish </dev/null"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "--memory 1g"
+  assert_output_not_contains "--build-arg"
+
+  run_plugin_script docker-options docker-args-build "$TEST_APP dockerfile </dev/null"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "--build-arg RDMTEST=1"
+}

@@ -272,56 +272,65 @@ func RemoveDockerOptionFromProcessPhases(appName string, processTypes []string, 
 }
 
 // GetSpecifiedDockerOptionsForPhase returns the docker options for the specified
-// phase (default scope) that are in the desiredOptions list. It expects
-// desiredOptions entries in the form "--option" and matches against options
-// stored as "--option", "--option=value", or "--option value".
+// phase (default scope) that are in the desiredOptions list. See
+// GetSpecifiedDockerOptionsForProcessPhase for how options are matched.
 func GetSpecifiedDockerOptionsForPhase(appName string, phase string, desiredOptions []string) (map[string][]string, error) {
+	return GetSpecifiedDockerOptionsForProcessPhase(appName, DefaultProcessType, phase, desiredOptions)
+}
+
+// GetSpecifiedDockerOptionsForProcessPhase returns the docker options stored
+// under the given process-type scope for the specified phase that are in the
+// desiredOptions list. It expects desiredOptions entries in the form "--option"
+// and matches against options stored as "--option", "--option=value", or
+// "--option value". Values are returned without shell quoting, in stored order.
+// An option stored without a value has an entry with no values.
+func GetSpecifiedDockerOptionsForProcessPhase(appName string, processType string, phase string, desiredOptions []string) (map[string][]string, error) {
 	foundOptions := map[string][]string{}
-	options, err := GetDockerOptionsForPhase(appName, phase)
+	options, err := GetDockerOptionsForProcessPhase(appName, processType, phase)
 	if err != nil {
 		return foundOptions, err
 	}
 
 	for _, option := range options {
-		for _, desiredOption := range desiredOptions {
-			if option == desiredOption {
-				foundOptions[desiredOption] = []string{}
-				break
-			}
+		name, value, hasValue := parseStoredOption(option, desiredOptions)
+		if name == "" {
+			continue
+		}
 
-			if strings.HasPrefix(option, fmt.Sprintf("%s=", desiredOption)) {
-				if _, ok := foundOptions[desiredOption]; !ok {
-					foundOptions[desiredOption] = []string{}
-				}
-
-				parts := strings.SplitN(option, "=", 2)
-				if len(parts) != 2 {
-					common.LogWarn(fmt.Sprintf("Invalid docker option found for %s: %s", appName, option))
-					continue
-				}
-
-				foundOptions[desiredOption] = append(foundOptions[desiredOption], parts[1])
-				break
-			}
-
-			if strings.HasPrefix(option, fmt.Sprintf("%s ", desiredOption)) {
-				if _, ok := foundOptions[desiredOption]; !ok {
-					foundOptions[desiredOption] = []string{}
-				}
-
-				parts := strings.SplitN(option, " ", 2)
-				if len(parts) != 2 {
-					common.LogWarn(fmt.Sprintf("Invalid docker option found for %s: %s", appName, option))
-					continue
-				}
-
-				foundOptions[desiredOption] = append(foundOptions[desiredOption], parts[1])
-				break
-			}
+		if _, ok := foundOptions[name]; !ok {
+			foundOptions[name] = []string{}
+		}
+		if hasValue {
+			foundOptions[name] = append(foundOptions[name], value)
 		}
 	}
 
 	return foundOptions, nil
+}
+
+// parseStoredOption matches a stored option against a list of option names and
+// returns the matching name and the unquoted value. A value stored as several
+// words is joined with spaces. An option that cannot be split into shell words
+// is matched as is. The name is empty when no option name matches.
+func parseStoredOption(option string, names []string) (name string, value string, hasValue bool) {
+	unquoted := option
+	if words, err := shellwords.Split(option); err == nil {
+		unquoted = strings.Join(words, " ")
+	}
+
+	for _, name := range names {
+		if unquoted == name {
+			return name, "", false
+		}
+
+		for _, separator := range []string{"=", " "} {
+			if value, ok := strings.CutPrefix(unquoted, name+separator); ok {
+				return name, value, true
+			}
+		}
+	}
+
+	return "", "", false
 }
 
 // ListProcessTypesWithOptions returns the sorted list of process types that

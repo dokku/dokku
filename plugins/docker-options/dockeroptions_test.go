@@ -1,7 +1,12 @@
 package dockeroptions
 
 import (
+	"io"
+	"os"
+	"reflect"
 	"testing"
+
+	"github.com/dokku/dokku/plugins/common"
 )
 
 func TestSplitOptionString(t *testing.T) {
@@ -383,5 +388,116 @@ func TestEmitFilteredOptionsRefusesStoredReservedLabels(t *testing.T) {
 
 	if err := emitFilteredOptions("app", "deploy", "herokuish", []string{"--label=com.example.owner=team"}); err != nil {
 		t.Fatalf("expected other labels to be emitted: %v", err)
+	}
+}
+
+// captureEmittedOptions returns what emitFilteredOptions writes to stdout
+func captureEmittedOptions(t *testing.T, phase string, imageSourceType string, options []string) string {
+	t.Helper()
+
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stdout := os.Stdout
+	os.Stdout = writer
+	emitErr := emitFilteredOptions("app", phase, imageSourceType, options)
+	os.Stdout = stdout
+	writer.Close()
+
+	output, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if emitErr != nil {
+		t.Fatalf("emitFilteredOptions: %v", emitErr)
+	}
+	return string(output)
+}
+
+func TestEmitFilteredOptions(t *testing.T) {
+	mounts := []string{"--link a", "-v /a:/b", "--volume=/c:/d", "--memory 1g"}
+	allMounts := " --link a -v /a:/b --volume=/c:/d --memory 1g"
+	buildOptions := []string{"--build-arg A=b", "--build-arg=C=d", "--file Dockerfile", "--memory 1g"}
+	allBuildOptions := " --build-arg A=b --build-arg=C=d --file Dockerfile --memory 1g"
+
+	cases := []struct {
+		name            string
+		phase           string
+		imageSourceType string
+		options         []string
+		want            string
+	}{
+		{"dockerfile build drops mounts", "build", "dockerfile", mounts, " --memory 1g"},
+		{"nixpacks build drops mounts", "build", "nixpacks", mounts, " --memory 1g"},
+		{"railpack build drops mounts", "build", "railpack", mounts, " --memory 1g"},
+		{"pack build keeps mounts", "build", "pack", mounts, allMounts},
+		{"herokuish build keeps mounts", "build", "herokuish", mounts, allMounts},
+		{"dockerfile deploy keeps mounts", "deploy", "dockerfile", mounts, allMounts},
+		{"nixpacks deploy keeps mounts", "deploy", "nixpacks", mounts, allMounts},
+		{"railpack run keeps mounts", "run", "railpack", mounts, allMounts},
+		{"herokuish build drops build args", "build", "herokuish", buildOptions, " --memory 1g"},
+		{"dockerfile build keeps build args", "build", "dockerfile", buildOptions, allBuildOptions},
+		{"herokuish deploy filters nothing", "deploy", "herokuish", buildOptions, allBuildOptions},
+		{"herokuish run filters nothing", "run", "herokuish", buildOptions, allBuildOptions},
+		{"deploy keeps restart", "deploy", "", []string{"--restart=always"}, " --restart=always"},
+		{"run drops restart", "run", "", []string{"--restart=always"}, ""},
+		{"build drops restart", "build", "dockerfile", []string{"--restart=always"}, ""},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := captureEmittedOptions(t, tc.phase, tc.imageSourceType, tc.options); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGetSpecifiedDockerOptionsForProcessPhase(t *testing.T) {
+	setupMigrationEnv(t)
+
+	stored := map[string][]string{
+		"_default_.deploy": {
+			"--privileged",
+			"--cap-add=NET_ADMIN",
+			"--cap-add SYS_TIME",
+			"--cap-addition=ignored",
+			"--sysctl kernel.sem=250 32000 100 128",
+			"--sysctl 'kernel.sem=251 32000 100 128'",
+			"'--sysctl=kernel.sem=252 32000 100 128'",
+			"--log-driver=it's",
+		},
+		"worker.deploy": {"--cap-add=SYS_PTRACE"},
+	}
+	for property, lines := range stored {
+		if err := common.PropertyListWrite("docker-options", "app", property, lines); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	desired := []string{"--privileged", "--cap-add", "--sysctl", "--log-driver", "--cap-drop"}
+	got, err := GetSpecifiedDockerOptionsForPhase("app", "deploy", desired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{
+		"--privileged": {},
+		"--cap-add":    {"NET_ADMIN", "SYS_TIME"},
+		"--sysctl":     {"kernel.sem=250 32000 100 128", "kernel.sem=251 32000 100 128", "kernel.sem=252 32000 100 128"},
+		"--log-driver": {"it's"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("default scope: got %#v, want %#v", got, want)
+	}
+
+	got, err = GetSpecifiedDockerOptionsForProcessPhase("app", "worker", "deploy", desired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = map[string][]string{"--cap-add": {"SYS_PTRACE"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("worker scope: got %#v, want %#v", got, want)
 	}
 }

@@ -26,20 +26,17 @@ func main() {
 	case "docker-args-build":
 		appName := flag.Arg(0)
 		imageSourceType := flag.Arg(1)
-		err = dockeroptions.TriggerDockerArgs("build", appName, imageSourceType, "")
+		err = dockeroptions.TriggerDockerArgs("build", appName, imageSourceType)
 	case "docker-args-deploy":
 		appName := flag.Arg(0)
-		imageSourceType := flag.Arg(1)
-		err = dockeroptions.TriggerDockerArgs("deploy", appName, imageSourceType, "")
+		err = dockeroptions.TriggerDockerArgs("deploy", appName, "")
 	case "docker-args-run":
 		appName := flag.Arg(0)
-		imageSourceType := flag.Arg(1)
-		err = dockeroptions.TriggerDockerArgs("run", appName, imageSourceType, "")
+		err = dockeroptions.TriggerDockerArgs("run", appName, "")
 	case "docker-args-process-deploy":
 		appName := flag.Arg(0)
-		imageSourceType := flag.Arg(1)
 		processType := flag.Arg(3)
-		err = dockeroptions.TriggerDockerArgsProcessDeploy(appName, imageSourceType, processType)
+		err = dockeroptions.TriggerDockerArgsProcessDeploy(appName, processType)
 	case "post-app-clone-setup":
 		oldAppName := flag.Arg(0)
 		newAppName := flag.Arg(1)
