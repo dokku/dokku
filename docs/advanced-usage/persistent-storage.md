@@ -33,6 +33,7 @@ Mounts added with `docker-options:add` in the `deploy` and `run` phases, using e
 
 - Anonymous volumes, such as `-v /cache`.
 - Mounts that a storage entry does not support, such as a path containing a space or an unknown mount option.
+- Mounts of a path under `/var/lib/dokku` when Dokku runs in a container and that path is not the one on the host, as a storage entry would mount a different directory.
 - Mounts at a container path that already has a different mount in the same phase, or the same mount with different settings.
 - Mounts of apps that do not use the docker-local scheduler.
 
@@ -667,4 +668,4 @@ The following property is recorded internally by the storage plugin and is not e
 
 | Property | Scope | Description | Source |
 |---|---|---|---|
-| `legacy-mounts-migrated` | per-app | Per-app marker recording that the app's `-v` and `--volume` docker options were examined, and drained into named storage entries plus attachments where possible. Also set when every mount was left in place; apps that have never had such an option never receive this marker | `plugins/storage/migrate.go` writes `"2"` after examining the app. Older releases wrote `"true"` |
+| `legacy-mounts-migrated` | per-app | Per-app marker recording that the app's `-v` and `--volume` docker options were examined, and drained into named storage entries plus attachments where possible. Also set when every mount was left in place; apps that have never had such an option never receive this marker | `plugins/storage/migrate.go` writes `"3"` after examining the app. Older releases wrote `"true"` or `"2"`, and such apps are examined once more |

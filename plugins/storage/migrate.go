@@ -15,17 +15,17 @@ import (
 )
 
 // MigratedProperty is the per-app marker recording that legacy
-// docker-options `-v` lines have been drained into named storage
-// entries plus attachments. Written via the property store so it is
+// docker-options `-v` and `--volume` lines have been examined, and drained
+// into named storage entries plus attachments where possible. Written via the property store so it is
 // visible to property-store backup/restore tooling, replacing the old
 // filesystem flag file at `data/storage-registry/migrations/<app>`.
 const MigratedProperty = "legacy-mounts-migrated"
 
 // MigratedPropertyVersion is the value MigratedProperty carries once an app
 // has been through the current migration. Earlier releases wrote "true" and
-// drained only the default process-type scope, so an app still holding that
-// value is rescanned once to pick up its process-scoped `-v` lines.
-const MigratedPropertyVersion = "2"
+// drained only the default process-type scope, or "2" and drained only `-v`
+// lines, so an app still holding one of those values is rescanned once.
+const MigratedPropertyVersion = "3"
 
 // migrationFlagDir / migrationFlagFile remain for one release cycle so
 // the upgrade-cycle helper convertLegacyMigrationFlag can drain any
@@ -43,10 +43,9 @@ func migrationFlagFile(appName string) string {
 // MigrateApp re-runs the legacy migration for a single app so an
 // operator can force-rescan an app whose docker-options state changed
 // after the bulk install-time pass. Used by `dokku storage:migrate
-// <app>`. The marker property is intentionally left in place; migrateApp
-// only writes it when something was actually drained, so a re-run on
-// an already-drained app with no new `-v` lines preserves the existing
-// "had legacy state, drained" signal.
+// <app>`. The marker property is intentionally left in place, so a re-run on
+// an app with no new mount options preserves the existing "had legacy state"
+// signal.
 func MigrateApp(appName string) error {
 	if err := convertLegacyMigrationFlag(appName); err != nil {
 		return err
@@ -58,7 +57,7 @@ func MigrateApp(appName string) error {
 }
 
 // MigrateLegacyMounts walks every app and converts its legacy `-v`
-// docker-options entries into named storage entries plus attachments.
+// and `--volume` docker-options entries into named storage entries plus attachments.
 // Idempotent: the per-app legacy-mounts-migrated property short-circuits
 // re-runs.
 func MigrateLegacyMounts() error {
@@ -259,10 +258,16 @@ func mountOptionValue(option string) (string, bool) {
 
 // migrateMount converts one mount into a storage entry and an attachment, and
 // removes the docker options that declared it. The options are left in place,
-// with a warning, when the mount is not valid for a storage entry or conflicts
-// with another mount of the app.
+// with a warning, when the mount is not valid for a storage entry, would mount a
+// different host path, or conflicts with another mount of the app.
 func migrateMount(appName string, processType string, mount *legacyMount) error {
-	entry := legacyEntryFor(mount.parsed.HostPath)
+	entryPath, ok := entryPathForDockerPath(mount.parsed.HostPath)
+	if !ok {
+		warnMountLeftInPlace(appName, mount, fmt.Errorf("a storage entry would mount %s instead", HostPathForDocker(mount.parsed.HostPath)))
+		return nil
+	}
+
+	entry := legacyEntryFor(entryPath)
 	attachment := &Attachment{
 		EntryName:     entry.Name,
 		ContainerPath: mount.parsed.ContainerPath,

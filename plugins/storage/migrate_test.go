@@ -825,3 +825,91 @@ func TestMigrateLegacyMountsWarnsOnce(t *testing.T) {
 		t.Errorf("expected no warning on the second run, got %q", warnings)
 	}
 }
+
+// TestMigrateAppKeepsDockerHostPath covers installs where the Docker daemon
+// sees DOKKU_LIB_ROOT at another path. A docker option holds the path as the
+// daemon sees it, so the migrated mount must resolve to the same one.
+func TestMigrateAppKeepsDockerHostPath(t *testing.T) {
+	for _, format := range []string{"-v %s:/x", "--volume %s:/x", "--volume=%s:/x", "-v=%s:/x"} {
+		t.Run(format, func(t *testing.T) {
+			libRoot, dokkuRoot := setupMigrationEnv(t)
+			hostRoot := libRoot + "/var/lib/dokku"
+			t.Setenv("DOKKU_LIB_HOST_ROOT", hostRoot)
+			hostPath := hostRoot + "/data/storage/x"
+			stageApp(t, dokkuRoot, "alpha", map[string][]string{
+				"deploy": {strings.Replace(format, "%s", hostPath, 1)},
+			})
+
+			if err := migrateApp("alpha", false); err != nil {
+				t.Fatalf("migrateApp: %v", err)
+			}
+
+			attachments, err := LoadAttachments("alpha")
+			if err != nil {
+				t.Fatalf("LoadAttachments: %v", err)
+			}
+			if len(attachments) != 1 {
+				t.Fatalf("expected 1 attachment, got %d", len(attachments))
+			}
+			entry, err := LoadEntry(attachments[0].EntryName)
+			if err != nil {
+				t.Fatalf("LoadEntry: %v", err)
+			}
+			if want := libRoot + "/data/storage/x"; entry.HostPath != want {
+				t.Errorf("entry HostPath = %s, want %s", entry.HostPath, want)
+			}
+			if got := HostPathForDocker(entry.HostPath); got != hostPath {
+				t.Errorf("mounted path = %s, want %s", got, hostPath)
+			}
+		})
+	}
+}
+
+// TestMigrateAppLeavesRemappedHostPath covers a mount whose path a storage
+// entry would rewrite to a different host directory
+func TestMigrateAppLeavesRemappedHostPath(t *testing.T) {
+	libRoot, dokkuRoot := setupMigrationEnv(t)
+	t.Setenv("DOKKU_LIB_HOST_ROOT", "/srv/dokku-lib")
+	option := "--volume " + libRoot + "/data/storage/x:/x"
+	stageApp(t, dokkuRoot, "alpha", map[string][]string{"deploy": {option}})
+
+	if err := migrateApp("alpha", false); err != nil {
+		t.Fatalf("migrateApp: %v", err)
+	}
+
+	if got := phaseOptions(t, "alpha", "deploy"); len(got) != 1 || got[0] != option {
+		t.Errorf("deploy options = %v, want [%s]", got, option)
+	}
+	attachments, err := LoadAttachments("alpha")
+	if err != nil {
+		t.Fatalf("LoadAttachments: %v", err)
+	}
+	if len(attachments) != 0 {
+		t.Errorf("expected no attachments, got %d", len(attachments))
+	}
+}
+
+// TestMigrateAppRescansOlderMarkers covers apps migrated by a release that did
+// not convert `--volume` options
+func TestMigrateAppRescansOlderMarkers(t *testing.T) {
+	for _, marker := range []string{"true", "2"} {
+		t.Run(marker, func(t *testing.T) {
+			_, dokkuRoot := setupMigrationEnv(t)
+			stageApp(t, dokkuRoot, "alpha", map[string][]string{"deploy": {"--volume /srv/x:/x"}})
+			if err := common.PropertyWrite(PluginName, "alpha", MigratedProperty, marker); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := migrateApp("alpha", false); err != nil {
+				t.Fatalf("migrateApp: %v", err)
+			}
+
+			if got := phaseOptions(t, "alpha", "deploy"); len(got) != 0 {
+				t.Errorf("deploy options = %v, want none", got)
+			}
+			if got := common.PropertyGet(PluginName, "alpha", MigratedProperty); got != MigratedPropertyVersion {
+				t.Errorf("marker = %q, want %q", got, MigratedPropertyVersion)
+			}
+		})
+	}
+}
