@@ -1348,6 +1348,22 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
+  assert_output "--log-opt=max-size=20m --restart=on-failure:10"
+
+  run /bin/bash -c "dokku docker-options:remove $TEST_APP deploy --log-driver=json-file" 2>&1
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku docker-options:remove $TEST_APP deploy --log-driver=local" 2>&1
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "echo "" | dokku plugin:trigger docker-args-process-deploy $TEST_APP 2>&1 | xargs"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
   assert_output "--restart=on-failure:10"
 }
 
