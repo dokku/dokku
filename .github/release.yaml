@@ -1,0 +1,39 @@
+---
+changelog:
+  exclude:
+    labels:
+      - "type: release"
+  categories:
+    - title: Security
+      labels:
+        - "type: security"
+    - title: Backwards Compatibility Breaks
+      labels:
+        - "type: bc-break"
+    - title: Bug Fixes
+      labels:
+        - "type: bug"
+    - title: New Features
+      labels:
+        - "type: enhancement"
+    - title: Removals
+      labels:
+        - "type: removal"
+    - title: Deprecations
+      labels:
+        - "type: deprecation"
+    - title: Refactors
+      labels:
+        - "type: refactor"
+    - title: Documentation
+      labels:
+        - "type: documentation"
+    - title: Tests
+      labels:
+        - "type: tests"
+    - title: Dependencies
+      labels:
+        - "type: dependencies"
+    - title: Other
+      labels:
+        - "*"
