@@ -2389,6 +2389,9 @@ func CommandReport(appName string, format string, infoFlag string) error {
 	return ReportSingleApp(appName, format, infoFlag)
 }
 
+// k3sInstalledCheck reports whether k3s is installed, returning nil when it is
+var k3sInstalledCheck = isK3sInstalled
+
 // CommandSet set or clear a scheduler-k3s property for an app
 func CommandSet(appName string, property string, value string) error {
 	validProperties := DefaultProperties
@@ -2464,6 +2467,10 @@ func CommandSet(appName string, property string, value string) error {
 	case "letsencrypt-server":
 		if err := validateLetsencryptServer(value); err != nil {
 			return err
+		}
+	case "token":
+		if err := k3sInstalledCheck(); err == nil {
+			return errors.New("k3s already installed, cannot change token")
 		}
 	case "upgrade-concurrency", "upgrade-drain", "upgrade-window-days", "upgrade-window-end-time", "upgrade-window-start-time", "upgrade-window-time-zone":
 		normalized, err := validateUpgradeProperty(property, value)

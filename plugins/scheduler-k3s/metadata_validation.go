@@ -119,6 +119,7 @@ func validateMetadataKey(field metadataField, key string, value string, allowSni
 var globalOnlyProperties = map[string]bool{
 	"allow-snippet-annotations":    true,
 	"allow-unrestricted-kustomize": true,
+	"token":                        true,
 	"upgrade-concurrency":          true,
 	"upgrade-drain":                true,
 	"upgrade-window-days":          true,

@@ -3,6 +3,9 @@ package scheduler_k3s
 import (
 	"context"
 	"errors"
+	"os"
+	"os/user"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -1016,6 +1019,116 @@ func TestCheckInitializeChartCompatibility(t *testing.T) {
 		})
 		if err == nil || !strings.Contains(err.Error(), "maybe") {
 			t.Errorf("unexpected error: %v", err)
+		}
+	})
+}
+
+func setupCommandSetTest(t *testing.T, apps ...string) {
+	t.Helper()
+	currentUser, err := user.Current()
+	if err != nil {
+		t.Fatalf("unable to look up the current user: %v", err)
+	}
+	currentGroup, err := user.LookupGroupId(currentUser.Gid)
+	if err != nil {
+		t.Fatalf("unable to look up the current group: %v", err)
+	}
+	t.Setenv("PLUGIN_PATH", "/var/lib/dokku/plugins")
+	t.Setenv("PLUGIN_ENABLED_PATH", "/var/lib/dokku/plugins/enabled")
+	t.Setenv("DOKKU_LIB_ROOT", t.TempDir())
+	t.Setenv("DOKKU_SYSTEM_USER", currentUser.Username)
+	t.Setenv("DOKKU_SYSTEM_GROUP", currentGroup.Name)
+	dokkuRoot := t.TempDir()
+	t.Setenv("DOKKU_ROOT", dokkuRoot)
+	if err := common.PropertySetup("scheduler-k3s"); err != nil {
+		t.Fatalf("PropertySetup: %v", err)
+	}
+	for _, appName := range apps {
+		if err := os.MkdirAll(filepath.Join(dokkuRoot, appName), 0o755); err != nil {
+			t.Fatalf("MkdirAll: %v", err)
+		}
+	}
+}
+
+func stubK3sInstalledCheck(t *testing.T, check func() error) {
+	t.Helper()
+	previous := k3sInstalledCheck
+	k3sInstalledCheck = check
+	t.Cleanup(func() { k3sInstalledCheck = previous })
+}
+
+func TestCommandSetToken(t *testing.T) {
+	installed := func() error { return nil }
+	notInstalled := func() error { return errors.New("k3s binary is not available") }
+
+	t.Run("sets and unsets token before k3s is installed", func(t *testing.T) {
+		setupCommandSetTest(t, "myapp")
+		stubK3sInstalledCheck(t, notInstalled)
+
+		if err := CommandSet("--global", "token", "initial-token"); err != nil {
+			t.Fatalf("unexpected error setting token: %v", err)
+		}
+		if got := getGlobalGlobalToken(); got != "initial-token" {
+			t.Fatalf("token = %q, want %q", got, "initial-token")
+		}
+
+		if err := CommandSet("--global", "token", "updated-token"); err != nil {
+			t.Fatalf("unexpected error updating token before install: %v", err)
+		}
+		if got := getGlobalGlobalToken(); got != "updated-token" {
+			t.Fatalf("token = %q, want %q", got, "updated-token")
+		}
+
+		if err := CommandSet("--global", "token", ""); err != nil {
+			t.Fatalf("unexpected error unsetting token before install: %v", err)
+		}
+		if got := getGlobalGlobalToken(); got != "" {
+			t.Fatalf("token = %q, want empty", got)
+		}
+	})
+
+	t.Run("refuses changing token after k3s is installed", func(t *testing.T) {
+		setupCommandSetTest(t, "myapp")
+		stubK3sInstalledCheck(t, notInstalled)
+
+		if err := CommandSet("--global", "token", "initial-token"); err != nil {
+			t.Fatalf("unexpected error setting initial token: %v", err)
+		}
+
+		stubK3sInstalledCheck(t, installed)
+		for _, value := range []string{"other-token", "initial-token", ""} {
+			err := CommandSet("--global", "token", value)
+			if err == nil || !strings.Contains(err.Error(), "already installed") {
+				t.Errorf("CommandSet(--global, token, %q) err = %v, want already installed error", value, err)
+			}
+			if got := getGlobalGlobalToken(); got != "initial-token" {
+				t.Errorf("token after rejected %q = %q, want %q", value, got, "initial-token")
+			}
+		}
+	})
+
+	t.Run("refuses setting token on an app", func(t *testing.T) {
+		setupCommandSetTest(t, "myapp")
+		stubK3sInstalledCheck(t, notInstalled)
+
+		err := CommandSet("myapp", "token", "app-token")
+		if err == nil || !strings.Contains(err.Error(), "globally") {
+			t.Fatalf("CommandSet(myapp, token) err = %v, want global-only error", err)
+		}
+		if got := common.PropertyGet("scheduler-k3s", "myapp", "token"); got != "" {
+			t.Fatalf("app token = %q, want empty", got)
+		}
+	})
+
+	t.Run("allows setting other global properties after k3s is installed", func(t *testing.T) {
+		setupCommandSetTest(t, "myapp")
+		stubK3sInstalledCheck(t, installed)
+
+		if err := CommandSet("--global", "deploy-timeout", "120s"); err != nil {
+			t.Fatalf("unexpected error setting deploy-timeout: %v", err)
+		}
+		if got := common.PropertyGet("scheduler-k3s", "--global", "deploy-timeout"); got != "120s" {
+			t.Fatalf("deploy-timeout = %q, want %q", got, "120s")
 		}
 	})
 }
