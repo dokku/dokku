@@ -241,10 +241,95 @@ teardown() {
   assert_output "[]"
 }
 
+@test "(common) [parse-args] parse_args leaves the arguments of run commands untouched" {
+  run parse_args_exports run web ./task --app other --quiet --trace --force
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[|||]"
+
+  run parse_args_exports run ./task --app web
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[|||]"
+
+  run parse_args_exports --app web run ls --app other
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[web|||]"
+
+  run parse_args_exports --quiet run web ls
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[|1||]"
+
+  run parse_args_exports run:detached --ttl-seconds 5 web ls --force
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[|||]"
+}
+
+@test "(common) [parse-args] parse_args leaves the arguments of enter, storage:exec and backup commands untouched" {
+  run parse_args_exports enter --app x
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[|||]"
+
+  run parse_args_exports storage:exec --app x
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[|||]"
+
+  run parse_args_exports backup:export --app x
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[|||]"
+
+  run parse_args_exports backup:import --app x
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[|||]"
+}
+
+@test "(common) [parse-args] parse_args reads global flags anywhere for other commands" {
+  run parse_args_exports config:show --app web --quiet
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[web|1||]"
+
+  run parse_args_exports --app run config:show --quiet
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[run|1||]"
+
+  run parse_args_exports config:show run --quiet
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[|1||]"
+}
+
 @test "(core) cleanup missing app" {
   run /bin/bash -c "dokku cleanup missing-app"
   echo "output: $output"
   echo "status: $status"
   assert_failure
   assert_output_contains "App missing-app does not exist"
+}
+
+parse_args_exports() {
+  declare desc="prints the variables parse_args exports for the given arguments"
+
+  export PLUGIN_CORE_AVAILABLE_PATH
+  /bin/bash -c 'set -eo pipefail; source "$PLUGIN_CORE_AVAILABLE_PATH/common/functions"; unset DOKKU_APP_NAME DOKKU_QUIET_OUTPUT DOKKU_TRACE DOKKU_APPS_FORCE_DELETE; parse_args "$@"; echo "[$DOKKU_APP_NAME|$DOKKU_QUIET_OUTPUT|$DOKKU_TRACE|$DOKKU_APPS_FORCE_DELETE]"' _ "$@"
 }

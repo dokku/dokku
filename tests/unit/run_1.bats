@@ -217,6 +217,58 @@ teardown() {
   assert_output_contains "Unknown flag --concurrency-policy"
 }
 
+@test "(run) [flags] flags of run are read after a leading --app" {
+  run /bin/bash -c "dokku --app $TEST_APP run --unknown true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Unknown flag --unknown"
+
+  run /bin/bash -c "dokku run $TEST_APP --unknown"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_not_contains "Unknown flag"
+
+  run /bin/bash -c "dokku --app $TEST_APP run -- --unknown"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_not_contains "Unknown flag"
+
+  run /bin/bash -c "dokku --app $TEST_APP run --ttl-seconds abc true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "--ttl-seconds must be a positive integer"
+
+  run /bin/bash -c "dokku --app $TEST_APP run:detached --ttl-seconds abc true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "--ttl-seconds must be a positive integer"
+
+  run /bin/bash -c "dokku run -- $TEST_APP true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Unknown flag --"
+}
+
+@test "(run) [flags] refuses flags without a value" {
+  run /bin/bash -c "dokku --app $TEST_APP run --ttl-seconds"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "expected --ttl-seconds to have an argument"
+
+  run /bin/bash -c "dokku --app $TEST_APP run -e '' true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "expected -e to have an argument"
+}
+
 @test "(run) [args] env values and labels are passed as single arguments" {
   run deploy_app
   echo "output: $output"
@@ -224,6 +276,12 @@ teardown() {
   assert_success
 
   run /bin/bash -c "dokku run -e 'SPACED=a --label=com.example.audit=1' $TEST_APP env | grep -cx -- 'SPACED=a --label=com.example.audit=1'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "1"
+
+  run /bin/bash -c "dokku --app $TEST_APP run --no-tty -e A=B env | grep -cx A=B"
   echo "output: $output"
   echo "status: $status"
   assert_success

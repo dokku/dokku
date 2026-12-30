@@ -103,3 +103,23 @@ teardown() {
   assert_success
   assert_output "2"
 }
+
+@test "(core) [global-flags] flags after the command name belong to the command" {
+  run /bin/bash -c "dokku enter $TEST_APP web --app missing-app"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_not_contains "missing-app"
+
+  run /bin/bash -c "dokku storage:exec missing-entry -- ls --app missing-app"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains 'storage entry "missing-entry" does not exist'
+
+  run /bin/bash -c "dokku run --app $TEST_APP true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Unknown flag --app"
+}

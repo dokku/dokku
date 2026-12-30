@@ -15,10 +15,13 @@ Dokku also supports certain command line arguments that augment its behavior. If
 to avoid SSH interpreting Dokku arguments for itself.
 
 ```
+--app                  use the specified app, for commands of core plugins
 --quiet                suppress output headers
 --trace                enable DOKKU_TRACE for current execution only
 --force                force flag. currently used in apps:destroy and other ":destroy" commands
 ```
+
+`run`, `run:detached`, `enter`, `storage:exec`, `backup:export` and `backup:import` only use these flags when they are given before the command name, as in `dokku --app node-js-app run ls`. Anything after the command name belongs to the command.
 
 ## Official Client
 

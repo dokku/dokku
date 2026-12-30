@@ -29,6 +29,16 @@ dokku run --env "NODE_ENV=development" --env "PATH=/custom/path" node-js-app npm
 
 Each `--env` value is passed to the container as a single environment variable, including any spaces in its value. The variable name must start with a letter or underscore and contain only letters, numbers and underscores. Flags other than the ones listed above are refused.
 
+With `dokku run <app>`, all arguments after the app are passed on unchanged. With `dokku --app <app> run`, the flags of `run` are read until the command starts, and `--` ends them:
+
+```shell
+# runs `ls` without a tty
+dokku --app node-js-app run --no-tty ls
+
+# passes `--version` to the image
+dokku --app node-js-app run -- --version
+```
+
 One off containers are removed at the end of process execution.
 
 In addition, one-off containers also run for a max of 24 hours (86400 seconds) by default, after which they are reaped. This can be changed by setting the `--ttl-seconds` argument:

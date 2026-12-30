@@ -98,3 +98,38 @@ teardown() {
   assert_failure
   assert_output_contains "--backup-dir can only be set to a directory other than /tmp as root on the Dokku server"
 }
+
+@test "(backup:import) --app selects the app to restore" {
+  run /bin/bash -c "dokku backup:import --app $TEST_APP /tmp/missing.tar.gz"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "backup file does not exist: /tmp/missing.tar.gz"
+
+  run /bin/bash -c "dokku config:set --no-restart $TEST_APP PROMPTKEY=original"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku backup:export --app $TEST_APP --backup-dir /tmp 2>/dev/null"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  local backup_file="$output"
+
+  run /bin/bash -c "dokku config:set --no-restart $TEST_APP PROMPTKEY=changed"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku backup:import --force --app $TEST_APP '$backup_file'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku config:get $TEST_APP PROMPTKEY"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "original"
+}

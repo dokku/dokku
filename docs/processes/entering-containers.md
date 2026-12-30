@@ -43,3 +43,5 @@ dokku enter node-js-app web echo hi
 # run a long-running command, as one might for a cron task
 dokku enter node-js-app web python script/background-worker.py
 ```
+
+The arguments of a custom command are passed on unchanged, including flags such as `--app` and `--quiet`.

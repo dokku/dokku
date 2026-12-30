@@ -3,6 +3,16 @@ set -eo pipefail
 source "$PLUGIN_CORE_AVAILABLE_PATH/common/functions"
 [[ $DOKKU_TRACE ]] && set -x
 
+fn-run-require-nonempty-flag-value() {
+  declare desc="fails if a flag has no argument or an empty one"
+  declare FLAG="$1" REMAINING_COUNT="$2" VALUE="$3"
+
+  fn-require-flag-value "$FLAG" "$REMAINING_COUNT"
+  if [[ -z "$VALUE" ]]; then
+    dokku_log_fail "expected $FLAG to have an argument"
+  fi
+}
+
 fn-run() {
   declare desc="runs command in container"
   declare CMD="$1"
@@ -12,6 +22,14 @@ fn-run() {
   local DOKKU_RUN_TTL_SECONDS="86400"
   declare -a RUN_ENV
   RUN_ENV=()
+
+  # the dokku script puts the app from a leading --app flag before the arguments of the
+  # command, so the flags of run itself come after it
+  if [[ -n "$DOKKU_APP_NAME" ]] && [[ "$1" == "$DOKKU_APP_NAME" ]]; then
+    APP="$1"
+    shift
+  fi
+
   while [[ $# -gt 0 ]]; do
     case $1 in
       --no-tty)
@@ -28,10 +46,7 @@ fn-run() {
         shift
         ;;
       -e | --env)
-        if [[ ! $2 ]]; then
-          dokku_log_warn "expected $1 to have an argument"
-          break
-        fi
+        fn-run-require-nonempty-flag-value "$1" "$(($# - 1))" "$2"
         RUN_ENV+=("$2")
         shift 2
         ;;
@@ -41,19 +56,23 @@ fn-run() {
         shift
         ;;
       --ttl-seconds)
-        if [[ ! $2 ]]; then
-          dokku_log_warn "expected $1 to have an argument"
-          break
-        fi
+        fn-run-require-nonempty-flag-value "$1" "$(($# - 1))" "$2"
         DOKKU_RUN_TTL_SECONDS="$2"
         shift 2
+        ;;
+      --)
+        [[ -z "$APP" ]] && dokku_log_fail "Unknown flag $1"
+        shift
+        break
         ;;
       --*)
         dokku_log_fail "Unknown flag $1"
         ;;
       *)
-        APP="$1"
-        shift
+        if [[ -z "$APP" ]]; then
+          APP="$1"
+          shift
+        fi
         break
         ;;
     esac
