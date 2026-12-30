@@ -59,7 +59,8 @@ func MigrateApp(appName string) error {
 // MigrateLegacyMounts walks every app and converts its legacy `-v`
 // and `--volume` docker-options entries into named storage entries plus attachments.
 // Idempotent: the per-app legacy-mounts-migrated property short-circuits
-// re-runs.
+// re-runs. An app that cannot be migrated is not marked as migrated and only
+// gets a warning, so that the other apps and the install are not affected.
 func MigrateLegacyMounts() error {
 	apps, err := common.DokkuApps()
 	if err != nil {
@@ -70,14 +71,19 @@ func MigrateLegacyMounts() error {
 	}
 
 	for _, app := range apps {
-		if err := convertLegacyMigrationFlag(app); err != nil {
-			return err
-		}
-		if err := migrateApp(app, false); err != nil {
-			return fmt.Errorf("storage migration failed for app %q: %w", app, err)
+		if err := migrateLegacyMountsForApp(app); err != nil {
+			common.LogWarn(fmt.Sprintf("Unable to migrate the volume docker options of %s: %s", app, err.Error()))
 		}
 	}
 	return nil
+}
+
+// migrateLegacyMountsForApp runs the install-time migration of one app
+func migrateLegacyMountsForApp(appName string) error {
+	if err := convertLegacyMigrationFlag(appName); err != nil {
+		return err
+	}
+	return migrateApp(appName, false)
 }
 
 // convertLegacyMigrationFlag drains the legacy filesystem flag file

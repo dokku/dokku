@@ -1085,6 +1085,65 @@ func TestMigrateStopsAtUnreadableDefaultScope(t *testing.T) {
 	}
 }
 
+func TestMigrateLegacyMountsContinuesAfterFailedApp(t *testing.T) {
+	libRoot, dokkuRoot := setupMigrationEnv(t)
+	stageApp(t, dokkuRoot, "alpha", map[string][]string{"run": {"-v /a:/b"}})
+	stageApp(t, dokkuRoot, "beta", map[string][]string{"deploy": {"-v /c:/d"}})
+	unreadable := filepath.Join(libRoot, "config", "docker-options", "alpha", "_default_.deploy")
+	if err := os.Mkdir(unreadable, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	migrate := func() string {
+		return captureStderr(t, func() {
+			if err := MigrateLegacyMounts(); err != nil {
+				t.Fatalf("MigrateLegacyMounts: %v", err)
+			}
+		})
+	}
+
+	if warnings := migrate(); !strings.Contains(warnings, "Unable to migrate the volume docker options of alpha: ") {
+		t.Errorf("warnings = %q, want them to name alpha", warnings)
+	}
+	if got := attachmentSummaries(t, "beta"); !equalSorted(got, []string{"/c:/d:_default_:deploy"}) {
+		t.Errorf("beta attachments = %v, want the mount", got)
+	}
+	if common.PropertyExists(PluginName, "alpha", MigratedProperty) {
+		t.Error("alpha is marked as migrated, want no marker")
+	}
+
+	if err := os.Remove(unreadable); err != nil {
+		t.Fatal(err)
+	}
+	if warnings := migrate(); warnings != "" {
+		t.Errorf("warnings after the repair = %q, want none", warnings)
+	}
+	if got := attachmentSummaries(t, "alpha"); !equalSorted(got, []string{"/a:/b:_default_:run"}) {
+		t.Errorf("alpha attachments after the repair = %v, want the mount", got)
+	}
+}
+
+func TestMigrateLegacyMountsKeepsLongOption(t *testing.T) {
+	_, dokkuRoot := setupMigrationEnv(t)
+	long := "--label a=" + strings.Repeat("b", 100000)
+	stageApp(t, dokkuRoot, "alpha", map[string][]string{"deploy": {long, "-v /a:/b"}})
+
+	warnings := captureStderr(t, func() {
+		if err := MigrateLegacyMounts(); err != nil {
+			t.Fatalf("MigrateLegacyMounts: %v", err)
+		}
+	})
+	if warnings != "" {
+		t.Errorf("warnings = %.200q, want none", warnings)
+	}
+	if got := attachmentSummaries(t, "alpha"); !equalSorted(got, []string{"/a:/b:_default_:deploy"}) {
+		t.Errorf("attachments = %v, want the mount", got)
+	}
+	if got := phaseOptions(t, "alpha", "deploy"); !equalSorted(got, []string{long}) {
+		t.Errorf("got %d options, want only the long one unchanged", len(got))
+	}
+}
+
 func TestMigrateAppHostPathForCaller(t *testing.T) {
 	cases := []struct {
 		name     string
