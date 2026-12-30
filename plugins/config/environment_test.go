@@ -33,6 +33,20 @@ func TestExportfileRoundtrip(t *testing.T) {
 
 }
 
+func TestEnvfileStringPreservesNumericStrings(t *testing.T) {
+	RegisterTestingT(t)
+	env := NewEnvFromMap("test", map[string]string{
+		"PHONE": "+34600000000",
+		"CODE":  "001234",
+		"PLAIN": "hello",
+	})
+	Expect(env.EnvfileString()).To(Equal("CODE=\"001234\"\nPHONE=\"+34600000000\"\nPLAIN=\"hello\""))
+
+	roundtripped, err := newEnvFromString(env.EnvfileString())
+	Expect(err).NotTo(HaveOccurred())
+	Expect(roundtripped.Map()).To(Equal(env.Map()))
+}
+
 func TestExportfileErrors(t *testing.T) {
 	RegisterTestingT(t)
 
