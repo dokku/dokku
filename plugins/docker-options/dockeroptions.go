@@ -284,7 +284,8 @@ func GetSpecifiedDockerOptionsForPhase(appName string, phase string, desiredOpti
 // desiredOptions list. It expects desiredOptions entries in the form "--option"
 // and matches against options stored as "--option", "--option=value", or
 // "--option value". Values are returned without shell quoting, in stored order.
-// An option stored without a value has an entry with no values.
+// An option stored without a value has an entry with no values. An error is
+// returned when a stored option cannot be split into shell words.
 func GetSpecifiedDockerOptionsForProcessPhase(appName string, processType string, phase string, desiredOptions []string) (map[string][]string, error) {
 	foundOptions := map[string][]string{}
 	options, err := GetDockerOptionsForProcessPhase(appName, processType, phase)
@@ -292,8 +293,12 @@ func GetSpecifiedDockerOptionsForProcessPhase(appName string, processType string
 		return foundOptions, err
 	}
 
+	if err := ValidateStoredOptions(appName, processType, phase, options); err != nil {
+		return foundOptions, err
+	}
+
 	for _, option := range options {
-		name, value, hasValue := parseStoredOption(option, desiredOptions)
+		name, value, hasValue := ParseStoredOption(option, desiredOptions)
 		if name == "" {
 			continue
 		}
@@ -309,18 +314,76 @@ func GetSpecifiedDockerOptionsForProcessPhase(appName string, processType string
 	return foundOptions, nil
 }
 
-// parseStoredOption matches a stored option against a list of option names and
+// unreadableOptions returns the stored options that cannot be split into shell
+// words. Empty entries and comments are skipped.
+func unreadableOptions(options []string) []string {
+	unreadable := []string{}
+	for _, option := range options {
+		option = strings.TrimSpace(option)
+		if option == "" || strings.HasPrefix(option, "#") {
+			continue
+		}
+
+		if _, err := shellwords.Split(option); err != nil {
+			unreadable = append(unreadable, option)
+		}
+	}
+	return unreadable
+}
+
+// ValidateStoredOptions returns an error when any of the options stored for a
+// process type and phase cannot be split into shell words. The error gives the
+// commands to repair them, as docker-options:remove cannot match such an option.
+func ValidateStoredOptions(appName string, processType string, phase string, options []string) error {
+	if len(unreadableOptions(options)) == 0 {
+		return nil
+	}
+
+	return fmt.Errorf("Unable to parse a %s docker option of %s%s. %s", phase, appName, processDescription(processType), repairInstructions(appName, processType, phase))
+}
+
+// processDescription returns the text that names a process type in a message
+// about its options, which is empty for the default scope. A process type that
+// no Procfile can declare, as older releases accepted, is quoted.
+func processDescription(processType string) string {
+	if processType == "" || processType == DefaultProcessType {
+		return ""
+	}
+	if common.ValidateProcessType(processType) != nil {
+		return fmt.Sprintf(" for process %+q", processType)
+	}
+	return fmt.Sprintf(" for process %s", processType)
+}
+
+// processFlagFor returns the --process flag that scopes a command to a process
+// type, which is empty for the default scope. A process type that no Procfile
+// can declare is left out, as the flag is part of commands to copy.
+func processFlagFor(processType string) string {
+	if processType == "" || processType == DefaultProcessType {
+		return ""
+	}
+	if common.ValidateProcessType(processType) != nil {
+		return " --process <process-type>"
+	}
+	return fmt.Sprintf(" --process %s", processType)
+}
+
+// repairInstructions returns the commands that replace the options stored for a
+// process type and phase
+func repairInstructions(appName string, processType string, phase string) string {
+	processFlag := processFlagFor(processType)
+	return fmt.Sprintf("Review them with 'dokku docker-options:list %s%s --phase %s', clear them with 'dokku docker-options:clear%s %s %s', and add the valid ones again", appName, processFlag, phase, processFlag, appName, phase)
+}
+
+// ParseStoredOption matches a stored option against a list of option names and
 // returns the matching name and the unquoted value. The name is only looked for
 // in the first shell word, as docker does, so a quoted word that contains a
 // space never matches. A value stored as several words is joined with spaces. An
-// option that cannot be split into shell words is split on whitespace. The name
-// is empty when no option name matches.
-func parseStoredOption(option string, names []string) (name string, value string, hasValue bool) {
+// option that cannot be split into shell words never matches. The name is empty
+// when no option name matches.
+func ParseStoredOption(option string, names []string) (name string, value string, hasValue bool) {
 	words, err := shellwords.Split(option)
-	if err != nil {
-		words = strings.Fields(option)
-	}
-	if len(words) == 0 {
+	if err != nil || len(words) == 0 {
 		return "", "", false
 	}
 

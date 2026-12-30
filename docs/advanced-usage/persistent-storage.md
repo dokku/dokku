@@ -37,6 +37,8 @@ Mounts added with `docker-options:add` in the `deploy` and `run` phases, using e
 - Mounts at a container path that already has a different mount in the same phase, or the same mount with different settings.
 - Mounts of apps that do not use the docker-local scheduler.
 
+Mounts stored next to a docker option that cannot be parsed are left in place with a warning. When that option applies to every process, the mounts for single process types are left in place too. Deploys fail until the option is [repaired](/docs/advanced-usage/docker-options.md#stored-options-that-cannot-be-parsed). Then run `storage:migrate <app>`.
+
 The storage plugin supports the following mount points:
 
 - explicit paths that exist on the host (docker-local)

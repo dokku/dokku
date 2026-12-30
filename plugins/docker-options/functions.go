@@ -497,7 +497,7 @@ const canonicalOptionsMigrationKey = "migrated-canonical-options"
 // form so the whole store uses the same representation `docker-options:add`
 // writes. Two things get repaired: values whose shell metacharacters were never
 // quoted, and lines carrying several flags, which are split into one entry per
-// flag so a single flag can be removed and so the prefix-matching readers
+// flag so a single flag can be removed and so the readers that match by name
 // (`getRestartPolicyOptions`, `GetSpecifiedDockerOptionsForPhase`) see one value per
 // entry. Canonicalization is idempotent, so options written through the CLI are
 // left untouched. It runs once, guarded by a global property.

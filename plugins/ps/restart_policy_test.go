@@ -1,6 +1,8 @@
 package ps
 
 import (
+	"io"
+	"os"
 	"os/user"
 	"reflect"
 	"testing"
@@ -8,6 +10,28 @@ import (
 	"github.com/dokku/dokku/plugins/common"
 	dockeroptions "github.com/dokku/dokku/plugins/docker-options"
 )
+
+// captureStderr returns what fn writes to stderr
+func captureStderr(t *testing.T, fn func()) string {
+	t.Helper()
+
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stderr := os.Stderr
+	os.Stderr = writer
+	defer func() { os.Stderr = stderr }()
+	fn()
+	writer.Close()
+
+	output, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(output)
+}
 
 func TestMigrateRestartPolicy(t *testing.T) {
 	cases := []struct {
@@ -17,13 +41,20 @@ func TestMigrateRestartPolicy(t *testing.T) {
 		global      string
 		wantPolicy  string
 		wantOptions []string
+		wantWarning bool
 	}{
 		{name: "equals form", options: []string{"--restart=always"}, wantPolicy: "always"},
 		{name: "space form", options: []string{"--restart always"}, wantPolicy: "always"},
 		{name: "quoted form", options: []string{"--restart 'always'"}, wantPolicy: "always"},
-		{name: "last valid policy wins", options: []string{"--restart always", "--restart=unless-stopped", "--restart=whenever"}, wantPolicy: "unless-stopped"},
-		{name: "invalid multi-word policy", options: []string{"--restart 'always --privileged'"}},
-		{name: "existing policy is kept", options: []string{"--restart always"}, appPolicy: "unless-stopped", wantPolicy: "unless-stopped"},
+		{name: "last valid policy wins", options: []string{"--restart always", "--restart=unless-stopped", "--restart=whenever"}, wantPolicy: "unless-stopped", wantWarning: true},
+		{name: "invalid multi-word policy", options: []string{"--restart 'always --privileged'"}, wantWarning: true},
+		{name: "policy with retries", options: []string{"--restart 'on-failure:5'"}, wantPolicy: "on-failure:5"},
+		{name: "policy with another flag", options: []string{"--restart=always --memory 1g"}, wantWarning: true},
+		{name: "empty policy", options: []string{"--restart="}, wantWarning: true},
+		{name: "option without a value", options: []string{"--restart"}, wantOptions: []string{"--restart"}},
+		{name: "option and value as one word", options: []string{"'--restart always'"}, wantOptions: []string{"'--restart always'"}},
+		{name: "option that cannot be parsed", options: []string{"--restart 'always"}, wantOptions: []string{"--restart 'always"}},
+		{name: "existing policy is kept", options: []string{"--restart always"}, appPolicy: "unless-stopped", wantPolicy: "unless-stopped", wantWarning: true},
 		{name: "default does not override the global policy", options: []string{"--restart on-failure:10"}, global: "always"},
 		{name: "other options are kept", options: []string{"--memory 1g", "--restart=always"}, wantPolicy: "always", wantOptions: []string{"--memory 1g"}},
 	}
@@ -57,8 +88,13 @@ func TestMigrateRestartPolicy(t *testing.T) {
 			}
 
 			for _, run := range []string{"first", "second"} {
-				if err := migrateRestartPolicy("test-app"); err != nil {
-					t.Fatalf("%s run: %v", run, err)
+				warnings := captureStderr(t, func() {
+					if err := migrateRestartPolicy("test-app"); err != nil {
+						t.Fatalf("%s run: %v", run, err)
+					}
+				})
+				if got, want := warnings != "", tc.wantWarning && run == "first"; got != want {
+					t.Errorf("%s run: warnings = %q, want a warning: %t", run, warnings, want)
 				}
 				if got := reportRestartPolicy("test-app"); got != tc.wantPolicy {
 					t.Errorf("%s run: restart-policy = %q, want %q", run, got, tc.wantPolicy)

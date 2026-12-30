@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/dokku/dokku/plugins/common"
-	"github.com/dokku/dokku/plugins/common/shellwords"
 	dockeroptions "github.com/dokku/dokku/plugins/docker-options"
 )
 
@@ -173,7 +172,9 @@ type restartPolicyOption struct {
 }
 
 // getRestartPolicyOptions returns the app-wide --restart docker options of an
-// app for the deploy phase, in stored order
+// app for the deploy phase, in stored order. The option name is only looked for
+// in the first shell word. An option without a value, or that cannot be split
+// into shell words, is not a restart policy.
 func getRestartPolicyOptions(appName string) ([]restartPolicyOption, error) {
 	options, err := dockeroptions.GetDockerOptionsForPhase(appName, "deploy")
 	if err != nil {
@@ -182,16 +183,8 @@ func getRestartPolicyOptions(appName string) ([]restartPolicyOption, error) {
 
 	restartOptions := []restartPolicyOption{}
 	for _, option := range options {
-		unquoted := option
-		if words, err := shellwords.Split(option); err == nil {
-			unquoted = strings.Join(words, " ")
-		}
-
-		for _, prefix := range []string{"--restart=", "--restart "} {
-			if policy, ok := strings.CutPrefix(unquoted, prefix); ok {
-				restartOptions = append(restartOptions, restartPolicyOption{option: option, policy: policy})
-				break
-			}
+		if _, policy, ok := dockeroptions.ParseStoredOption(option, []string{"--restart"}); ok {
+			restartOptions = append(restartOptions, restartPolicyOption{option: option, policy: policy})
 		}
 	}
 

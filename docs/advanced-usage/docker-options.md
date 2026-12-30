@@ -79,6 +79,24 @@ An option that is checked by value is also refused when its value is not part of
 
 Options added before this check was added keep working. Review them with `docker-options:report <app>`, and remove them with `docker-options:remove`.
 
+#### Stored options that cannot be parsed
+
+Commands that use docker options, such as a deploy, fail when a stored option cannot be parsed, for example because it has an unbalanced quote. The error names the app, the phase and the process type. Such an option cannot be matched by `docker-options:remove`. Note the valid options, clear the phase, and then add the valid options again:
+
+```shell
+dokku docker-options:list node-js-app --phase deploy
+dokku docker-options:clear node-js-app deploy
+dokku docker-options:add node-js-app deploy "--ulimit nofile=12"
+```
+
+For options scoped to a process type, use the `--process` flag:
+
+```shell
+dokku docker-options:list node-js-app --process worker --phase deploy
+dokku docker-options:clear --process worker node-js-app deploy
+dokku docker-options:add --process worker node-js-app deploy "--ulimit nofile=12"
+```
+
 ### Commands
 
 #### Add Docker options

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/dokku/dokku/plugins/common"
@@ -445,6 +446,12 @@ func TestEmitFilteredOptions(t *testing.T) {
 		{"herokuish run filters nothing", "run", "herokuish", buildOptions, allBuildOptions},
 		{"deploy keeps restart", "deploy", "", []string{"--restart=always"}, " --restart=always"},
 		{"run drops restart", "run", "", []string{"--restart=always"}, ""},
+		{"quoted mount is dropped by its name", "build", "dockerfile", []string{"'--volume=/a b:/c'", "--memory 1g"}, " --memory 1g"},
+		{"quoted build arg is dropped by its name", "build", "herokuish", []string{"'--build-arg=K=a b'", "--memory 1g"}, " --memory 1g"},
+		{"quoted restart is dropped by its name", "run", "", []string{"'--restart=always'", "--memory 1g"}, " --memory 1g"},
+		{"option and value as one word is kept", "build", "dockerfile", []string{"'--volume x'"}, " '--volume x'"},
+		{"restart and value as one word is kept", "run", "", []string{"'--restart always'"}, " '--restart always'"},
+		{"option with a longer name is kept", "run", "", []string{"--restarted=x"}, " --restarted=x"},
 		{"build drops restart", "build", "dockerfile", []string{"--restart=always"}, ""},
 	}
 
@@ -469,7 +476,6 @@ func TestGetSpecifiedDockerOptionsForProcessPhase(t *testing.T) {
 			"--sysctl kernel.sem=250 32000 100 128",
 			"--sysctl 'kernel.sem=251 32000 100 128'",
 			"'--sysctl=kernel.sem=252 32000 100 128'",
-			"--log-driver=it's",
 			"'--cap-add IGNORED'",
 			`"--log-driver ignored"`,
 			`--cap-drop\ IGNORED`,
@@ -491,7 +497,6 @@ func TestGetSpecifiedDockerOptionsForProcessPhase(t *testing.T) {
 		"--privileged": {},
 		"--cap-add":    {"NET_ADMIN", "SYS_TIME"},
 		"--sysctl":     {"kernel.sem=250 32000 100 128", "kernel.sem=251 32000 100 128", "kernel.sem=252 32000 100 128"},
-		"--log-driver": {"it's"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("default scope: got %#v, want %#v", got, want)
@@ -579,6 +584,80 @@ func TestCommandAddStoresOptions(t *testing.T) {
 			}
 			if got := deployOptions(t, "app"); !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("stored options = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestValidateStoredOptions(t *testing.T) {
+	unreadable := []string{"--cap-add=NET_ADMIN", "--label 'a"}
+	cases := []struct {
+		name        string
+		processType string
+		phase       string
+		options     []string
+		want        []string
+	}{
+		{name: "default scope", processType: DefaultProcessType, phase: "deploy", options: unreadable, want: []string{"a deploy docker option of app.", "docker-options:list app --phase deploy", "docker-options:clear app deploy"}},
+		{name: "empty process type", phase: "build", options: unreadable, want: []string{"docker-options:clear app build"}},
+		{name: "process scope", processType: "worker", phase: "deploy", options: unreadable, want: []string{"for process worker", "docker-options:list app --process worker --phase deploy", "docker-options:clear --process worker app deploy"}},
+		{name: "invalid process type", processType: "$(id)\n", phase: "deploy", options: unreadable, want: []string{`for process "$(id)\n".`, "docker-options:clear --process <process-type> app deploy"}},
+		{name: "comments are skipped", processType: DefaultProcessType, phase: "deploy", options: []string{"# it's a note", "", "--memory 1g"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateStoredOptions("app", tc.processType, tc.phase, tc.options)
+			if len(tc.want) == 0 {
+				if err != nil {
+					t.Errorf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %q, want it to contain %q", err, want)
+				}
+			}
+		})
+	}
+}
+
+func TestStoredOptionsThatCannotBeParsedAreErrors(t *testing.T) {
+	setupMigrationEnv(t)
+	for _, property := range []string{"_default_.deploy", "worker.deploy"} {
+		if err := common.PropertyListWrite("docker-options", "app", property, []string{"--cap-add=NET_ADMIN", "--label 'a"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	stdin := os.Stdin
+	t.Cleanup(func() { os.Stdin = stdin })
+	empty, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer empty.Close()
+	os.Stdin = empty
+
+	readers := map[string]struct {
+		read func() error
+		want string
+	}{
+		"docker-args-deploy":         {func() error { return TriggerDockerArgs("deploy", "app", "") }, "docker-options:clear app deploy"},
+		"docker-args-process-deploy": {func() error { return TriggerDockerArgsProcessDeploy("app", "worker") }, "docker-options:clear --process worker app deploy"},
+		"specified options": {func() error {
+			_, err := GetSpecifiedDockerOptionsForPhase("app", "deploy", []string{"--cap-add"})
+			return err
+		}, "docker-options:clear app deploy"},
+	}
+	for name, reader := range readers {
+		t.Run(name, func(t *testing.T) {
+			if err := reader.read(); err == nil || !strings.Contains(err.Error(), reader.want) {
+				t.Errorf("error = %v, want it to contain %q", err, reader.want)
 			}
 		})
 	}

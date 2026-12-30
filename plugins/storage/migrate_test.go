@@ -913,3 +913,172 @@ func TestMigrateAppRescansOlderMarkers(t *testing.T) {
 		})
 	}
 }
+
+func TestMigrateLeavesScopeWithUnreadableOption(t *testing.T) {
+	cases := []struct {
+		name        string
+		options     []string
+		wantWarning bool
+	}{
+		{name: "with a mount", options: []string{"--label 'a", "-v /a:/b"}, wantWarning: true},
+		{name: "without a mount", options: []string{"--label 'a"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, dokkuRoot := setupMigrationEnv(t)
+			stageApp(t, dokkuRoot, "alpha", map[string][]string{"deploy": tc.options})
+
+			warnings := captureStderr(t, func() {
+				if err := MigrateLegacyMounts(); err != nil {
+					t.Fatalf("MigrateLegacyMounts: %v", err)
+				}
+			})
+
+			if got := attachmentSummaries(t, "alpha"); len(got) != 0 {
+				t.Errorf("attachments = %v, want none", got)
+			}
+			if got := phaseOptions(t, "alpha", "deploy"); !equalSorted(got, tc.options) {
+				t.Errorf("options = %v, want %v", got, tc.options)
+			}
+			if got := strings.Contains(warnings, "storage:migrate alpha"); got != tc.wantWarning {
+				t.Errorf("warnings = %q, want a warning: %t", warnings, tc.wantWarning)
+			}
+			if !tc.wantWarning && warnings != "" {
+				t.Errorf("warnings = %q, want none", warnings)
+			}
+			if got := common.PropertyExists(PluginName, "alpha", MigratedProperty); got != tc.wantWarning {
+				t.Errorf("marker exists = %t, want %t", got, tc.wantWarning)
+			}
+		})
+	}
+}
+
+func TestMigrateStopsAtUnreadableDefaultScope(t *testing.T) {
+	cases := []struct {
+		name            string
+		defaultOptions  []string
+		workerOptions   []string
+		laterOptions    []string
+		wantAttachments []string
+		wantWorker      []string
+		repaired        map[string][]string
+		wantRepaired    []string
+	}{
+		{
+			name:            "default scope with a quoted mount",
+			defaultOptions:  []string{"'-v /a:/b"},
+			workerOptions:   []string{"-v /a:/b", "-v /c:/d"},
+			wantAttachments: []string{},
+			wantWorker:      []string{"-v /a:/b", "-v /c:/d"},
+			repaired:        map[string][]string{"_default_.deploy": {"-v /a:/b"}},
+			wantRepaired:    []string{"/a:/b:_default_:deploy", "/c:/d:worker:deploy"},
+		},
+		{
+			name:            "default scope with a quoted long mount",
+			defaultOptions:  []string{"'--volume=/a:/b"},
+			workerOptions:   []string{"-v /a:/b", "-v /c:/d"},
+			wantAttachments: []string{},
+			wantWorker:      []string{"-v /a:/b", "-v /c:/d"},
+			repaired:        map[string][]string{"_default_.deploy": {"-v /a:/b"}},
+			wantRepaired:    []string{"/a:/b:_default_:deploy", "/c:/d:worker:deploy"},
+		},
+		{
+			name:            "default scope with a double quoted mount",
+			defaultOptions:  []string{"\"--volume /a:/b"},
+			workerOptions:   []string{"-v /a:/b", "-v /c:/d"},
+			wantAttachments: []string{},
+			wantWorker:      []string{"-v /a:/b", "-v /c:/d"},
+			repaired:        map[string][]string{"_default_.deploy": {"-v /a:/b"}},
+			wantRepaired:    []string{"/a:/b:_default_:deploy", "/c:/d:worker:deploy"},
+		},
+		{
+			name:            "default scope with a mount",
+			defaultOptions:  []string{"--label 'a", "-v /a:/b"},
+			workerOptions:   []string{"-v /a:/b", "-v /c:/d"},
+			wantAttachments: []string{},
+			wantWorker:      []string{"-v /a:/b", "-v /c:/d"},
+			repaired:        map[string][]string{"_default_.deploy": {"-v /a:/b"}},
+			wantRepaired:    []string{"/a:/b:_default_:deploy", "/c:/d:worker:deploy"},
+		},
+		{
+			name:            "default scope without a mount",
+			defaultOptions:  []string{"--label 'a"},
+			workerOptions:   []string{"-v /a:/b"},
+			wantAttachments: []string{"/a:/b:worker:deploy"},
+			wantWorker:      []string{},
+			repaired:        map[string][]string{"_default_.deploy": {}},
+			wantRepaired:    []string{"/a:/b:worker:deploy"},
+		},
+		{
+			name:            "only the process scope",
+			defaultOptions:  []string{"-v /a:/b"},
+			workerOptions:   []string{"--label 'a", "-v /a:/b"},
+			laterOptions:    []string{"-v /e:/f"},
+			wantAttachments: []string{"/a:/b:_default_:deploy", "/e:/f:worker2:deploy"},
+			wantWorker:      []string{"--label 'a", "-v /a:/b"},
+			repaired:        map[string][]string{"worker.deploy": {"-v /a:/b"}},
+			wantRepaired:    []string{"/a:/b:_default_:deploy", "/e:/f:worker2:deploy"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, dokkuRoot := setupMigrationEnv(t)
+			t.Setenv("SSH_USER", "root")
+			stageApp(t, dokkuRoot, "alpha", map[string][]string{"deploy": tc.defaultOptions})
+			for property, options := range map[string][]string{"worker.deploy": tc.workerOptions, "worker2.deploy": tc.laterOptions} {
+				if err := common.PropertyListWrite("docker-options", "alpha", property, options); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			captureStderr(t, func() {
+				if err := MigrateLegacyMounts(); err != nil {
+					t.Fatal(err)
+				}
+			})
+			if got := attachmentSummaries(t, "alpha"); !equalSorted(got, tc.wantAttachments) {
+				t.Errorf("attachments = %v, want %v", got, tc.wantAttachments)
+			}
+			worker, err := dockeroptions.GetDockerOptionsForProcessPhase("alpha", "worker", "deploy")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !equalSorted(worker, tc.wantWorker) {
+				t.Errorf("worker options = %v, want %v", worker, tc.wantWorker)
+			}
+			if got := common.PropertyGet(PluginName, "alpha", MigratedProperty); got != MigratedPropertyVersion {
+				t.Errorf("marker = %q, want %q", got, MigratedPropertyVersion)
+			}
+
+			for property, options := range tc.repaired {
+				if err := common.PropertyListWrite("docker-options", "alpha", property, options); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for i := 0; i < 2; i++ {
+				warnings := captureStderr(t, func() {
+					if err := MigrateApp("alpha"); err != nil {
+						t.Fatal(err)
+					}
+				})
+				if warnings != "" {
+					t.Errorf("warnings after the repair = %q, want none", warnings)
+				}
+			}
+			if got := attachmentSummaries(t, "alpha"); !equalSorted(got, tc.wantRepaired) {
+				t.Errorf("attachments after the repair = %v, want %v", got, tc.wantRepaired)
+			}
+			for _, processType := range []string{DefaultProcessType, "worker"} {
+				options, err := dockeroptions.GetDockerOptionsForProcessPhase("alpha", processType, "deploy")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(options) != 0 {
+					t.Errorf("%s options after the repair = %v, want none", processType, options)
+				}
+			}
+		})
+	}
+}
