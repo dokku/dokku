@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -276,6 +277,26 @@ func TestPropertyListWriteKeepsCarriageReturns(t *testing.T) {
 	lines, err := PropertyListGet(propertyTestPlugin, propertyTestApp, propertyTestName)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(lines).To(Equal([]string{"a\rb"}))
+}
+
+func TestPropertyListReadsLongEntries(t *testing.T) {
+	setupPropertyMapTest(t)
+	long := strings.Repeat("a", 200000)
+	Expect(PropertyListWrite(propertyTestPlugin, propertyTestApp, propertyTestName, []string{long, "b"})).To(Succeed())
+
+	lines, err := PropertyListGet(propertyTestPlugin, propertyTestApp, propertyTestName)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(lines).To(Equal([]string{long, "b"}))
+
+	length, err := PropertyListLength(propertyTestPlugin, propertyTestApp, propertyTestName)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(length).To(Equal(2))
+
+	Expect(PropertyListAdd(propertyTestPlugin, propertyTestApp, propertyTestName, "c", 0)).To(Succeed())
+	Expect(PropertyListRemove(propertyTestPlugin, propertyTestApp, propertyTestName, long)).To(Succeed())
+	lines, err = PropertyListGet(propertyTestPlugin, propertyTestApp, propertyTestName)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(lines).To(Equal([]string{"b", "c"}))
 }
 
 func TestSplitConfigList(t *testing.T) {
