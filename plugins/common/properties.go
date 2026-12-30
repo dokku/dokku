@@ -436,8 +436,15 @@ func (p *LockedProperties) Delete(property string) error {
 	return PropertyDelete(p.pluginName, p.appName, property)
 }
 
-// ListWrite completely rewrites a list property
+// ListWrite completely rewrites a list property. Entries are stored one per
+// line, so a value that contains a line break is refused.
 func (p *LockedProperties) ListWrite(property string, values []string) error {
+	for _, line := range values {
+		if strings.Contains(line, "\n") {
+			return fmt.Errorf("Unable to write %s config value %s.%s: list values must not contain line breaks", p.pluginName, p.appName, property)
+		}
+	}
+
 	var b strings.Builder
 	for _, line := range values {
 		b.WriteString(line)
@@ -790,8 +797,7 @@ func migrateConfigEntry(pluginName string, appName string, configVar string, ent
 	}
 
 	if entry.ListProperty {
-		values := strings.Split(value, " ")
-		if err := PropertyListWrite(pluginName, appName, entry.Property, values); err != nil {
+		if err := PropertyListWrite(pluginName, appName, entry.Property, splitConfigList(value)); err != nil {
 			return err
 		}
 	} else {
@@ -818,6 +824,12 @@ func migrateConfigEntry(pluginName string, appName string, configVar string, ent
 	}
 
 	return nil
+}
+
+// splitConfigList splits the value of a config variable that holds a list into
+// its entries, which may be separated by any whitespace
+func splitConfigList(value string) []string {
+	return strings.Fields(value)
 }
 
 // getPropertyPath returns the path of a property file. Property names are

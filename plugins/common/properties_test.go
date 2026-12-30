@@ -242,6 +242,47 @@ func TestPropertyListUpdateErrorLeavesListUnchanged(t *testing.T) {
 	Expect(lines).To(Equal([]string{"a", "b"}))
 }
 
+func TestPropertyListWriteRefusesLineBreaks(t *testing.T) {
+	writers := map[string]func() error{
+		"write": func() error {
+			return PropertyListWrite(propertyTestPlugin, propertyTestApp, propertyTestName, []string{"a", "b\nc"})
+		},
+		"add": func() error {
+			return PropertyListAdd(propertyTestPlugin, propertyTestApp, propertyTestName, "b\nc", 0)
+		},
+		"set": func() error {
+			return PropertyListSet(propertyTestPlugin, propertyTestApp, propertyTestName, "b\nc", 0)
+		},
+	}
+
+	for name, write := range writers {
+		t.Run(name, func(t *testing.T) {
+			setupPropertyMapTest(t)
+			Expect(PropertyListWrite(propertyTestPlugin, propertyTestApp, propertyTestName, []string{"x"})).To(Succeed())
+
+			Expect(write()).To(MatchError(ContainSubstring("must not contain line breaks")))
+
+			lines, err := PropertyListGet(propertyTestPlugin, propertyTestApp, propertyTestName)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(lines).To(Equal([]string{"x"}))
+		})
+	}
+}
+
+func TestPropertyListWriteKeepsCarriageReturns(t *testing.T) {
+	setupPropertyMapTest(t)
+	Expect(PropertyListWrite(propertyTestPlugin, propertyTestApp, propertyTestName, []string{"a\rb"})).To(Succeed())
+
+	lines, err := PropertyListGet(propertyTestPlugin, propertyTestApp, propertyTestName)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(lines).To(Equal([]string{"a\rb"}))
+}
+
+func TestSplitConfigList(t *testing.T) {
+	RegisterTestingT(t)
+	Expect(splitConfigList("http:80:5000\nhttps:443:5000  http:81:5001")).To(Equal([]string{"http:80:5000", "https:443:5000", "http:81:5001"}))
+}
+
 func TestPropertyMapSetConcurrent(t *testing.T) {
 	setupPropertyMapTest(t)
 
