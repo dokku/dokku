@@ -385,12 +385,39 @@ func TestValidateProcessFlagRefusesInvalidNames(t *testing.T) {
 }
 
 func TestEmitFilteredOptionsRefusesStoredReservedLabels(t *testing.T) {
-	if err := emitFilteredOptions("app", "deploy", "herokuish", []string{"--label=com.dokku.cron-id=abc"}); err == nil {
+	if err := emitFilteredOptions("app", DefaultProcessType, "deploy", "herokuish", []string{"--label=com.dokku.cron-id=abc"}); err == nil {
 		t.Fatal("expected a stored reserved label to be refused")
 	}
 
-	if err := emitFilteredOptions("app", "deploy", "herokuish", []string{"--label=com.example.owner=team"}); err != nil {
+	if err := emitFilteredOptions("app", DefaultProcessType, "deploy", "herokuish", []string{"--label=com.example.owner=team"}); err != nil {
 		t.Fatalf("expected other labels to be emitted: %v", err)
+	}
+}
+
+func TestEmitFilteredOptionsReservedLabelInstructions(t *testing.T) {
+	cases := []struct {
+		name        string
+		processType string
+		option      string
+		want        string
+		unwanted    string
+	}{
+		{"default scope", DefaultProcessType, "--label com.dokku.x=y", "'dokku docker-options:remove app deploy <option>'", "clear"},
+		{"process scope", "worker", "--label com.dokku.x=y", "'dokku docker-options:remove --process worker app deploy <option>'", "clear"},
+		{"line with other options", "worker", "--label com.dokku.x=y --memory 1g", "'dokku docker-options:clear --process worker app deploy'", "docker-options:remove"},
+		{"line with a process flag", DefaultProcessType, "--label com.dokku.x=y --process web", "'dokku docker-options:clear app deploy'", "docker-options:remove"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := emitFilteredOptions("app", tc.processType, "deploy", "", []string{tc.option})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want it to contain %q", err, tc.want)
+			}
+			if strings.Contains(err.Error(), tc.unwanted) {
+				t.Errorf("error = %v, want it not to contain %q", err, tc.unwanted)
+			}
+		})
 	}
 }
 
@@ -405,7 +432,7 @@ func captureEmittedOptions(t *testing.T, phase string, imageSourceType string, o
 
 	stdout := os.Stdout
 	os.Stdout = writer
-	emitErr := emitFilteredOptions("app", phase, imageSourceType, options)
+	emitErr := emitFilteredOptions("app", DefaultProcessType, phase, imageSourceType, options)
 	os.Stdout = stdout
 	writer.Close()
 

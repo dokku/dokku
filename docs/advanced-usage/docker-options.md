@@ -81,7 +81,7 @@ Options added before this check was added keep working. Review them with `docker
 
 #### Stored options that cannot be parsed
 
-Commands that use docker options, such as a deploy, fail when a stored option cannot be parsed, for example because it has an unbalanced quote. The error names the app, the phase and the process type. Such an option cannot be matched by `docker-options:remove`. Note the valid options, clear the phase, and then add the valid options again:
+Commands that use docker options, such as a deploy, fail when a stored option cannot be parsed, for example because it has an unbalanced quote. The error names the app, the phase and the process type. Installing or upgrading Dokku, or installing a plugin, also shows a warning for each stored option that cannot be parsed or that sets a [reserved label](#add-docker-options), until it is repaired. The warnings only show the name of an option, not its value. An option that cannot be parsed cannot be matched by `docker-options:remove`. Note the valid options, clear the phase, and then add the valid options again:
 
 ```shell
 dokku docker-options:list node-js-app --phase deploy
@@ -123,7 +123,7 @@ Every word that starts with `-` begins a new stored option, and the words after 
 
 An option may not contain control characters such as line breaks or tabs. Line breaks between options are allowed. An option may not start or end with Unicode whitespace such as a no-break space. Quotes only allow it at the end of a value that also contains a character that needs quoting, such as a plain space. A quoted plain space is allowed.
 
-Labels with keys that start with `com.dokku.` or `org.label-schema.`, along with the `dokku` label, are set by Dokku on its own containers and images and cannot be added with `docker-options:add`. Options already stored with such a label cause the deploy to fail until they are removed with `docker-options:remove`. Labels read from a file with `--label-file` are not checked, but Dokku's own labels are applied after any option, so they always take precedence.
+Labels with keys that start with `com.dokku.` or `org.label-schema.`, along with the `dokku` label, are set by Dokku on its own containers and images and cannot be added with `docker-options:add`. Options already stored with such a label cause the deploy to fail until they are removed. The error and the warning on install show the command to run: `docker-options:remove`, or `docker-options:clear` when the label is stored on one line with other options. Clearing removes every option of that phase and process type, so note the valid options and add them again. Labels read from a file with `--label-file` are not checked, but Dokku's own labels are applied after any option, so they always take precedence.
 
 Option values are stored and passed to the container verbatim. Quoting only controls how a value is split into words - no shell expansion is performed, so `$(...)`, backticks, `$VAR`, and globs are treated literally rather than being interpreted by the shell. This is what lets values such as a Traefik router rule be applied as-is:
 

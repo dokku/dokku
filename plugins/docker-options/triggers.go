@@ -28,6 +28,8 @@ func TriggerInstall() error {
 		return fmt.Errorf("Unable to rewrite docker-options into canonical form: %v", err)
 	}
 
+	warnUnusableOptions()
+
 	return nil
 }
 
@@ -78,7 +80,7 @@ func TriggerDockerArgs(phase, appName, imageSourceType string) error {
 		return err
 	}
 
-	return emitFilteredOptions(appName, phase, imageSourceType, options)
+	return emitFilteredOptions(appName, DefaultProcessType, phase, imageSourceType, options)
 }
 
 // TriggerDockerArgsProcessDeploy implements docker-args-process-deploy. It
@@ -109,14 +111,14 @@ func TriggerDockerArgsProcessDeploy(appName, processType string) error {
 		return err
 	}
 
-	return emitFilteredOptions(appName, "deploy", "", options)
+	return emitFilteredOptions(appName, processType, "deploy", "", options)
 }
 
 // emitFilteredOptions writes filtered docker options to stdout, prefixed with
 // a single space so concatenation with prior output stays well-formed. Options
 // a builder does not support are only dropped in the build phase, as the
 // containers created in other phases support every docker option.
-func emitFilteredOptions(appName, phase, imageSourceType string, options []string) error {
+func emitFilteredOptions(appName, processType, phase, imageSourceType string, options []string) error {
 	for _, option := range options {
 		option = strings.TrimSpace(option)
 		if option == "" || strings.HasPrefix(option, "#") {
@@ -124,7 +126,7 @@ func emitFilteredOptions(appName, phase, imageSourceType string, options []strin
 		}
 
 		if err := validateOptionLabels(option); err != nil {
-			return fmt.Errorf("%w, remove the option with docker-options:remove %s %s", err, appName, phase)
+			return fmt.Errorf("%w. %s", err, removalInstructions(appName, processType, phase, []string{option}))
 		}
 
 		if isStoredOption(option, "--restart") {

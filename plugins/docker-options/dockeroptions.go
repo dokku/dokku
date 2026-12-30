@@ -375,6 +375,20 @@ func repairInstructions(appName string, processType string, phase string) string
 	return fmt.Sprintf("Review them with 'dokku docker-options:list %s%s --phase %s', clear them with 'dokku docker-options:clear%s %s %s', and add the valid ones again", appName, processFlag, phase, processFlag, appName, phase)
 }
 
+// removalInstructions returns the commands that remove the given options from a
+// process type and phase. The docker-options:remove command splits its input
+// into one option per flag, so it never matches a stored line that holds several
+// flags. Such a line can only be removed by clearing the phase.
+func removalInstructions(appName string, processType string, phase string, options []string) string {
+	for _, option := range options {
+		if split, processes, err := SplitOptionString(option); err != nil || len(split) != 1 || len(processes) != 0 {
+			return fmt.Sprintf("An option stored on one line with other options cannot be removed on its own, and clearing removes every %s docker option of %s%s. %s", phase, appName, processDescription(processType), repairInstructions(appName, processType, phase))
+		}
+	}
+
+	return fmt.Sprintf("Remove them with 'dokku docker-options:remove%s %s %s <option>'", processFlagFor(processType), appName, phase)
+}
+
 // ParseStoredOption matches a stored option against a list of option names and
 // returns the matching name and the unquoted value. The name is only looked for
 // in the first shell word, as docker does, so a quoted word that contains a
@@ -544,20 +558,35 @@ func labelsFromOptionGroup(group []string) []string {
 	return []string{attached, next}
 }
 
-// validateOptionLabels refuses an option that sets a label reserved for dokku
-func validateOptionLabels(option string) error {
+// reservedLabelKey returns the first label key an option sets that is reserved
+// for dokku, or an empty string when it sets none
+func reservedLabelKey(option string) (string, error) {
 	fields, err := shellwords.Split(option)
 	if err != nil {
-		return fmt.Errorf("Unable to parse docker option: %s", err.Error())
+		return "", fmt.Errorf("Unable to parse docker option: %s", err.Error())
 	}
 
 	for _, group := range groupOptionTokens(fields) {
 		for _, label := range labelsFromOptionGroup(group) {
 			key, _, _ := strings.Cut(label, "=")
 			if isReservedLabelKey(key) {
-				return fmt.Errorf("Invalid label %q: label keys starting with com.dokku. or org.label-schema. are reserved", key)
+				return key, nil
 			}
 		}
+	}
+
+	return "", nil
+}
+
+// validateOptionLabels refuses an option that sets a label reserved for dokku
+func validateOptionLabels(option string) error {
+	key, err := reservedLabelKey(option)
+	if err != nil {
+		return err
+	}
+
+	if key != "" {
+		return fmt.Errorf("Invalid label %q: label keys starting with com.dokku. or org.label-schema. are reserved", key)
 	}
 
 	return nil
