@@ -2,7 +2,7 @@ module github.com/dokku/dokku/plugins/datastore
 
 go 1.27.4
 
-require github.com/dokku/dokku-datastore v0.15.0
+require github.com/dokku/dokku-datastore v0.16.0
 
 require (
 	dario.cat/mergo v1.0.2 // indirect
