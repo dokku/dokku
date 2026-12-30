@@ -3,6 +3,9 @@ package dockeroptions
 import (
 	"encoding/csv"
 	"fmt"
+	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/dokku/dokku/plugins/common"
@@ -78,11 +81,11 @@ var valueCheckedOptions = map[string]func(value string) bool{
 	"--cache-to":       allowedBuildCacheValue,
 	"--cache-from":     allowedBuildCacheValue,
 	"--cache":          allowedPackCacheValue,
-	"--buildpack":      allowedBuildpackValue,
-	"-b":               allowedBuildpackValue,
+	"--buildpack":      allowedBuildpackListValue,
+	"-b":               allowedBuildpackListValue,
 	"--pre-buildpack":  allowedBuildpackValue,
 	"--post-buildpack": allowedBuildpackValue,
-	"--extension":      allowedBuildpackValue,
+	"--extension":      allowedBuildpackListValue,
 }
 
 // validateOptionHostAccess refuses an option that reaches the Dokku host,
@@ -333,20 +336,53 @@ func allowedPackCacheValue(value string) bool {
 	return true
 }
 
-// allowedBuildpackValue reports whether a buildpack or extension reference is
-// allowed. References to paths outside of the app source are refused.
-func allowedBuildpackValue(value string) bool {
-	reference := strings.TrimSpace(value)
-	lowered := strings.ToLower(reference)
-	if strings.HasPrefix(reference, "/") || strings.HasPrefix(reference, "~") || strings.HasPrefix(lowered, "file:") {
+// allowedBuildpackListValue reports whether every reference in a
+// comma-separated list of buildpacks or extensions is allowed. The list is read
+// with the same CSV rules as pack.
+func allowedBuildpackListValue(value string) bool {
+	references, ok := readFields(value, ',')
+	if !ok {
 		return false
 	}
 
-	for _, segment := range strings.Split(reference, "/") {
-		if segment == ".." {
+	for _, reference := range references {
+		if !allowedBuildpackValue(reference) {
 			return false
 		}
 	}
 
 	return true
+}
+
+// allowedBuildpackValue reports whether a buildpack or extension reference is
+// allowed. References to paths outside of the app source are refused, both as
+// given and once percent-decoded.
+func allowedBuildpackValue(value string) bool {
+	return !isOutsideSourcePath(value) && !isOutsideSourcePath(percentDecode(value))
+}
+
+// percentEncodedByte matches a valid percent-encoded byte
+var percentEncodedByte = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
+
+// percentDecode decodes the valid percent-encoded bytes of a value once. Any
+// other percent sign is kept, as in the format of a date command.
+func percentDecode(value string) string {
+	return percentEncodedByte.ReplaceAllStringFunc(value, func(encoded string) string {
+		decoded, err := url.PathUnescape(encoded)
+		if err != nil {
+			return encoded
+		}
+		return decoded
+	})
+}
+
+// isOutsideSourcePath reports whether a reference is an absolute path, a path
+// in a home directory or a file url, or has a parent directory segment
+func isOutsideSourcePath(value string) bool {
+	reference := strings.TrimSpace(value)
+	if strings.HasPrefix(reference, "/") || strings.HasPrefix(reference, "~") || strings.HasPrefix(strings.ToLower(reference), "file:") {
+		return true
+	}
+
+	return slices.Contains(strings.Split(reference, "/"), "..")
 }

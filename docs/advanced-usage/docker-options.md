@@ -73,7 +73,7 @@ The following options are refused for some values:
 - `--security-opt`: any value other than `no-new-privileges`, `no-new-privileges:true` or `no-new-privileges=true`.
 - `--cache-to` and `--cache-from`: `type=local`.
 - the `pack` option `--cache`: `format=bind`, or `format=volume` with a `name`.
-- `--buildpack`, `-b`, `--pre-buildpack`, `--post-buildpack` and `--extension`: a value starting with `/`, `~` or `file:`, or with a `..` path segment. The `nixpacks` builder reads `-b` as `--build-cmd`, so a build command starting with an absolute path must use `--build-cmd` or be added by `root`.
+- `--buildpack`, `-b`, `--pre-buildpack`, `--post-buildpack` and `--extension`: a value starting with `/`, `~` or `file:`, or with a `..` path segment. Every value of a comma-separated `--buildpack`, `-b` or `--extension` list is checked. The values are also checked after percent-decoding, where a percent sign that does not start a valid encoding is kept as it is. The `nixpacks` builder reads `-b` as `--build-cmd`, so a build command starting with an absolute path must use `--build-cmd` or be added by `root`.
 
 An option that is checked by value is also refused when its value is not part of the same option, such as `docker-options:add node-js-app deploy "--network"`, and a value that cannot be parsed is refused.
 
