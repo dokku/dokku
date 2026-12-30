@@ -58,6 +58,14 @@ teardown() {
   assert_output_contains "Invalid flag passed"
 }
 
+@test "(builder-railpack:report) works through the railpack alias" {
+  run /bin/bash -c "dokku railpack:report $TEST_APP --builder-railpack-computed-railpackjson-path"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "railpack.json"
+}
+
 @test "(builder-railpack:report) --global --builder-railpack-global-railpackjson-path" {
   run /bin/bash -c "dokku builder-railpack:set --global railpackjson-path railpack.alt.json"
   echo "output: $output"
