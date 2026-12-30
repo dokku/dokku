@@ -42,6 +42,9 @@ func CommandAdd(appName string, processes []string, phasesArg string, option str
 	}
 
 	for _, opt := range options {
+		if err := validateOptionCharacters(opt); err != nil {
+			return err
+		}
 		if err := validateOptionLabels(opt); err != nil {
 			return err
 		}

@@ -1,8 +1,10 @@
 package dockeroptions
 
 import (
+	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -502,5 +504,82 @@ func TestGetSpecifiedDockerOptionsForProcessPhase(t *testing.T) {
 	want = map[string][]string{"--cap-add": {"SYS_PTRACE"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("worker scope: got %#v, want %#v", got, want)
+	}
+}
+
+// setupCommandEnv creates an app that docker-options commands can be run for
+func setupCommandEnv(t *testing.T, appName string) {
+	t.Helper()
+	dokkuRoot := setupMigrationEnv(t)
+	if err := os.MkdirAll(filepath.Join(dokkuRoot, appName), 0755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// deployOptions returns the stored app-wide deploy options of an app
+func deployOptions(t *testing.T, appName string) []string {
+	t.Helper()
+	options, err := common.PropertyListGet("docker-options", appName, "_default_.deploy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return options
+}
+
+// assertCommandAddRefuses checks that an option is refused with an error for
+// every caller, and that nothing is stored
+func assertCommandAddRefuses(t *testing.T, option string, want string) {
+	t.Helper()
+	for _, caller := range []string{"root", "dokku"} {
+		t.Run(fmt.Sprintf("%s %q", caller, option), func(t *testing.T) {
+			setupCommandEnv(t, "app")
+			t.Setenv("SSH_USER", caller)
+
+			err := CommandAdd("app", nil, "deploy", option)
+			if err == nil || err.Error() != want {
+				t.Errorf("error = %v, want %q", err, want)
+			}
+			if got := deployOptions(t, "app"); len(got) != 0 {
+				t.Errorf("stored options = %q, want none", got)
+			}
+		})
+	}
+}
+
+func TestCommandAddRefusesControlCharacters(t *testing.T) {
+	for _, option := range []string{"--label 'a\nb'", "--label 'a\tb'", "--label 'a\rb'"} {
+		assertCommandAddRefuses(t, option, "docker options must not contain control characters")
+	}
+}
+
+func TestCommandAddRefusesSurroundingWhitespace(t *testing.T) {
+	for _, option := range []string{"\u00a0--label a=b", "--label a=b\u00a0", "\u2003--label a=b", "--label 'a=b\u00a0'"} {
+		assertCommandAddRefuses(t, option, "docker options must not start or end with whitespace")
+	}
+}
+
+func TestCommandAddStoresOptions(t *testing.T) {
+	cases := []struct {
+		name   string
+		option string
+		want   []string
+	}{
+		{"plain spaces around an option", " --label a=b ", []string{"--label a=b"}},
+		{"quoted plain space at the end", "--label 'a=b '", []string{"--label 'a=b '"}},
+		{"line break between options", "--memory 1g\n--cpus 2", []string{"--cpus 2", "--memory 1g"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			setupCommandEnv(t, "app")
+			t.Setenv("SSH_USER", "dokku")
+
+			if err := CommandAdd("app", nil, "deploy", tc.option); err != nil {
+				t.Fatal(err)
+			}
+			if got := deployOptions(t, "app"); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("stored options = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

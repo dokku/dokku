@@ -1,6 +1,7 @@
 package dockeroptions
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -404,6 +405,21 @@ func updateDockerOptionsForProcessPhases(appName string, processTypes []string, 
 		}
 		return nil
 	})
+}
+
+// validateOptionCharacters refuses an option that the property store would not
+// return as it was given. Options are stored one per line, and whitespace
+// around a stored option is trimmed when it is read.
+func validateOptionCharacters(option string) error {
+	if common.ContainsControlCharacter(option) {
+		return errors.New("docker options must not contain control characters")
+	}
+
+	if strings.TrimSpace(option) != option {
+		return errors.New("docker options must not start or end with whitespace")
+	}
+
+	return nil
 }
 
 // reservedLabelPrefixes are label key prefixes that dokku sets on its own containers and images

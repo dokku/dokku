@@ -383,6 +383,22 @@ EOF
   assert_output "--label com.example.owner=team"
 }
 
+@test "(docker-options:add) refuses control characters" {
+  for option in $'--label a=\'b\nc\'' $'--label a=\'b\tc\'' $'--label a=\'b\rc\''; do
+    run dokku docker-options:add "$TEST_APP" deploy "$option"
+    echo "output: $output"
+    echo "status: $status"
+    assert_failure
+    assert_output_contains "docker options must not contain control characters"
+  done
+
+  run /bin/bash -c "dokku docker-options:list $TEST_APP --phase deploy"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output ""
+}
+
 @test "(docker-options:add) host options as non-root" {
   for option in "-v /:/h" "--privileged" "--use-api-socket" "--network host" "--network name=host"; do
     run /bin/bash -c "sudo -u dokku -H dokku docker-options:add $TEST_APP deploy '$option'"
