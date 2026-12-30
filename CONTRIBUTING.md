@@ -76,6 +76,9 @@ need to do
 > is okay for you to work on or not. Using AI to work on issues is fine, spending your
 > tokens on a project just for your resume isn't. There is often some back and forth
 > on the final solution that you are missing out on by doing a drive-by PR.
+>
+> This also applies to issues you have created. Please be advised that a PR for a newly
+> created issue may be closed in favor of a more comprehensive fix.
 
 - Create a topic branch from where you want to base your work.
     - This is usually the master branch.
