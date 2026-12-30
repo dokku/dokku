@@ -13,6 +13,15 @@ fn-run-require-nonempty-flag-value() {
   fi
 }
 
+fn-run-require-same-app() {
+  declare desc="fails if an app is already set and differs from another one that was given"
+  declare APP="$1" OTHER_APP="$2"
+
+  if [[ -n "$APP" ]] && [[ "$OTHER_APP" != "$APP" ]]; then
+    dokku_log_fail "Only one app can be specified"
+  fi
+}
+
 fn-run() {
   declare desc="runs command in container"
   declare CMD="$1"
@@ -134,18 +143,26 @@ cmd-run-list() {
         shift
         ;;
       --format)
-        if [[ ! $2 ]]; then
-          dokku_log_warn "expected $1 to have an argument"
-          break
-        fi
-        FORMAT="$2"
+        fn-require-flag-value "$1" "$(($# - 1))"
+        FORMAT="${2:-$FORMAT}"
         shift 2
         ;;
       --quiet)
         export DOKKU_QUIET_OUTPUT=true
         shift
         ;;
+      --force | --trace)
+        shift
+        ;;
+      --app)
+        fn-require-flag-value "$1" "$(($# - 1))"
+        shift 2
+        ;;
+      -*)
+        dokku_log_fail "Unknown flag $1"
+        ;;
       *)
+        fn-run-require-same-app "$APP" "$1"
         APP="$1"
         shift
         ;;
@@ -172,14 +189,16 @@ cmd-run-logs() {
         shift
         ;;
       --container)
-        if [[ ! $2 ]]; then
-          dokku_log_warn "expected $1 to have an argument"
-          break
-        fi
+        fn-require-flag-value "$1" "$(($# - 1))"
         CONTAINER_NAME="$2"
         shift 2
         ;;
+      --num=*)
+        NUM="${1#*=}"
+        shift
+        ;;
       -n | --num)
+        fn-require-flag-value "$1" "$(($# - 1))"
         local NUM="$2"
         shift 2
         ;;
@@ -191,7 +210,18 @@ cmd-run-logs() {
         local TAIL=true
         shift
         ;;
+      --force | --trace)
+        shift
+        ;;
+      --app)
+        fn-require-flag-value "$1" "$(($# - 1))"
+        shift 2
+        ;;
+      -*)
+        dokku_log_fail "Unknown flag $1"
+        ;;
       *)
+        fn-run-require-same-app "$APP" "$1"
         APP="$1"
         shift
         ;;
@@ -251,18 +281,27 @@ cmd-run-stop() {
     case $1 in
       --container=*)
         local arg=$(printf "%s" "$1" | sed -E 's/(^--container=)//g')
+        fn-run-require-nonempty-flag-value "--container" 1 "$arg"
         CONTAINER_NAME="$arg"
         shift
         ;;
       --container)
-        if [[ ! $2 ]]; then
-          dokku_log_warn "expected $1 to have an argument"
-          break
-        fi
+        fn-run-require-nonempty-flag-value "$1" "$(($# - 1))" "$2"
         CONTAINER_NAME="$2"
         shift 2
         ;;
+      --force | --quiet | --trace)
+        shift
+        ;;
+      --app)
+        fn-require-flag-value "$1" "$(($# - 1))"
+        shift 2
+        ;;
+      -*)
+        dokku_log_fail "Unknown flag $1"
+        ;;
       *)
+        fn-run-require-same-app "$APP" "$1"
         APP="$1"
         shift
         ;;

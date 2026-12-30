@@ -65,6 +65,75 @@ teardown() {
   assert_output_not_contains "Downloading"
 }
 
+@test "(git:from-archive) [flags] accepts both flag forms in any position" {
+  run /bin/bash -c "dokku git:from-archive --archive-type=rar $TEST_APP https://example.com/src.rar"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid archive type specified"
+  assert_output_not_contains "Downloading"
+
+  run /bin/bash -c "dokku git:from-archive $TEST_APP https://example.com/src.rar --archive-type=rar"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid archive type specified"
+  assert_output_not_contains "Downloading"
+
+  run /bin/bash -c "dokku git:from-archive $TEST_APP https://example.com/src.rar --archive-type rar"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid archive type specified"
+  assert_output_not_contains "Downloading"
+
+  run /bin/bash -c "dokku git:from-archive https://example.com/src.rar --archive-type=rar --app $TEST_APP --force --trace"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid archive type specified" -1
+}
+
+@test "(git:from-archive) [flags] refuses unknown flags and flags without a value" {
+  run /bin/bash -c "dokku git:from-archive --unknown $TEST_APP --"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Unknown flag --unknown"
+
+  run /bin/bash -c "dokku git:from-archive $TEST_APP https://example.com/src.tar --archive-type"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "expected --archive-type to have an argument"
+
+  run /bin/bash -c "dokku git:from-archive $TEST_APP https://example.com/src.tar --app"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "expected --app to have an argument"
+}
+
+@test "(git:sync) [flags] refuses unknown flags and flags without a value" {
+  run /bin/bash -c "dokku git:sync --unknown $TEST_APP https://example.com/x.git"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Unknown flag --unknown"
+
+  run /bin/bash -c "dokku git:sync $TEST_APP https://example.com/x.git --app"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "expected --app to have an argument"
+
+  run /bin/bash -c "dokku git:sync $TEST_APP -invalid --trace"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid git remote specified: -invalid" -1
+}
+
 @test "(git:sync) invalid remote and ref" {
   run /bin/bash -c "dokku git:sync $TEST_APP -invalid"
   echo "output: $output"

@@ -8,16 +8,48 @@ cmd-ssh-keys-remove() {
   declare desc="Removes key from authorized_keys"
   declare cmd="ssh-keys:remove"
   [[ "$1" == "$cmd" ]] && shift 1
-  declare NAME="$1" FINGERPRINT="$2"
+  declare FINGERPRINT=""
+  local BY_FINGERPRINT=false NAMES=()
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --fingerprint | --fingerprint=*)
+        [[ "$BY_FINGERPRINT" == "true" ]] && dokku_log_fail "Only one fingerprint can be specified"
+        BY_FINGERPRINT=true
+        if [[ "$1" == "--fingerprint" ]]; then
+          FINGERPRINT="$2"
+          [[ $# -gt 1 ]] && shift
+        else
+          FINGERPRINT="${1#*=}"
+        fi
+        shift
+        ;;
+      --force | --quiet | --trace)
+        shift
+        ;;
+      --*)
+        dokku_log_fail "Unknown flag $1"
+        ;;
+      *)
+        NAMES+=("$1")
+        shift
+        ;;
+    esac
+  done
+
+  declare NAME="${NAMES[0]}"
+  if [[ "$BY_FINGERPRINT" == "true" ]] && [[ "${#NAMES[@]}" -gt 0 ]]; then
+    dokku_log_fail "Specify either a name or a fingerprint to remove a key, not both"
+  fi
 
   verify_ssh_key_file
-  if [[ "$NAME" == "--fingerprint" ]]; then
+  if [[ "$BY_FINGERPRINT" == "true" ]]; then
     [[ -z "$FINGERPRINT" ]] && dokku_log_fail "A fingerprint is required to remove a key, ie: dokku ssh-keys:remove --fingerprint FINGERPRINT"
   elif [[ -z "$NAME" ]]; then
     dokku_log_fail "A name is required to remove a key, ie: dokku ssh-keys:remove <name>"
   fi
 
-  if [[ "$NAME" == "--fingerprint" ]]; then
+  if [[ "$BY_FINGERPRINT" == "true" ]]; then
     sshcommand acl-remove-by-fingerprint dokku "$FINGERPRINT" || dokku_log_fail "sshcommand returned an error $?"
   else
     sshcommand acl-remove dokku "$NAME" || dokku_log_fail "sshcommand returned an error $?"

@@ -34,20 +34,36 @@ cmd-git-from-archive() {
   local ARCHIVE_TYPE="tar"
 
   ARGS=()
-  skip=false
-  for arg in "$@"; do
-    if [[ "$arg" == "--archive-type" ]]; then
-      skip=true
-      continue
-    fi
-
-    if [[ "$skip" == "true" ]]; then
-      ARCHIVE_TYPE="$arg"
-      skip=false
-      continue
-    fi
-
-    ARGS+=("$arg")
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --archive-type=*)
+        ARCHIVE_TYPE="${1#*=}"
+        shift
+        ;;
+      --archive-type)
+        fn-require-flag-value "$1" "$(($# - 1))"
+        ARCHIVE_TYPE="$2"
+        shift 2
+        ;;
+      --force | --quiet | --trace)
+        shift
+        ;;
+      --app)
+        fn-require-flag-value "$1" "$(($# - 1))"
+        shift 2
+        ;;
+      --)
+        ARGS+=("$1")
+        shift
+        ;;
+      --*)
+        dokku_log_fail "Unknown flag $1"
+        ;;
+      *)
+        ARGS+=("$1")
+        shift
+        ;;
+    esac
   done
 
   APP="${ARGS[0]}"
@@ -163,20 +179,32 @@ cmd-git-load-image() {
   local BUILD_DIR
 
   ARGS=()
-  skip=false
-  for arg in "$@"; do
-    if [[ "$arg" == "--build-dir" ]]; then
-      skip=true
-      continue
-    fi
-
-    if [[ "$skip" == "true" ]]; then
-      BUILD_DIR="$arg"
-      skip=false
-      continue
-    fi
-
-    ARGS+=("$arg")
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --build-dir=*)
+        BUILD_DIR="${1#*=}"
+        shift
+        ;;
+      --build-dir)
+        fn-require-flag-value "$1" "$(($# - 1))"
+        BUILD_DIR="$2"
+        shift 2
+        ;;
+      --force | --quiet | --trace)
+        shift
+        ;;
+      --app)
+        fn-require-flag-value "$1" "$(($# - 1))"
+        shift 2
+        ;;
+      --*)
+        dokku_log_fail "Unknown flag $1"
+        ;;
+      *)
+        ARGS+=("$1")
+        shift
+        ;;
+    esac
   done
 
   APP="${ARGS[0]}"
@@ -211,25 +239,36 @@ cmd-git-from-image() {
   local BUILD_DIR FORCE=false
 
   ARGS=()
-  skip=false
-  for arg in "$@"; do
-    if [[ "$arg" == "--build-dir" ]]; then
-      skip=true
-      continue
-    fi
-
-    if [[ "$arg" == "--force" ]]; then
-      FORCE=true
-      continue
-    fi
-
-    if [[ "$skip" == "true" ]]; then
-      BUILD_DIR="$arg"
-      skip=false
-      continue
-    fi
-
-    ARGS+=("$arg")
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --build-dir=*)
+        BUILD_DIR="${1#*=}"
+        shift
+        ;;
+      --build-dir)
+        fn-require-flag-value "$1" "$(($# - 1))"
+        BUILD_DIR="$2"
+        shift 2
+        ;;
+      --force)
+        FORCE=true
+        shift
+        ;;
+      --quiet | --trace)
+        shift
+        ;;
+      --app)
+        fn-require-flag-value "$1" "$(($# - 1))"
+        shift 2
+        ;;
+      --*)
+        dokku_log_fail "Unknown flag $1"
+        ;;
+      *)
+        ARGS+=("$1")
+        shift
+        ;;
+    esac
   done
 
   APP="${ARGS[0]}"
@@ -264,23 +303,31 @@ cmd-git-sync() {
   local CURRENT_REF DOKKU_DEPLOY_BRANCH SHOULD_BUILD SKIP_DEPLOY_BRANCH UPDATED_REF
 
   ARGS=()
-  for arg in "$@"; do
-    if [[ "$arg" == "--build" ]]; then
-      FLAG="--build"
-      continue
-    fi
-
-    if [[ "$arg" == "--build-if-changes" ]]; then
-      FLAG="--build-if-changes"
-      continue
-    fi
-
-    if [[ "$arg" == "--skip-deploy-branch" ]]; then
-      SKIP_DEPLOY_BRANCH="true"
-      continue
-    fi
-
-    ARGS+=("$arg")
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --build | --build-if-changes)
+        FLAG="$1"
+        shift
+        ;;
+      --skip-deploy-branch)
+        SKIP_DEPLOY_BRANCH="true"
+        shift
+        ;;
+      --force | --quiet | --trace)
+        shift
+        ;;
+      --app)
+        fn-require-flag-value "$1" "$(($# - 1))"
+        shift 2
+        ;;
+      --*)
+        dokku_log_fail "Unknown flag $1"
+        ;;
+      *)
+        ARGS+=("$1")
+        shift
+        ;;
+    esac
   done
 
   APP="${ARGS[0]}"

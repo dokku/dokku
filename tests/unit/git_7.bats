@@ -206,6 +206,76 @@ teardown() {
   assert_success
 }
 
+@test "(git:from-image) [flags] accepts --flag=value and refuses unknown flags" {
+  run /bin/bash -c "dokku git:from-image --build-dir=/nonexistent $TEST_APP dokku-test/$TEST_APP:latest"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid build directory specified: /nonexistent"
+
+  run /bin/bash -c "dokku git:from-image --unknown $TEST_APP dokku-test/$TEST_APP:latest"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Unknown flag --unknown"
+
+  run /bin/bash -c "dokku git:from-image $TEST_APP dokku-test/$TEST_APP:latest --build-dir"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "expected --build-dir to have an argument"
+
+  run /bin/bash -c "dokku git:from-image --build-dir '' $TEST_APP dokku/$TEST_APP:load-missing"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Image not found: dokku/$TEST_APP:load-missing"
+
+  run /bin/bash -c "dokku git:from-image dokku-test/$TEST_APP:latest --build-dir=/nonexistent --app $TEST_APP --quiet --trace"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid build directory specified: /nonexistent" -1
+
+  run /bin/bash -c "dokku git:from-image $TEST_APP dokku-test/$TEST_APP:latest --app"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "expected --app to have an argument"
+}
+
+@test "(git:load-image) [flags] accepts --flag=value and refuses unknown flags" {
+  run /bin/bash -c ": | dokku git:load-image --build-dir=/nonexistent $TEST_APP dokku-test/$TEST_APP:latest"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid build directory specified: /nonexistent"
+
+  run /bin/bash -c ": | dokku git:load-image --unknown $TEST_APP dokku-test/$TEST_APP:latest"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Unknown flag --unknown"
+
+  run /bin/bash -c ": | dokku git:load-image $TEST_APP dokku-test/$TEST_APP:latest --build-dir"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "expected --build-dir to have an argument"
+
+  run /bin/bash -c ": | dokku git:load-image dokku-test/$TEST_APP:latest --build-dir=/nonexistent --app $TEST_APP --quiet --trace"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid build directory specified: /nonexistent" -1
+
+  run /bin/bash -c ": | dokku git:load-image $TEST_APP dokku-test/$TEST_APP:latest --app"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "expected --app to have an argument"
+}
+
 @test "(git:from-image) uses the specified git author" {
   build_test_images
 

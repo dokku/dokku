@@ -8,12 +8,33 @@ cmd-ssh-keys-list() {
   declare desc="List ssh key hashes"
   declare cmd="ssh-keys:list"
   [[ "$1" == "$cmd" ]] && shift 1
-  declare NAME="$1"
-  local FORMAT=text
-  if [[ "$NAME" == "--format" ]]; then
-    FORMAT="$2"
-    NAME="$3"
-  fi
+  local FORMAT=text NAMES=()
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --format=*)
+        FORMAT="${1#*=}"
+        shift
+        ;;
+      --format)
+        fn-require-flag-value "$1" "$(($# - 1))"
+        FORMAT="$2"
+        shift 2
+        ;;
+      --force | --quiet | --trace)
+        shift
+        ;;
+      --*)
+        dokku_log_fail "Unknown flag $1"
+        ;;
+      *)
+        NAMES+=("$1")
+        shift
+        ;;
+    esac
+  done
+
+  declare NAME="${NAMES[0]}"
 
   if [[ "$FORMAT" != "text" ]] && [[ "$FORMAT" != "json" ]]; then
     dokku_log_fail "Invalid output format specified, supported formats: json, text"
