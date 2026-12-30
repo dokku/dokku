@@ -3,6 +3,7 @@ set -eo pipefail
 [[ $DOKKU_TRACE ]] && set -x
 source "$PLUGIN_CORE_AVAILABLE_PATH/common/functions"
 source "$PLUGIN_CORE_AVAILABLE_PATH/common/property-functions"
+source "$PLUGIN_AVAILABLE_PATH/checks/internal-functions"
 
 cmd-checks-disable() {
   declare desc="disable zero-downtime checks for app/proctypes"
@@ -26,6 +27,7 @@ fn-checks-disable() {
     fn-plugin-property-write "checks" "$APP" "disabled" "$PROCTYPES"
     fn-plugin-property-delete "checks" "$APP" "skipped"
   else
+    fn-checks-verify-not-all "$APP" "$DOKKU_CHECKS_DISABLED" "$DOKKU_CHECKS_SKIPPED"
     dokku_log_info1 "Disabling zero downtime for app's ($APP) proctypes ($PROCTYPES)"
     local PROCTYPE OIFS="$IFS" IFS=,
     for PROCTYPE in $PROCTYPES; do

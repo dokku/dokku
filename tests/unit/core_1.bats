@@ -319,6 +319,74 @@ teardown() {
   assert_output "[|1||]"
 }
 
+@test "(common) [lists] remove_val_from_list removes only whole values" {
+  run /bin/bash -c "source '$PLUGIN_CORE_AVAILABLE_PATH/common/functions'; remove_val_from_list web web,web-admin"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "web-admin"
+
+  run /bin/bash -c "source '$PLUGIN_CORE_AVAILABLE_PATH/common/functions'; remove_val_from_list web ,web"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output ""
+
+  run /bin/bash -c "source '$PLUGIN_CORE_AVAILABLE_PATH/common/functions'; remove_val_from_list web a,web,b,web"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "a,b"
+
+  run /bin/bash -c "source '$PLUGIN_CORE_AVAILABLE_PATH/common/functions'; remove_val_from_list all _all_"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "_all_"
+
+  run /bin/bash -c "source '$PLUGIN_CORE_AVAILABLE_PATH/common/functions'; remove_val_from_list '*' a,b"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "a,b"
+
+  run /bin/bash -c "source '$PLUGIN_CORE_AVAILABLE_PATH/common/functions'; remove_val_from_list b a:b:c :"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "a:c"
+
+  run /bin/bash -c "source '$PLUGIN_CORE_AVAILABLE_PATH/common/functions'; remove_val_from_list web a,,web,b"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "a,b"
+
+  run /bin/bash -c "source '$PLUGIN_CORE_AVAILABLE_PATH/common/functions'; remove_val_from_list web '*,web,b'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "*,b"
+
+  run /bin/bash -c "source '$PLUGIN_CORE_AVAILABLE_PATH/common/functions'; remove_val_from_list b a--b--c --"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "a--c"
+
+  run timeout 30 /bin/bash -c "source '$PLUGIN_CORE_AVAILABLE_PATH/common/functions'; remove_val_from_list b a- --"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "a-"
+
+  run timeout 30 /bin/bash -c "source '$PLUGIN_CORE_AVAILABLE_PATH/common/functions'; remove_val_from_list 5 \"\$(seq -s, 1 20000)\" | tr , '\n' | wc -l | tr -d ' '"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "19999"
+}
+
 @test "(core) cleanup missing app" {
   run /bin/bash -c "dokku cleanup missing-app"
   echo "output: $output"

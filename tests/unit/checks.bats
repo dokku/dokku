@@ -271,6 +271,173 @@ teardown() {
   assert_output "web,notifications"
 }
 
+@test "(checks) changing a process type keeps others with a similar name" {
+  run /bin/bash -c "dokku checks:disable $TEST_APP web,web-admin"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku checks:enable $TEST_APP web"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku checks:report $TEST_APP --checks-disabled-list"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "web-admin"
+
+  run /bin/bash -c "dokku checks:enable $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku checks:skip $TEST_APP web,web-admin"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku checks:disable $TEST_APP web"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku checks:report $TEST_APP --checks-skipped-list"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "web-admin"
+
+  run /bin/bash -c "dokku checks:report $TEST_APP --checks-disabled-list"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "web"
+}
+
+@test "(checks:disable) single process types cannot be changed while all are disabled" {
+  run /bin/bash -c "dokku checks:disable $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku checks:enable $TEST_APP web"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Zero downtime is disabled for all processes of $TEST_APP, run 'dokku checks:enable $TEST_APP' before changing single processes"
+
+  run /bin/bash -c "dokku checks:report $TEST_APP --checks-disabled-list"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "_all_"
+
+  run /bin/bash -c "dokku checks:report $TEST_APP --checks-skipped-list"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "none"
+
+  run /bin/bash -c "dokku checks:skip $TEST_APP web"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Zero downtime is disabled for all processes of $TEST_APP, run 'dokku checks:enable $TEST_APP' before changing single processes"
+
+  run /bin/bash -c "dokku checks:report $TEST_APP --checks-disabled-list"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "_all_"
+
+  run /bin/bash -c "dokku checks:report $TEST_APP --checks-skipped-list"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "none"
+
+  run /bin/bash -c "dokku checks:disable $TEST_APP web"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Zero downtime is disabled for all processes of $TEST_APP, run 'dokku checks:enable $TEST_APP' before changing single processes"
+
+  run /bin/bash -c "dokku checks:report $TEST_APP --checks-disabled-list"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "_all_"
+
+  run /bin/bash -c "dokku checks:report $TEST_APP --checks-skipped-list"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "none"
+}
+
+@test "(checks:skip) single process types cannot be changed while all are skipped" {
+  run /bin/bash -c "dokku checks:skip $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku checks:enable $TEST_APP web"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Zero downtime checks are skipped for all processes of $TEST_APP, run 'dokku checks:enable $TEST_APP' before changing single processes"
+
+  run /bin/bash -c "dokku checks:report $TEST_APP --checks-skipped-list"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "_all_"
+
+  run /bin/bash -c "dokku checks:report $TEST_APP --checks-disabled-list"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "none"
+
+  run /bin/bash -c "dokku checks:skip $TEST_APP web"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Zero downtime checks are skipped for all processes of $TEST_APP, run 'dokku checks:enable $TEST_APP' before changing single processes"
+
+  run /bin/bash -c "dokku checks:report $TEST_APP --checks-skipped-list"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "_all_"
+
+  run /bin/bash -c "dokku checks:report $TEST_APP --checks-disabled-list"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "none"
+
+  run /bin/bash -c "dokku checks:disable $TEST_APP web"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Zero downtime checks are skipped for all processes of $TEST_APP, run 'dokku checks:enable $TEST_APP' before changing single processes"
+
+  run /bin/bash -c "dokku checks:report $TEST_APP --checks-skipped-list"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "_all_"
+
+  run /bin/bash -c "dokku checks:report $TEST_APP --checks-disabled-list"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "none"
+}
+
 @test "(checks) checks:run" {
   run /bin/bash -c "dokku ps:scale $TEST_APP worker=1"
   echo "output: $output"
