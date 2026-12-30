@@ -36,6 +36,7 @@ Mounts added with `docker-options:add` in the `deploy` and `run` phases, using e
 - Mounts of a path under `/var/lib/dokku` when Dokku runs in a container and that path is not the one on the host, as a storage entry would mount a different directory.
 - Mounts at a container path that already has a different mount in the same phase, or the same mount with different settings.
 - Mounts of apps that do not use the docker-local scheduler.
+- Mounts of [host paths the caller may not use](#host-paths-outside-the-storage-directory), when `storage:migrate` is not run by `root` on the Dokku server.
 
 Mounts stored next to a docker option that cannot be parsed are left in place with a warning. When that option applies to every process, the mounts for single process types are left in place too. Deploys fail until the option is [repaired](/docs/advanced-usage/docker-options.md#stored-options-that-cannot-be-parsed). Then run `storage:migrate <app>`.
 
@@ -488,7 +489,7 @@ dokku storage:destroy node-js-data --force
 
 ### Host paths outside the storage directory
 
-Mounting a host path gives an app's containers read and write access to it, as `root` through the Docker daemon. Unless the command is run by `root` on the Dokku server, `storage:create`, `storage:mount` and `storage:exec` only accept a host path that is a directory directly inside the storage directory (`/var/lib/dokku/data/storage` by default):
+Mounting a host path gives an app's containers read and write access to it, as `root` through the Docker daemon. Unless the command is run by `root` on the Dokku server, `storage:create`, `storage:mount`, `storage:migrate` and `storage:exec` only accept a host path that is a directory directly inside the storage directory (`/var/lib/dokku/data/storage` by default):
 
 - The directory name may contain letters, numbers, `_`, `.` and `-`, and may not start with `.`.
 - Deeper paths such as `/var/lib/dokku/data/storage/node-js-app/uploads` are refused, as is a directory that is a symlink.

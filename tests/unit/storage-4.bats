@@ -225,6 +225,45 @@ teardown() {
   assert_success
 }
 
+@test "(storage:migrate) host paths as non-root" {
+  run /bin/bash -c "dokku docker-options:add $TEST_APP deploy '-v /tmp/rdmtest-x:/x'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "sudo -u dokku -H dokku storage:migrate $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "Host paths must be a directory in"
+
+  run /bin/bash -c "dokku docker-options:list $TEST_APP --phase deploy"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "-v /tmp/rdmtest-x:/x"
+
+  run /bin/bash -c "dokku storage:migrate $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku docker-options:list $TEST_APP --phase deploy"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output ""
+
+  run /bin/bash -c "dokku storage:list $TEST_APP --format json | jq -r '.[] | .host_path + \":\" + .container_path'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "/tmp/rdmtest-x:/x"
+
+  run /bin/bash -c "dokku storage:unmount --all $TEST_APP"
+  assert_success
+}
+
 @test "(storage) [process-type] a process-scoped mount reaches only its own process" {
   run /bin/bash -c "dokku storage:create rdmtest-shared"
   assert_success
