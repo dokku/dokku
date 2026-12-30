@@ -25,6 +25,192 @@ teardown() {
   assert_output "$(printf '%s\n' '--buildpack-registry=r' '--buildpack=bp' '--env=TRACE=true' '--volume=/a:/b' '--clear-cache' '--publish' '--pull-policy=never' '--env=K=V')"
 }
 
+@test "(builder-pack) [buildpacks] reads the .buildpacks file" {
+  printf '%s\n' '# note' $' \r' 'heroku/nodejs' >"$BATS_TEST_TMPDIR/.buildpacks"
+  printf 'heroku/python' >>"$BATS_TEST_TMPDIR/.buildpacks"
+
+  run_builder_pack_function fn-builder-pack-buildpacks "$BATS_TEST_TMPDIR" ""
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output $'heroku/nodejs\nheroku/python'
+
+  run_builder_pack_function fn-builder-pack-buildpacks "$BATS_TEST_TMPDIR" heroku/nodejs@1.2.3
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "heroku/nodejs@1.2.3"
+
+  mkdir -p "$BATS_TEST_TMPDIR/heroku/nodejs"
+  run_builder_pack_function fn-builder-pack-buildpacks "$BATS_TEST_TMPDIR" ""
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "The buildpack in line 3 of the .buildpacks file is also a path in the app's source"
+  assert_output_contains "urn:cnb:builder:<name>"
+
+  mkdir -p "$BATS_TEST_TMPDIR/urn:cnb:builder:heroku/nodejs"
+  run_builder_pack_function fn-builder-pack-buildpacks "$BATS_TEST_TMPDIR" urn:cnb:builder:heroku/nodejs
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "urn:cnb:builder:heroku/nodejs"
+}
+
+@test "(builder-pack) [buildpacks] validates each buildpack" {
+  local buildpack
+
+  for buildpack in heroku/nodejs@1.2.3 docker://a/b:1 docker://host:5000/a/b@sha256:0a urn:cnb:registry:a/b urn:cnb:builder:a/b@1.2.3 from=builder https://e.com/a.tgz https://e.com/a%2Cb.tgz?c=d HTTP://e.com/a.tgz Https://e.com/a.tgz host:5000/a/b:1; do
+    run_builder_pack_function fn-builder-pack-buildpacks "$BATS_TEST_TMPDIR" "$buildpack"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+    assert_output "$buildpack"
+  done
+
+  for buildpack in /x ./x ../x '~/x' file:///x FILE:/x a/../x a,b 'a"b' 'a b' $'a\tb' a/%2e%2e/x a//b a/./b a:/b bp.tgz/ bp.tgz/. urn:cnb:own urn:cnb:builder: docker://a/../b DOCKER://a/b:1 HTTP://e.com/../a.tgz $'https://e.com/a.tgz\u2003' $'https://e.com/\u00e9.tgz' $'HTTPS://e.com/a.tgz\x7f'; do
+    run_builder_pack_function fn-builder-pack-buildpacks "$BATS_TEST_TMPDIR" "$buildpack"
+    echo "output: $output"
+    echo "status: $status"
+    assert_failure
+    assert_output_contains "Invalid buildpack specified in BUILDPACK_URL"
+    assert_output_contains "$buildpack" 0
+  done
+
+  for buildpack in https://github.com/x/y.git HTTPS://github.com/x/y.GIT https://user:token@github.com/x/y.git#v1 git://github.com/x/y.git git@github.com:x/y.git; do
+    run_builder_pack_function fn-builder-pack-buildpacks "$BATS_TEST_TMPDIR" "$buildpack"
+    echo "output: $output"
+    echo "status: $status"
+    assert_failure
+    assert_output_contains "the pack builder cannot use a git repository, use a name such as heroku/nodejs"
+    assert_output_contains "github.com" 0
+  done
+
+  mkdir -p "$BATS_TEST_TMPDIR/a/b"
+  export PLUGIN_CORE_AVAILABLE_PATH BATS_TEST_TMPDIR
+  for buildpack in ../x a/b; do
+    printf '%s\n' "$buildpack" 'heroku/python' >"$BATS_TEST_TMPDIR/.buildpacks"
+    run /bin/bash -c 'source "$PLUGIN_CORE_AVAILABLE_PATH/builder-pack/internal-functions"; BUILDPACKS="$(fn-builder-pack-buildpacks "$BATS_TEST_TMPDIR" "")" || exit 1; echo "$BUILDPACKS"'
+    echo "output: $output"
+    echo "status: $status"
+    assert_failure
+    assert_output_contains "in line 1 of the .buildpacks file"
+    assert_output_contains "heroku/python" 0
+  done
+}
+
+@test "(builder-pack) [buildpacks] handles long values" {
+  run_builder_pack_long_value 'fn-builder-pack-trim "a$RETURNS" | wc -c'
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "2"
+
+  run_builder_pack_long_value 'fn-builder-pack-buildpacks /tmp "heroku/$LETTERS$RETURNS" | wc -c'
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "250008"
+
+  {
+    yes '#' | head -n 100000
+    printf 'heroku/nodejs\n'
+  } >"$BATS_TEST_TMPDIR/.buildpacks"
+  export BATS_TEST_TMPDIR
+  run_builder_pack_long_value 'fn-builder-pack-buildpacks "$BATS_TEST_TMPDIR" ""'
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "heroku/nodejs"
+
+  run_builder_pack_long_value 'fn-builder-pack-is-builder-image "builder$LETTERS" || echo "not an image"'
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "not an image"
+}
+
+@test "(builder-pack) [install] warns about a builder image in BUILDPACK_URL" {
+  local value
+
+  for value in heroku/builder:24 gcr.io/buildpacks/builder; do
+    run_builder_pack_function fn-builder-pack-is-builder-image "$value"
+    echo "value: $value"
+    assert_success
+  done
+
+  for value in heroku/nodejs paketobuildpacks/nodejs:1 https://e.com/builder.tgz; do
+    run_builder_pack_function fn-builder-pack-is-builder-image "$value"
+    echo "value: $value"
+    assert_failure
+  done
+
+  run /bin/bash -c "dokku builder:set $TEST_APP selected pack"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku config:set --no-restart $TEST_APP BUILDPACK_URL=heroku/builder:24"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run env $(dokku_env) "$PLUGIN_ENABLED_PATH/builder-pack/install"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "dokku config:unset $TEST_APP BUILDPACK_URL"
+  assert_output_contains "dokku builder-pack:set $TEST_APP stack <image>"
+
+  run /bin/bash -c "dokku config:set --no-restart $TEST_APP BUILDPACK_URL=heroku/nodejs"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run env $(dokku_env) "$PLUGIN_ENABLED_PATH/builder-pack/install"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "BUILDPACK_URL" 0
+
+  run /bin/bash -c "dokku config:unset --no-restart $TEST_APP BUILDPACK_URL && dokku builder:set $TEST_APP selected"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  dokku builder:set --global selected pack
+  dokku config:set --global BUILDPACK_URL=heroku/builder:24
+  run env $(dokku_env) "$PLUGIN_ENABLED_PATH/builder-pack/install"
+  dokku config:unset --global BUILDPACK_URL
+  dokku builder:set --global selected
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "BUILDPACK_URL of $TEST_APP looks like a builder image"
+  assert_output_contains "dokku config:unset --global BUILDPACK_URL" -1
+}
+
+@test "(builder-pack) [install] continues after a config that cannot be read" {
+  run run_warn_buildpack_url_with_stubs
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "Unable to check BUILDPACK_URL of unreadable"
+  assert_output_contains "BUILDPACK_URL of readable looks like a builder image"
+
+  run run_warn_buildpack_url_with_stubs config-migrate-env
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "Unable to migrate the config of every app"
+  assert_output_contains "BUILDPACK_URL of readable looks like a builder image"
+
+  run run_warn_buildpack_url_with_stubs app-list
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+}
+
 @test "(builder-pack:report) info-flag works before deploy" {
   run /bin/bash -c "dokku builder-pack:report $TEST_APP --builder-pack-projecttoml-path"
   echo "output: $output"
@@ -252,6 +438,11 @@ teardown() {
   echo "status: $status"
   assert_success
 
+  run /bin/bash -c "dokku buildpacks:set --replace $TEST_APP heroku/python heroku/procfile"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
   run deploy_app python dokku@$DOKKU_DOMAIN:$TEST_APP add_requirements_txt_cnb
   echo "output: $output"
   echo "status: $status"
@@ -419,6 +610,48 @@ teardown() {
   assert_success
   assert_output_contains "Skipping buildpack layer analysis"
   assert_output_contains "Using cached pip download/wheel cache" 0
+}
+
+# Run a function of the builder-pack plugin
+# Usage: run_builder_pack_function <function> <args...>
+run_builder_pack_function() {
+  export PLUGIN_CORE_AVAILABLE_PATH
+  run /bin/bash -c 'source "$PLUGIN_CORE_AVAILABLE_PATH/builder-pack/internal-functions"; "$@"' _ "$@"
+}
+
+# Run a command that uses functions of the builder-pack plugin and the 250000 characters long $LETTERS and $RETURNS
+# Usage: run_builder_pack_long_value <command>
+run_builder_pack_long_value() {
+  export PLUGIN_CORE_AVAILABLE_PATH
+  run timeout 30 /bin/bash -c '
+    source "$PLUGIN_CORE_AVAILABLE_PATH/builder-pack/internal-functions"
+    LETTERS="$(printf "%250000s" "" | tr " " a)"
+    RETURNS="$(printf "%250000s" "" | tr " " "\r")"
+    eval "$1"
+  ' _ "$1"
+}
+
+# Check BUILDPACK_URL of two apps, one of which has a config that cannot be read
+# Usage: run_warn_buildpack_url_with_stubs [<trigger that fails>]
+run_warn_buildpack_url_with_stubs() {
+  export PLUGIN_CORE_AVAILABLE_PATH PLUGIN_AVAILABLE_PATH
+  /bin/bash -c '
+    source "$PLUGIN_CORE_AVAILABLE_PATH/common/functions"
+    source "$PLUGIN_AVAILABLE_PATH/config/functions"
+    source "$PLUGIN_CORE_AVAILABLE_PATH/builder-pack/internal-functions"
+    set -eo pipefail
+    FAILING="$1"
+    plugn() {
+      [[ "$2" != "$FAILING" ]] || return 1
+      [[ "$2" != "app-list" ]] || printf "%s\n" unreadable readable
+    }
+    fn-plugin-property-get-default() { echo pack; }
+    config_sub() {
+      [[ "${*: -1}" == "readable" ]] || return 1
+      echo "{\"BUILDPACK_URL\":\"heroku/builder:24\"}"
+    }
+    fn-builder-pack-warn-buildpack-url
+  ' _ "$1"
 }
 
 cron_run_wrapper() {

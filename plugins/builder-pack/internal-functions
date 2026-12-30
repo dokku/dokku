@@ -86,3 +86,182 @@ fn-builder-pack-build-args() {
   fn-docker-args-filter "${VALUE_OPTIONS[*]}" "${FLAG_OPTIONS[*]}" "$@"
   return 0
 }
+
+fn-builder-pack-trim() {
+  declare desc="removes the whitespace around a value"
+  declare VALUE="$1"
+  local LC_ALL=C
+
+  if [[ "$VALUE" =~ [^[:space:]](.*[^[:space:]])? ]]; then
+    printf '%s\n' "${BASH_REMATCH[0]}"
+  else
+    echo
+  fi
+}
+
+fn-builder-pack-is-git-repository() {
+  declare desc="checks if a buildpack value is a git repository"
+  declare VALUE="${1,,}"
+
+  [[ "$VALUE" == git://* ]] || [[ "$VALUE" == git@* ]] || [[ "$VALUE" =~ ^https?://.*\.git/?([?#].*)?$ ]]
+}
+
+fn-builder-pack-is-http-url() {
+  declare desc="checks if a buildpack value is an http or https url, with the scheme in any letter case as pack reads it"
+  declare VALUE="$1"
+
+  [[ "$VALUE" == [Hh][Tt][Tt][Pp]://* ]] || [[ "$VALUE" == [Hh][Tt][Tt][Pp][Ss]://* ]]
+}
+
+fn-builder-pack-has-prefix() {
+  declare desc="checks if a buildpack value has a prefix that pack never reads as a path"
+  declare VALUE="$1"
+
+  fn-builder-pack-is-http-url "$VALUE" || [[ "$VALUE" == docker://* ]] \
+    || [[ "$VALUE" == urn:cnb:builder:* ]] || [[ "$VALUE" == urn:cnb:registry:* ]]
+}
+
+fn-builder-pack-is-buildpack() {
+  declare desc="checks if a value is a single buildpack that does not refer to a path"
+  declare VALUE="$1"
+  local LC_ALL=C
+  local refused='[^!-~]|[,"]' segment='[A-Za-z0-9_][A-Za-z0-9_.:@+-]*'
+
+  if fn-builder-pack-is-http-url "$VALUE"; then
+    [[ ! "$VALUE" =~ $refused ]] && [[ "$VALUE/" != */../* ]]
+    return
+  fi
+
+  if [[ "$VALUE" == "from=builder" ]]; then
+    return 0
+  fi
+
+  if fn-builder-pack-has-prefix "$VALUE"; then
+    VALUE="${VALUE#docker://}"
+    VALUE="${VALUE#urn:cnb:builder:}"
+    VALUE="${VALUE#urn:cnb:registry:}"
+  elif [[ "$VALUE" == urn:* ]]; then
+    return 1
+  fi
+
+  [[ "$VALUE" != *:/* ]] && [[ "$VALUE" =~ ^$segment(/$segment)*$ ]]
+}
+
+fn-builder-pack-validate-buildpack() {
+  declare desc="prints an error that names where a buildpack is specified, without its value, and fails if pack cannot use it"
+  declare VALUE="$1" LOCATION="$2"
+
+  if fn-builder-pack-is-git-repository "$VALUE"; then
+    dokku_log_warn "Invalid buildpack specified in $LOCATION: the pack builder cannot use a git repository, use a name such as heroku/nodejs"
+    return 1
+  fi
+
+  if ! fn-builder-pack-is-buildpack "$VALUE"; then
+    dokku_log_warn "Invalid buildpack specified in $LOCATION: use a name such as heroku/nodejs, an image or the url of an archive"
+    return 1
+  fi
+
+  return 0
+}
+
+fn-builder-pack-validate-not-source-path() {
+  declare desc="prints an error and fails if a buildpack name is also a path in the app's source, as pack would use the path"
+  declare SOURCE_DIR="$1" VALUE="$2" LOCATION="$3"
+
+  if fn-builder-pack-has-prefix "$VALUE" || [[ "$VALUE" == "from=builder" ]]; then
+    return 0
+  fi
+
+  if [[ -e "$SOURCE_DIR/$VALUE" ]] || [[ -L "$SOURCE_DIR/$VALUE" ]]; then
+    dokku_log_warn "The buildpack in $LOCATION is also a path in the app's source, use the urn:cnb:builder:<name>, urn:cnb:registry:<name> or docker://<image> form instead"
+    return 1
+  fi
+
+  return 0
+}
+
+fn-builder-pack-buildpacks() {
+  declare desc="outputs the buildpacks of an app, one per line, from BUILDPACK_URL or else the .buildpacks file"
+  declare SOURCE_DIR="$1" BUILDPACK_URL="$2"
+  local LC_ALL=C
+  local line number=0 skipped='^[[:space:]]*(#|$)'
+
+  BUILDPACK_URL="$(fn-builder-pack-trim "$BUILDPACK_URL")"
+  if [[ -n "$BUILDPACK_URL" ]]; then
+    fn-builder-pack-validate-buildpack "$BUILDPACK_URL" "BUILDPACK_URL" || return 1
+    fn-builder-pack-validate-not-source-path "$SOURCE_DIR" "$BUILDPACK_URL" "BUILDPACK_URL" || return 1
+    printf '%s\n' "$BUILDPACK_URL"
+    return 0
+  fi
+
+  if [[ ! -f "$SOURCE_DIR/.buildpacks" ]]; then
+    return 0
+  fi
+
+  while read -r line || [[ -n "$line" ]]; do
+    number=$((number + 1))
+    if [[ "$line" =~ $skipped ]]; then
+      continue
+    fi
+
+    line="$(fn-builder-pack-trim "$line")"
+    fn-builder-pack-validate-buildpack "$line" "line $number of the .buildpacks file" || return 1
+    fn-builder-pack-validate-not-source-path "$SOURCE_DIR" "$line" "line $number of the .buildpacks file" || return 1
+    printf '%s\n' "$line"
+  done <"$SOURCE_DIR/.buildpacks"
+
+  return 0
+}
+
+fn-builder-pack-is-builder-image() {
+  declare desc="checks if a BUILDPACK_URL value looks like the image of a builder, which a long value never is"
+  declare VALUE="$1"
+  local name
+
+  if [[ "${#VALUE}" -gt 1024 ]]; then
+    return 1
+  fi
+
+  if [[ "$VALUE" == *:/* ]] || [[ "$VALUE" == "from=builder" ]]; then
+    return 1
+  fi
+
+  name="${VALUE##*/}"
+  name="${name%%[:@]*}"
+  [[ "$name" == *builder* ]]
+}
+
+fn-builder-pack-warn-buildpack-url() {
+  declare desc="warns about apps that select pack and set BUILDPACK_URL to the image of a builder"
+  local APPS APP GLOBAL_BUILDER BUILDER CONFIG VALUE SCOPE
+
+  # the builder-pack plugin installs before the config plugin, so the pre-0.38 ENV
+  # files have to be drained before any config var is read
+  plugn trigger config-migrate-env || dokku_log_warn "Unable to migrate the config of every app, BUILDPACK_URL is only checked for the migrated ones"
+
+  GLOBAL_BUILDER="$(fn-plugin-property-get-default "builder" "--global" "selected" "")" || return 1
+  APPS="$(plugn trigger app-list "false")" || return 1
+  for APP in $APPS; do
+    BUILDER="$(fn-plugin-property-get-default "builder" "$APP" "selected" "")" || return 1
+    if [[ "${BUILDER:-$GLOBAL_BUILDER}" != "pack" ]]; then
+      continue
+    fi
+
+    if ! CONFIG="$(config_sub export --format json --merged "$APP")" \
+      || ! VALUE="$(jq -r '.BUILDPACK_URL // empty' <<<"$CONFIG")" \
+      || ! CONFIG="$(config_sub export --format json "$APP")" \
+      || ! SCOPE="$(jq -r --arg app "$APP" 'if (.BUILDPACK_URL // "") == "" then "--global" else $app end' <<<"$CONFIG")"; then
+      dokku_log_warn "Unable to check BUILDPACK_URL of $APP"
+      continue
+    fi
+
+    if ! fn-builder-pack-is-builder-image "$VALUE"; then
+      continue
+    fi
+
+    dokku_log_warn "BUILDPACK_URL of $APP looks like a builder image, but it is now passed to pack as a buildpack"
+    dokku_log_warn "Run 'dokku config:unset $SCOPE BUILDPACK_URL' and 'dokku builder-pack:set $APP stack <image>' instead"
+  done
+
+  return 0
+}

@@ -75,6 +75,8 @@ Names are stored as typed. When the app is built, a name is expanded to a git ur
 - `from=builder`: the buildpacks of the builder.
 - `https://example.com/buildpack.tgz`: the url of an archive with a single path segment.
 
+The `pack` builder cannot use git urls. See [Specifying buildpacks](/docs/deployment/builders/cloud-native-buildpacks.md#specifying-buildpacks) for more information.
+
 Buildpack urls may only contain letters, numbers, and the characters `.`, `_`, `~`, `?`, `#`, `@`, `+`, `,`, `=`, `%`, `:`, `/` and `-`. A deploy fails if the app has an invalid buildpack.
 
 When no buildpacks are currently specified, the specified buildpack will be the only one executed for detection and compilation.

@@ -62,19 +62,13 @@ trigger-builder-pack-builder-build() {
     PACK_ARGS+=("--clear-cache")
   fi
 
-  if [ -n "$BUILDPACK_URL" ]; then
-    PACK_ARGS+=("--builder")
-    PACK_ARGS+=("$BUILDPACK_URL")
-  elif [ -f "$SOURCECODE_WORK_DIR/.buildpacks" ]; then
-    while read -r buildpack; do
-      if [ -z "$buildpack" ]; then
-        continue
-      fi
-
-      PACK_ARGS+=("--builder")
-      PACK_ARGS+=("$buildpack")
-    done <"$SOURCECODE_WORK_DIR/.buildpacks"
-  fi
+  local BUILDPACKS buildpack
+  BUILDPACKS="$(fn-builder-pack-buildpacks "$SOURCECODE_WORK_DIR" "$BUILDPACK_URL")" || return 1
+  while read -r buildpack; do
+    if [[ -n "$buildpack" ]]; then
+      PACK_ARGS+=("--buildpack=$buildpack")
+    fi
+  done <<<"$BUILDPACKS"
 
   local DOCKER_CONFIG
   DOCKER_CONFIG="$(fn-registry-docker-config-dir "$APP")"

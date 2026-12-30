@@ -29,8 +29,6 @@ Builds will proceed with the `pack` cli for the app from then on.
 
 While pack is well-supported in Dokku, there are a number of caveats. Please note that not all issues are listed below.
 
-- Specifying specific buildpacks is not currently possible.
-    - A future release will add support for specifying buildpacks via the `buildpacks` plugin.
 - The default process type is `web`.
 - Build cache is stored in Docker volumes instead of on disk. As such, `repo:purge-cache` currently has no effect.
     - The build cache may be cleared for a single rebuild via `ps:rebuild --no-cache`. See the [rebuilding without the build cache](/docs/processes/process-management.md#rebuilding-without-the-build-cache) documentation for more information.
@@ -60,6 +58,38 @@ dokku docker-options:add node-js-app build '--env NODE_ENV=production'
 ```
 
 Variables set by the `config` plugin take precedence over an `--env` value for the same key. Values may be given as `--option value` or `--option=value`, flags must be given without a value, and any other option is ignored. The `--env-file`, `--lifecycle-image`, `--trust-builder`, `--trust-extra-buildpacks` and `--userns-host` options, `--volume` bind mounts, `--cache` values with `format=bind` or a named volume, `--network host` or `container:<name>`, and `--buildpack`, `--pre-buildpack`, `--post-buildpack` and `--extension` values that refer to a path outside of the app source can only be added by `root` on the Dokku server. See [Options that require root](/docs/advanced-usage/docker-options.md#options-that-require-root).
+
+### Specifying buildpacks
+
+By default, the builder image decides which buildpacks are used. To use specific buildpacks, select the `pack` builder, as an app with specified buildpacks is otherwise detected as a herokuish app, and then add the buildpacks with the [`buildpacks` plugin](/docs/deployment/builders/buildpack-management.md):
+
+```shell
+dokku builder:set node-js-app selected pack
+dokku buildpacks:add node-js-app heroku/nodejs
+dokku buildpacks:add node-js-app heroku/procfile
+```
+
+Buildpacks can also be specified in the [`app.json`](/docs/appendices/file-formats/app-json.md#buildpacks) or [`.buildpacks`](/docs/appendices/file-formats/buildpacks-file.md) files, or with the `BUILDPACK_URL` environment variable. `BUILDPACK_URL` holds a single buildpack and is used over the other sources.
+
+The specified buildpacks replace the list of buildpacks in `project.toml` and the order defined by the builder. An app that relies on its `Procfile` must therefore also list `heroku/procfile`.
+
+A buildpack can be specified as follows:
+
+- `heroku/nodejs` or `heroku/nodejs@1.2.3`: a buildpack of the builder or of the buildpack registry.
+- `urn:cnb:builder:heroku/nodejs` or `urn:cnb:registry:heroku/nodejs`: a buildpack of only the builder or only the buildpack registry.
+- `docker://example/buildpack:1`: an image that contains a buildpack.
+- `https://example.com/buildpack.tgz`: the url of a tar or gzipped tar archive. A comma in a url must be written as `%2C`, and any character outside of printable ASCII must be percent-encoded as well.
+- `from=builder`: the buildpacks of the builder.
+
+Except for `http` and `https` urls and `from=builder`, a buildpack may only contain letters, numbers, and the characters `.`, `_`, `-`, `:`, `@`, `+` and `/`, and may not have an empty path segment or one that starts with a `.`.
+
+Git repositories cannot be used, as `pack` does not clone them, and neither can paths in the app's source. The build fails when a buildpack is specified in one of these forms, or when a plain name such as `heroku/nodejs` is also a path in the app's source. In the latter case, use the `urn:cnb:builder:`, `urn:cnb:registry:` or `docker://` form instead. The error names `BUILDPACK_URL` or the line of the `.buildpacks` file, which Dokku writes from the buildpacks of the `buildpacks` plugin or `app.json` when those are used.
+
+Buildpacks added as git urls, including names added before 0.39.0, must be replaced with names:
+
+```shell
+dokku buildpacks:set --replace node-js-app heroku/nodejs heroku/procfile
+```
 
 ### Changing the `project.toml` location
 
