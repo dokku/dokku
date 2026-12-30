@@ -14,8 +14,7 @@ func CommandAdd(appName string, buildpack string, index int) error {
 		return err
 	}
 
-	buildpack, err := validBuildpackURL(buildpack)
-	if err != nil {
+	if err := validateBuildpack(buildpack); err != nil {
 		return err
 	}
 
@@ -100,9 +99,10 @@ func CommandRemove(appName string, buildpack string, index int) (err error) {
 		return
 	}
 
-	buildpack, err = validBuildpackURL(buildpack)
-	if index == 0 && err != nil {
-		return err
+	if index == 0 {
+		if err := validateBuildpack(buildpack); err != nil {
+			return err
+		}
 	}
 
 	var buildpacks []string
@@ -116,19 +116,13 @@ func CommandRemove(appName string, buildpack string, index int) (err error) {
 		return
 	}
 
-	if index != 0 {
-		var value string
-		value, err = common.PropertyListGetByIndex("buildpacks", appName, "buildpacks", index-1)
-		if err != nil {
-			return
-		}
+	if index == 0 {
+		return removeBuildpack(appName, buildpack)
+	}
 
-		buildpack = value
-	} else {
-		_, err = common.PropertyListGetByValue("buildpacks", appName, "buildpacks", buildpack)
-		if err != nil {
-			return
-		}
+	buildpack, err = common.PropertyListGetByIndex("buildpacks", appName, "buildpacks", index-1)
+	if err != nil {
+		return
 	}
 
 	common.LogInfo1Quiet(fmt.Sprintf("Removing %s", buildpack))
@@ -137,6 +131,26 @@ func CommandRemove(appName string, buildpack string, index int) (err error) {
 		return
 	}
 	return
+}
+
+// removeBuildpack removes every stored buildpack that is the same one as the
+// given buildpack, whether it is stored as a name or as a git url
+func removeBuildpack(appName string, buildpack string) error {
+	return common.PropertyListUpdate("buildpacks", appName, "buildpacks", func(stored []string) ([]string, error) {
+		kept := []string{}
+		for _, value := range stored {
+			if sameBuildpack(value, buildpack) {
+				common.LogInfo1Quiet(fmt.Sprintf("Removing %s", value))
+				continue
+			}
+			kept = append(kept, value)
+		}
+
+		if len(kept) == len(stored) {
+			return nil, errors.New("Value not found")
+		}
+		return kept, nil
+	})
 }
 
 // CommandReport displays a buildpacks report for one or more apps
@@ -179,8 +193,7 @@ func CommandSet(appName string, buildpacks []string, index int, replace bool) er
 		return errors.New("Must specify a buildpack")
 	}
 
-	buildpack, err := validBuildpackURL(buildpacks[0])
-	if err != nil {
+	if err := validateBuildpack(buildpacks[0]); err != nil {
 		return err
 	}
 
@@ -188,7 +201,7 @@ func CommandSet(appName string, buildpacks []string, index int, replace bool) er
 		index--
 	}
 
-	return common.PropertyListSet("buildpacks", appName, "buildpacks", buildpack, index)
+	return common.PropertyListSet("buildpacks", appName, "buildpacks", buildpacks[0], index)
 }
 
 // setBuildpackList atomically replaces the entire ordered buildpack list
@@ -201,16 +214,13 @@ func setBuildpackList(appName string, buildpacks []string, index int) error {
 		return errors.New("Must specify at least one buildpack, use buildpacks:clear to remove all buildpacks")
 	}
 
-	validated := make([]string, 0, len(buildpacks))
 	for _, buildpack := range buildpacks {
-		url, err := validBuildpackURL(buildpack)
-		if err != nil {
+		if err := validateBuildpack(buildpack); err != nil {
 			return err
 		}
-		validated = append(validated, url)
 	}
 
-	return common.PropertyListWrite("buildpacks", appName, "buildpacks", validated)
+	return common.PropertyListWrite("buildpacks", appName, "buildpacks", buildpacks)
 }
 
 // CommandSetProperty implements buildpacks:set-property

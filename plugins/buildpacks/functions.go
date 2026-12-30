@@ -52,13 +52,19 @@ func getBuildpacks(appName string) ([]string, error) {
 	return buildpacks, nil
 }
 
-func rewriteBuildpacksFile(sourceWorkDir string) error {
+// rewriteBuildpacksFile replaces the names in the .buildpacks file of a source
+// directory with git urls. The file is left as is for the pack builder.
+func rewriteBuildpacksFile(appName string, sourceWorkDir string) error {
 	buildpacksPath, err := common.ResolveSourcePath(sourceWorkDir, ".buildpacks")
 	if err != nil {
 		return err
 	}
 
 	if !common.FileExists(buildpacksPath) {
+		return nil
+	}
+
+	if detectBuilder(appName, sourceWorkDir) == "pack" {
 		return nil
 	}
 
@@ -131,6 +137,79 @@ func validBuildpackURL(buildpack string) (string, error) {
 	}
 
 	return buildpack, fmt.Errorf("Invalid buildpack specified: %v", buildpack)
+}
+
+// packBuildpackRegexps match the buildpack forms that only pack accepts: a name
+// with a version, an image, a buildpack of the builder or of the registry, the
+// order of the builder, and the url of an archive at the root of a host
+var packBuildpackRegexps = []*regexp.Regexp{
+	regexp.MustCompile(`\A[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*@[0-9][\w.+-]*\z`),
+	regexp.MustCompile(`\Adocker:\/\/[A-Za-z0-9][\w.:@-]*(\/[A-Za-z0-9][\w.:@-]*)*\z`),
+	regexp.MustCompile(`\Aurn:cnb:(builder|registry):[A-Za-z0-9][\w.-]*(\/[A-Za-z0-9][\w.-]*)*(@[0-9][\w.+-]*)?\z`),
+	regexp.MustCompile(`\Afrom=builder\z`),
+	regexp.MustCompile(`\Ahttps?:\/\/[A-Za-z0-9][\w.-]*\/[\w%~][\w.~?#@+=%-]*\z`),
+}
+
+// gitURLRegexp matches the http urls that builder-pack refuses as a git
+// repository, which pack does not clone
+var gitURLRegexp = regexp.MustCompile(`(?i)\Ahttps?:\/\/.*\.git([?#].*)?\z`)
+
+// validateBuildpack checks a buildpack that is stored as given. It accepts what
+// any builder can use, as the builder of an app is only known when it is built.
+func validateBuildpack(buildpack string) error {
+	for _, re := range packBuildpackRegexps {
+		if re.MatchString(buildpack) && !gitURLRegexp.MatchString(buildpack) {
+			return nil
+		}
+	}
+
+	_, err := validBuildpackURL(buildpack)
+	return err
+}
+
+// buildpacksForBuilder returns the buildpacks in the form a builder reads. The
+// pack builder uses buildpack names, while the other builders use git urls.
+func buildpacksForBuilder(builder string, buildpacks []string) ([]string, error) {
+	if builder == "pack" {
+		return buildpacks, nil
+	}
+
+	urls := make([]string, 0, len(buildpacks))
+	for _, buildpack := range buildpacks {
+		url, err := validBuildpackURL(buildpack)
+		if err != nil {
+			return nil, err
+		}
+		urls = append(urls, url)
+	}
+	return urls, nil
+}
+
+// sameBuildpack reports whether two buildpacks are the same one, so that a name
+// matches the git url it stands for
+func sameBuildpack(first string, second string) bool {
+	return comparableBuildpack(first) == comparableBuildpack(second)
+}
+
+// comparableBuildpack returns the git url of a buildpack, or the buildpack
+// itself when it has none
+func comparableBuildpack(buildpack string) string {
+	url, err := validBuildpackURL(buildpack)
+	if err != nil {
+		return buildpack
+	}
+	return url
+}
+
+// detectBuilder returns the builder a deploy of the source directory uses, which
+// is empty when none is detected
+func detectBuilder(appName string, sourceWorkDir string) string {
+	results, _ := common.CallPlugnTrigger(common.PlugnTriggerInput{
+		Trigger: "builder-detect",
+		Args:    []string{appName, sourceWorkDir},
+	})
+	builder, _, _ := strings.Cut(results.Stdout, "\n")
+	return builder
 }
 
 // checkoutBareGitRepo checks out a branch of a bare git repository into a

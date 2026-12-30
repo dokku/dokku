@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/dokku/dokku/plugins/common"
 	. "github.com/onsi/gomega"
 )
 
@@ -117,7 +118,7 @@ func TestWriteBuildpacksFileReplacesSymlink(t *testing.T) {
 
 	path := filepath.Join(sourceDir, ".buildpacks")
 	Expect(os.Symlink(target, path)).To(Succeed())
-	Expect(rewriteBuildpacksFile(sourceDir)).NotTo(Succeed())
+	Expect(rewriteBuildpacksFile("test-app", sourceDir)).NotTo(Succeed())
 	Expect(writeBuildpacksFile(sourceDir, []string{"https://github.com/heroku/heroku-buildpack-nodejs.git"})).To(Succeed())
 
 	info, err := os.Lstat(path)
@@ -223,8 +224,8 @@ func TestSetBuildpackListReplacesEntireList(t *testing.T) {
 	buildpacks, err := getBuildpacks("test-app")
 	Expect(err).NotTo(HaveOccurred())
 	Expect(buildpacks).To(HaveLen(2))
-	Expect(buildpacks[0]).To(Equal("https://github.com/heroku/heroku-buildpack-ruby.git"))
-	Expect(buildpacks[1]).To(Equal("https://github.com/heroku/heroku-buildpack-nodejs.git"))
+	Expect(buildpacks[0]).To(Equal("heroku/ruby"))
+	Expect(buildpacks[1]).To(Equal("heroku/nodejs"))
 }
 
 func TestSetBuildpackListSingleBuildpack(t *testing.T) {
@@ -242,7 +243,7 @@ func TestSetBuildpackListSingleBuildpack(t *testing.T) {
 	buildpacks, err := getBuildpacks("test-app")
 	Expect(err).NotTo(HaveOccurred())
 	Expect(buildpacks).To(HaveLen(1))
-	Expect(buildpacks[0]).To(Equal("https://github.com/heroku/heroku-buildpack-ruby.git"))
+	Expect(buildpacks[0]).To(Equal("heroku/ruby"))
 }
 
 func TestSetBuildpackListInvalidLeavesListUnchanged(t *testing.T) {
@@ -290,4 +291,123 @@ func TestCheckoutBareGitRepoInvalidBranch(t *testing.T) {
 	dir, err := checkoutBareGitRepo(t.TempDir(), "-invalid")
 	Expect(err).To(MatchError("Invalid branch specified: -invalid"))
 	Expect(dir).To(BeEmpty())
+}
+
+func TestBuildpacksForBuilder(t *testing.T) {
+	RegisterTestingT(t)
+
+	buildpacks, err := buildpacksForBuilder("pack", []string{"heroku/nodejs"})
+	Expect(err).NotTo(HaveOccurred())
+	Expect(buildpacks).To(Equal([]string{"heroku/nodejs"}))
+
+	for _, builder := range []string{"herokuish", ""} {
+		buildpacks, err := buildpacksForBuilder(builder, []string{"heroku/nodejs"})
+		Expect(err).NotTo(HaveOccurred(), builder)
+		Expect(buildpacks).To(Equal([]string{"https://github.com/heroku/heroku-buildpack-nodejs.git"}), builder)
+	}
+
+	for _, buildpack := range []string{"heroku/nodejs@1.2.3", "https://example.com/buildpack.tgz"} {
+		buildpacks, err = buildpacksForBuilder("pack", []string{buildpack})
+		Expect(err).NotTo(HaveOccurred(), buildpack)
+		Expect(buildpacks).To(Equal([]string{buildpack}))
+
+		_, err = buildpacksForBuilder("herokuish", []string{buildpack})
+		Expect(err).To(MatchError(ContainSubstring("Invalid buildpack specified")), buildpack)
+	}
+}
+
+// setupBuildpackApp creates an app with a stored buildpack list
+func setupBuildpackApp(t *testing.T, buildpacks []string) {
+	t.Helper()
+	tmpDir := setupTestEnvironment(t)
+	t.Cleanup(func() { teardownTestEnvironment(tmpDir) })
+
+	dokkuRoot := t.TempDir()
+	t.Setenv("DOKKU_ROOT", dokkuRoot)
+	Expect(os.MkdirAll(filepath.Join(dokkuRoot, "test-app"), 0755)).To(Succeed())
+	Expect(common.PropertyListWrite("buildpacks", "test-app", "buildpacks", buildpacks)).To(Succeed())
+}
+
+// storedBuildpacks returns the stored buildpack list of the test app
+func storedBuildpacks() []string {
+	buildpacks, err := common.PropertyListGet("buildpacks", "test-app", "buildpacks")
+	Expect(err).NotTo(HaveOccurred())
+	return buildpacks
+}
+
+func TestValidateBuildpack(t *testing.T) {
+	commands := map[string]func(buildpack string) error{
+		"add":         func(buildpack string) error { return CommandAdd("test-app", buildpack, 0) },
+		"set":         func(buildpack string) error { return CommandSet("test-app", []string{buildpack}, 0, false) },
+		"set replace": func(buildpack string) error { return CommandSet("test-app", []string{buildpack}, 0, true) },
+	}
+
+	for name, command := range commands {
+		t.Run(name, func(t *testing.T) {
+			RegisterTestingT(t)
+
+			for _, buildpack := range []string{
+				"heroku/nodejs",
+				"heroku/nodejs@1.2.3",
+				"docker://a/b:1",
+				"urn:cnb:registry:a/b",
+				"urn:cnb:builder:a/b@1.2.3",
+				"urn:cnb:builder:heroku/nodejs",
+				"docker://example/buildpack:1",
+				"from=builder",
+				"https://example.com/buildpack.tgz",
+				"http://example.com/a%2Cb.tgz?v=1",
+				"https://github.com/heroku/heroku-buildpack-nodejs.git",
+			} {
+				setupBuildpackApp(t, nil)
+				Expect(command(buildpack)).To(Succeed(), buildpack)
+				Expect(storedBuildpacks()).To(Equal([]string{buildpack}))
+			}
+
+			for _, buildpack := range []string{
+				"nodejs",
+				"/nodejs",
+				"http://nodejs",
+				"https://example.com/",
+				"https://example.com/..",
+				"https://example.com/a,b.tgz",
+				"https://example.com/repo.git",
+				"https://example.com/repo.GIT#v1",
+				"file:///buildpack.tgz",
+				"../x",
+				"heroku/nodejs@x",
+				"heroku/nodejs\nother",
+			} {
+				setupBuildpackApp(t, nil)
+				Expect(command(buildpack)).To(MatchError(ContainSubstring("Invalid buildpack specified")), buildpack)
+				Expect(storedBuildpacks()).To(BeEmpty(), buildpack)
+			}
+		})
+	}
+}
+
+func TestCommandRemoveMatchesBothForms(t *testing.T) {
+	cases := []struct {
+		name   string
+		stored string
+		remove string
+	}{
+		{"stored name, url given", "heroku/nodejs", "https://github.com/heroku/heroku-buildpack-nodejs.git"},
+		{"stored url, name given", "https://github.com/heroku/heroku-buildpack-nodejs.git", "heroku/nodejs"},
+		{"names of the same buildpack", "heroku/apt", "heroku-community/apt"},
+		{"name with a version", "heroku/nodejs@1.2.3", "heroku/nodejs@1.2.3"},
+		{"url of an archive", "https://example.com/buildpack.tgz", "https://example.com/buildpack.tgz"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			RegisterTestingT(t)
+			setupBuildpackApp(t, []string{"heroku/ruby", tc.stored})
+
+			Expect(CommandRemove("test-app", tc.remove, 0)).To(Succeed())
+			Expect(storedBuildpacks()).To(Equal([]string{"heroku/ruby"}))
+			Expect(CommandRemove("test-app", tc.remove, 0)).To(MatchError("Value not found"))
+			Expect(storedBuildpacks()).To(Equal([]string{"heroku/ruby"}))
+		})
+	}
 }
