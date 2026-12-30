@@ -306,10 +306,7 @@ func (e *Env) Write() error {
 		return errors.New("this Env was created unbound to a file")
 	}
 
-	contents, err := godotenv.Marshal(e.Map())
-	if err != nil {
-		return fmt.Errorf("Unable to serialize environment: %s", err.Error())
-	}
+	contents := marshalEnv(e.Map())
 
 	target := resolveEnvPath(e.filename)
 	file, err := os.CreateTemp(filepath.Dir(target), ".ENV-*")
@@ -398,8 +395,37 @@ func (e *Env) Export(format ExportFormat) string {
 
 // EnvfileString returns the contents of this Env in dotenv format
 func (e *Env) EnvfileString() string {
-	rep, _ := godotenv.Marshal(e.Map())
-	return rep
+	return marshalEnv(e.Map())
+}
+
+// marshalEnv serializes environment values in dotenv format, always quoting
+// values so they round-trip exactly. godotenv.Marshal cannot be used here:
+// since joho/godotenv 1.5.1 it writes values that parse as integers without
+// quotes, dropping leading zeros and plus signs (CODE=001234 became 1234 and
+// PHONE=+34600000000 became 34600000000).
+func marshalEnv(envMap map[string]string) string {
+	keys := make([]string, 0, len(envMap))
+	for k := range envMap {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	lines := make([]string, 0, len(keys))
+	for _, k := range keys {
+		lines = append(lines, fmt.Sprintf("%s=\"%s\"", k, escapeEnvValue(envMap[k])))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// escapeEnvValue escapes a value for inclusion in a double-quoted dotenv entry
+func escapeEnvValue(value string) string {
+	replacer := strings.NewReplacer(
+		`\\`, `\\\\`,
+		`"`, `\"`,
+		"\n", `\n`,
+		"\r", `\r`,
+	)
+	return replacer.Replace(value)
 }
 
 // ExportfileString returns the contents of this Env as bash exports
@@ -568,7 +594,7 @@ func loadFromFile(name string, filename string) (env *Env, err error) {
 	}
 
 	if dirty {
-		if err := godotenv.Write(envMap, filename); err != nil {
+		if err := os.WriteFile(filename, []byte(marshalEnv(envMap)+"\n"), 0600); err != nil {
 			common.LogFail(fmt.Sprintf("Error writing back config for %s after removing invalid keys", name))
 		}
 	}
