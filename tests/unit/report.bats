@@ -149,6 +149,11 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
+  assert_output_contains "$TEST_APP cron information"
+  assert_output_contains "$TEST_APP builds information"
+  assert_output_contains "$TEST_APP storage information"
+  assert_output_contains "Cron task count:"
+  assert_output_contains "Storage deploy mounts:"
 
   plugins=(
     app-json
@@ -161,6 +166,7 @@ teardown() {
     builder-railpack
     builder-pack
     buildpacks
+    builds
     caddy
     certs
     checks

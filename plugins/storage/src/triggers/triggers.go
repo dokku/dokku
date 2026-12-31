@@ -27,6 +27,9 @@ func main() {
 		err = storage.TriggerBackupGlobalImport(flag.Arg(0))
 	case "install":
 		err = storage.TriggerInstall()
+	case "report":
+		appName := flag.Arg(0)
+		err = storage.ReportSingleApp(appName, "", "")
 	case "storage-list":
 		appName := flag.Arg(0)
 		phase := flag.Arg(1)
