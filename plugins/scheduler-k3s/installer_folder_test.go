@@ -94,23 +94,31 @@ func TestCreateInstallerFolderOutput(t *testing.T) {
 }
 
 // TestInstallerExecutorScript pins that the script runs the installer it is
-// given, with the k3s version and all arguments.
+// given, with the k3s version, the token and all arguments, and that its trace
+// output has the version but not the token.
 func TestInstallerExecutorScript(t *testing.T) {
+	token := "it's $HOME a `token`"
 	folder := t.TempDir()
 	installer := filepath.Join(folder, "k3s-installer.sh")
-	if err := os.WriteFile(installer, []byte("#!/bin/sh\necho \"$INSTALL_K3S_VERSION|$1|$2\"\n"), 0755); err != nil {
+	if err := os.WriteFile(installer, []byte("#!/bin/sh\nprintf '%s|' \"$INSTALL_K3S_VERSION\" \"$K3S_TOKEN\" \"$@\"\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
 	executor := filepath.Join(folder, "k3s-installer-executor.sh")
-	if err := os.WriteFile(executor, []byte(installerExecutorScript(installer, "v1.30.0+k3s1")), 0755); err != nil {
+	if err := os.WriteFile(executor, []byte(installerExecutorScript(installer, "v1.30.0+k3s1", token)), 0755); err != nil {
 		t.Fatal(err)
 	}
 
-	out, err := exec.Command(executor, "agent", "--node-name=a b").Output()
+	var stderr strings.Builder
+	cmd := exec.Command(executor, "agent", "--node-name=a b")
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := strings.TrimSpace(string(out)), "v1.30.0+k3s1|agent|--node-name=a b"; got != want {
+	if got, want := string(out), "v1.30.0+k3s1|"+token+"|agent|--node-name=a b|"; got != want {
 		t.Errorf("output = %q, want %q", got, want)
+	}
+	if !strings.Contains(stderr.String(), "v1.30.0+k3s1") || strings.Contains(stderr.String(), "K3S_TOKEN") {
+		t.Errorf("trace output = %q, want the version and no token", stderr.String())
 	}
 }

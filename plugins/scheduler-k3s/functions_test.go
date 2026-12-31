@@ -119,7 +119,6 @@ func TestInitializeInstallerArgs(t *testing.T) {
 			input: InitializeInstallerArgsInput{
 				IngressClass: "traefik",
 				NodeName:     "ip-10-0-0-1-abc",
-				Token:        "sometoken",
 			},
 			wantAbsent: []string{"--kubelet-arg", "--node-taint"},
 		},
@@ -129,7 +128,6 @@ func TestInitializeInstallerArgs(t *testing.T) {
 				IngressClass: "traefik",
 				KubeletArgs:  []string{"allowed-unsafe-sysctls=net.ipv4.tcp_rmem"},
 				NodeName:     "ip-10-0-0-1-abc",
-				Token:        "sometoken",
 			},
 			wantPairs: [][2]string{
 				{"--kubelet-arg", "allowed-unsafe-sysctls=net.ipv4.tcp_rmem"},
@@ -141,7 +139,6 @@ func TestInitializeInstallerArgs(t *testing.T) {
 				IngressClass: "traefik",
 				KubeletArgs:  []string{"allowed-unsafe-sysctls=net.ipv4.tcp_rmem", "max-pods=150"},
 				NodeName:     "ip-10-0-0-1-abc",
-				Token:        "sometoken",
 			},
 			wantPairs: [][2]string{
 				{"--kubelet-arg", "allowed-unsafe-sysctls=net.ipv4.tcp_rmem"},
@@ -155,7 +152,6 @@ func TestInitializeInstallerArgs(t *testing.T) {
 				KubeletArgs:     []string{"max-pods=150"},
 				NodeName:        "ip-10-0-0-1-abc",
 				TaintScheduling: true,
-				Token:           "sometoken",
 			},
 			wantPairs: [][2]string{
 				{"--node-taint", "CriticalAddonsOnly=true:NoSchedule"},
@@ -195,12 +191,12 @@ func countArgPair(args []string, flag string, value string) int {
 	return count
 }
 
-func TestInstallerArgsDisableBundledComponents(t *testing.T) {
+func TestInstallerArgsForEveryNode(t *testing.T) {
 	cases := map[string][]string{
-		"initialize traefik": initializeInstallerArgs(InitializeInstallerArgsInput{IngressClass: "traefik", NodeName: "n", Token: "t"}),
-		"initialize nginx":   initializeInstallerArgs(InitializeInstallerArgsInput{IngressClass: "nginx", NodeName: "n", Token: "t"}),
-		"join server":        joinInstallerArgs(JoinInstallerArgsInput{Role: "server", NodeName: "n", ServerIP: "10.0.0.1", Token: "t"}),
-		"join worker":        joinInstallerArgs(JoinInstallerArgsInput{Role: "worker", NodeName: "n", ServerIP: "10.0.0.1", Token: "t"}),
+		"initialize traefik": initializeInstallerArgs(InitializeInstallerArgsInput{IngressClass: "traefik", NodeName: "n"}),
+		"initialize nginx":   initializeInstallerArgs(InitializeInstallerArgsInput{IngressClass: "nginx", NodeName: "n"}),
+		"join server":        joinInstallerArgs(JoinInstallerArgsInput{Role: "server", NodeName: "n", ServerIP: "10.0.0.1"}),
+		"join worker":        joinInstallerArgs(JoinInstallerArgsInput{Role: "worker", NodeName: "n", ServerIP: "10.0.0.1"}),
 	}
 
 	for name, args := range cases {
@@ -208,6 +204,11 @@ func TestInstallerArgsDisableBundledComponents(t *testing.T) {
 			for _, component := range []string{"traefik", "local-storage"} {
 				if got := countArgPair(args, "--disable", component); got != 1 {
 					t.Errorf("--disable %s appears %d times, want 1, got %v", component, got, args)
+				}
+			}
+			for _, arg := range args {
+				if strings.HasPrefix(arg, "--token") {
+					t.Errorf("unexpectedly contains %q, got %v", arg, args)
 				}
 			}
 		})
@@ -254,7 +255,6 @@ func TestClusterAddInstallerArgs(t *testing.T) {
 		NodeName:    "ip-10-0-0-2-abcde",
 		Role:        "worker",
 		ServerIP:    "10.0.0.1",
-		Token:       "token",
 	}
 	want := joinInstallerArgs(input)
 	got := shellWords(t, clusterAddInstallerArgs(input))
@@ -271,7 +271,6 @@ func TestJoinInstallerArgs(t *testing.T) {
 			Role:            "server",
 			ServerIP:        "10.0.0.1",
 			TaintScheduling: true,
-			Token:           "sometoken",
 		})
 
 		if args[0] != "server" {
@@ -280,7 +279,6 @@ func TestJoinInstallerArgs(t *testing.T) {
 		for _, pair := range [][2]string{
 			{"--server", "https://10.0.0.1:6443"},
 			{"--node-name", "ip-10-0-0-2-abc"},
-			{"--token", "sometoken"},
 			{"--write-kubeconfig-mode", "0644"},
 			{"--node-taint", "CriticalAddonsOnly=true:NoSchedule"},
 			{"--kubelet-arg", "max-pods=150"},
@@ -303,7 +301,6 @@ func TestJoinInstallerArgs(t *testing.T) {
 			NodeName: "ip-10-0-0-3-abc",
 			Role:     "worker",
 			ServerIP: "10.0.0.1",
-			Token:    "sometoken",
 		})
 
 		if args[0] == "server" {

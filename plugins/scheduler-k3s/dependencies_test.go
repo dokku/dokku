@@ -141,12 +141,15 @@ func TestExpandManifests(t *testing.T) {
 }
 
 func TestK3sInstallerEnv(t *testing.T) {
-	env := k3sInstallerEnv("v1.36.7+k3s1")
+	env := k3sInstallerEnv("v1.36.7+k3s1", "sometoken")
 	if got := env["INSTALL_K3S_VERSION"]; got != "v1.36.7+k3s1" {
 		t.Errorf("INSTALL_K3S_VERSION = %q, want %q", got, "v1.36.7+k3s1")
 	}
-	if len(env) != 1 {
-		t.Errorf("expected only INSTALL_K3S_VERSION to be set, got %v", env)
+	if got := env["K3S_TOKEN"]; got != "sometoken" {
+		t.Errorf("K3S_TOKEN = %q, want %q", got, "sometoken")
+	}
+	if len(env) != 2 {
+		t.Errorf("expected only INSTALL_K3S_VERSION and K3S_TOKEN to be set, got %v", env)
 	}
 }
 

@@ -23,6 +23,25 @@ teardown() {
   fi
 
   TAINT_SCHEDULING=true install_k3s
+
+  run /bin/bash -c "dokku scheduler-k3s:report --global --scheduler-k3s-global-token | grep -cE '^[0-9a-f]{64}$'"
+  echo "status: $status"
+  assert_output "1"
+
+  run /bin/bash -c "grep -c -- --token /etc/systemd/system/k3s.service"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "0"
+
+  run /bin/bash -c "grep -c '^K3S_TOKEN=.' /etc/systemd/system/k3s.service.env"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "1"
+
+  run /bin/bash -c "stat -c %a /etc/systemd/system/k3s.service.env"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "600"
 }
 
 @test "(scheduler-k3s) install nginx with taint" {

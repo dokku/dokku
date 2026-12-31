@@ -3,6 +3,7 @@ package scheduler_k3s
 import (
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -497,6 +498,11 @@ func CommandInitialize(input InitializeInput) error {
 		common.LogVerboseQuiet(fmt.Sprintf("Using server ip address: %s", serverIP))
 	}
 
+	token := getGlobalGlobalToken()
+	if err := validateClusterToken(token); err != nil {
+		return err
+	}
+
 	common.LogInfo1Quiet("Initializing k3s")
 
 	common.LogInfo2Quiet("Updating apt")
@@ -550,16 +556,12 @@ func CommandInitialize(input InitializeInput) error {
 		return err
 	}
 
-	token := getGlobalGlobalToken()
 	if len(token) == 0 {
-		n := 5
-		b := make([]byte, n)
-		if _, err := rand.Read(b); err != nil {
-			return fmt.Errorf("Unable to generate random node name: %w", err)
+		token, err = generateClusterToken()
+		if err != nil {
+			return err
 		}
-
-		token = strings.ToLower(fmt.Sprintf("%X", b))
-		if err := CommandSet("--global", "token", token); err != nil {
+		if err := common.PropertyWrite("scheduler-k3s", "--global", "token", token); err != nil {
 			return fmt.Errorf("Unable to set k3s token: %w", err)
 		}
 	}
@@ -579,14 +581,13 @@ func CommandInitialize(input InitializeInput) error {
 		KubeletArgs:     kubeletArgs,
 		NodeName:        nodeName,
 		TaintScheduling: taintScheduling,
-		Token:           token,
 	})
 
 	common.LogInfo2Quiet(fmt.Sprintf("Running k3s installer for %s", k3sVersion))
 	err = retryExecCommand(ctx, "run k3s installer", common.ExecCommandInput{
-		Command:     f.Name(),
-		Args:        args,
-		Env:         k3sInstallerEnv(k3sVersion),
+		Command:     "sh",
+		Args:        privateInstallerArgs(f.Name(), args),
+		Env:         k3sInstallerEnv(k3sVersion, token),
 		StreamStdio: true,
 	})
 	if err != nil {
@@ -1019,6 +1020,9 @@ func CommandClusterAdd(profileName string, role string, remoteHost string, serve
 	if len(token) == 0 {
 		return fmt.Errorf("Missing k3s token")
 	}
+	if err := validateClusterToken(token); err != nil {
+		return err
+	}
 
 	if incomingProfile.TaintScheduling && incomingProfile.Role == "worker" {
 		return fmt.Errorf("Taint scheduling can only be used on the server role")
@@ -1162,7 +1166,7 @@ func CommandClusterAdd(profileName string, role string, remoteHost string, serve
 	}
 	defer os.Remove(tmpFile.Name())
 
-	if _, err := tmpFile.WriteString(installerExecutorScript(installerPath, lowestNodeVersion)); err != nil {
+	if _, err := tmpFile.WriteString(installerExecutorScript(installerPath, lowestNodeVersion, token)); err != nil {
 		return fmt.Errorf("failed to write to temporary file: %w", err)
 	}
 	tmpFile.Close()
@@ -1216,7 +1220,6 @@ func CommandClusterAdd(profileName string, role string, remoteHost string, serve
 		Role:            incomingProfile.Role,
 		ServerIP:        serverIP,
 		TaintScheduling: incomingProfile.TaintScheduling,
-		Token:           token,
 	})
 
 	common.LogInfo2Quiet(fmt.Sprintf("Adding %s k3s cluster", nodeName))
@@ -1393,13 +1396,42 @@ func removeInstallerFolder(folder string, remoteHost string, allowUnknownHosts b
 }
 
 // installerExecutorScript returns the script that runs the k3s installer at the
-// given path for a k3s version
-func installerExecutorScript(installerPath string, version string) string {
+// given path for a k3s version and cluster join token. The token is set before
+// tracing is turned on, so that it is not printed. The umask is the one
+// privateInstallerArgs sets.
+func installerExecutorScript(installerPath string, version string, token string) string {
 	return fmt.Sprintf(`#!/usr/bin/env bash
+umask 077
+export K3S_TOKEN=%s
 set -x
 export INSTALL_K3S_VERSION=%s
 
-%s "$@"`, version, installerPath)
+%s "$@"`, shellQuote(token), version, installerPath)
+}
+
+// privateInstallerArgs returns the arguments with which sh runs the k3s
+// installer at the given path with a umask of 077. The installer creates the
+// file it keeps the cluster token in before it restricts the mode of the file.
+func privateInstallerArgs(installerPath string, args []string) []string {
+	return append([]string{"-c", `umask 077; exec "$0" "$@"`, installerPath}, args...)
+}
+
+// generateClusterToken returns a new random cluster join token
+func generateClusterToken() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("Unable to generate random k3s token: %w", err)
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// validateClusterToken refuses a cluster join token that the k3s installer does
+// not store as it is: it drops backslashes, and collapses or trims whitespace
+func validateClusterToken(token string) error {
+	if strings.Contains(token, `\`) || strings.Join(strings.Fields(token), " ") != token {
+		return errors.New("The k3s token contains a backslash or extra whitespace, which the k3s installer does not support. On an existing cluster, change the token on every node first, as described in the k3s scheduler documentation. Otherwise, set another one with 'dokku scheduler-k3s:set --global token'")
+	}
+	return nil
 }
 
 // lastOutputLine returns the last non-empty line of command output, trimmed
