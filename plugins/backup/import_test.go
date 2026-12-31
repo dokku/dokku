@@ -93,3 +93,24 @@ func TestPrintable(t *testing.T) {
 		t.Errorf("unexpected text %q", got)
 	}
 }
+
+// TestSkipUnrestorable verifies unsafe and uncreatable names are dropped and
+// reported while the rest are kept.
+func TestSkipUnrestorable(t *testing.T) {
+	apps := []string{"", ".", "..", "../dokku", "app/", "lost+found", "my_app", "app\x1b[8m", "node-app.example"}
+	services := []serviceRef{{"postgres", ""}, {"postgres", ".."}, {"..", "db"}, {"postgres", "a/b"}, {"postgres", "my-DB_1"}}
+
+	validApps, validServices, failures := skipUnrestorable(apps, services)
+	if len(validApps) != 1 || validApps[0] != "node-app.example" {
+		t.Errorf("unexpected apps %q", validApps)
+	}
+	if len(validServices) != 1 || validServices[0].Name != "my-DB_1" {
+		t.Errorf("unexpected services %v", validServices)
+	}
+	if len(failures) != 12 {
+		t.Errorf("expected 12 failures, got %q", failures)
+	}
+	if strings.Contains(strings.Join(failures, ""), "\x1b") {
+		t.Error("expected escape characters to be quoted")
+	}
+}

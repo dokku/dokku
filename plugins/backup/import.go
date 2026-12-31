@@ -82,6 +82,8 @@ func CommandImport(backupFile string, appNames []string, serviceSpecs []string, 
 		}
 	}
 
+	apps, services, failures := skipUnrestorable(apps, services)
+
 	plugins, err := pendingPlugins(workDir)
 	if err != nil {
 		return fmt.Errorf("unable to list the plugins recorded in the backup: %w", err)
@@ -108,8 +110,6 @@ func CommandImport(backupFile string, appNames []string, serviceSpecs []string, 
 	}
 	consent := newOverwriteConsent(force, conflicts)
 
-	var failures []string
-
 	// Install third-party plugins first, before any other restore step, so
 	// that datastore and other plugins exist before their state is restored.
 	if len(plugins) > 0 {
@@ -120,6 +120,7 @@ func CommandImport(backupFile string, appNames []string, serviceSpecs []string, 
 		}
 		if err != nil {
 			common.LogWarn(fmt.Sprintf("plugin reinstall failed: %v", err))
+			common.LogWarn("Run dokku plugin:install as root to finish installing the plugins, then import again")
 			failures = append(failures, "plugins")
 		}
 	}
@@ -209,6 +210,36 @@ func selectServices(manifest *Manifest, serviceSpecs []string) []serviceRef {
 	}
 	sort.Slice(refs, func(i, j int) bool { return refs[i].key() < refs[j].key() })
 	return refs
+}
+
+// validServiceKey matches a "type/name" service key whose parts are single path
+// components.
+var validServiceKey = regexp.MustCompile(`^[0-9A-Za-z_][0-9A-Za-z_.-]*/[0-9A-Za-z_][0-9A-Za-z_.-]*$`)
+
+// skipUnrestorable drops apps that app-create would refuse and services whose
+// name could be another path, before anything uses their names, and returns the
+// dropped names as failures. An existing app with such a name is left alone, as
+// it could be destroyed but not recreated.
+func skipUnrestorable(apps []string, services []serviceRef) ([]string, []serviceRef, []string) {
+	var validApps, failures []string
+	var validServices []serviceRef
+	for _, appName := range apps {
+		if common.IsValidAppName(appName) == nil {
+			validApps = append(validApps, appName)
+			continue
+		}
+		common.LogWarn(fmt.Sprintf("Skipping app %+q: apps with this name cannot be created", appName))
+		failures = append(failures, fmt.Sprintf("%+q", appName))
+	}
+	for _, ref := range services {
+		if validServiceKey.MatchString(ref.key()) {
+			validServices = append(validServices, ref)
+			continue
+		}
+		common.LogWarn(fmt.Sprintf("Skipping service %+q: invalid name", ref.String()))
+		failures = append(failures, fmt.Sprintf("%+q", ref.String()))
+	}
+	return validApps, validServices, failures
 }
 
 // serviceMatchesSpecs reports whether a service matches any of the requested

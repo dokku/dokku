@@ -68,27 +68,3 @@ func TestManifestValidateAcceptsCurrent(t *testing.T) {
 		t.Errorf("Validate rejected a current manifest: %v", err)
 	}
 }
-
-func TestManifestValidateRejectsUnsafeNames(t *testing.T) {
-	for _, name := range []string{"", ".", "..", "../dokku", "app/", "app\x1b[8m"} {
-		manifest := NewManifest("2026-06-18T00:00:00Z", false)
-		manifest.Apps[name] = ManifestApp{}
-		if err := manifest.Validate(); err == nil {
-			t.Errorf("Validate accepted app name %q; want error", name)
-		}
-	}
-	for _, key := range []string{"", "postgres", "postgres/", "/db", "postgres/..", "../db", "postgres/a/b"} {
-		manifest := NewManifest("2026-06-18T00:00:00Z", false)
-		manifest.Services[key] = ManifestService{}
-		if err := manifest.Validate(); err == nil {
-			t.Errorf("Validate accepted service key %q; want error", key)
-		}
-	}
-
-	manifest := NewManifest("2026-06-18T00:00:00Z", false)
-	manifest.Apps["my_app-1.example.com"] = ManifestApp{}
-	manifest.Services["postgres/my-DB_1"] = ManifestService{}
-	if err := manifest.Validate(); err != nil {
-		t.Errorf("Validate refused valid names: %v", err)
-	}
-}

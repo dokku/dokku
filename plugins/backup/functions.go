@@ -215,7 +215,7 @@ func appExists(appName string) bool {
 func serviceExists(ref serviceRef) (bool, error) {
 	refs, err := listServicesOfType(ref.Type)
 	if err != nil {
-		return false, fmt.Errorf("unable to check whether service %s exists: %w", ref, err)
+		return false, fmt.Errorf("unable to check whether service %s exists, as a plugin failed to list its services; if a plugin was not fully installed, run dokku plugin:install as root and import again: %w", ref, err)
 	}
 	for _, existing := range refs {
 		if existing.Name == ref.Name {

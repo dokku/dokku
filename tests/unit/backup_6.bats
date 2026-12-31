@@ -120,6 +120,7 @@ teardown() {
     run sudo -u dokku -H git -C "/var/lib/dokku/plugins/available/$name" rev-parse HEAD
     echo "output: $output"
     assert_output "$pinned"
+    [[ -f "/var/lib/dokku/plugins/available/$name/plugin.toml" ]]
   done
 }
 
@@ -205,6 +206,7 @@ teardown() {
     run sudo -u dokku -H git -C "/var/lib/dokku/plugins/available/$name" rev-parse HEAD
     echo "output: $output"
     assert_output "$pinned"
+    [[ -f "/var/lib/dokku/plugins/available/$name/plugin.toml" ]]
   done
 }
 
@@ -241,15 +243,53 @@ teardown() {
   assert_output_contains "backup import completed with errors for: fake:reinstall-check"
 }
 
-@test "(backup:import) refuses app names that could name another path" {
-  REINSTALL_MANIFEST='{"schema_version":1,"backup_version":"dokku-backup/1","apps":{"":{}}}' create_plugin_archive "$REINSTALL_PLUGIN"
+@test "(backup:import) skips apps that cannot be created and restores the rest" {
+  local app="/home/dokku/reinstall_check"
+  sudo -u dokku mkdir -p "$app"
+  sudo -u dokku touch "$app/kept"
+  REINSTALL_MANIFEST='{"schema_version":1,"backup_version":"dokku-backup/1","apps":{"":{},"lost+found":{},"reinstall_check":{},"reinstall-check-app":{}}}' create_plugin_archive "$REINSTALL_PLUGIN"
 
   run /bin/bash -c "dokku backup:import --force $REINSTALL_ARCHIVE 2>&1"
   echo "output: $output"
   echo "status: $status"
   assert_failure
-  assert_output_contains 'backup has an invalid app name: ""'
-  [[ -d /home/dokku ]]
+  assert_output_contains 'backup import completed with errors for: "", "lost+found", "reinstall_check"'
+  [[ -f "$app/kept" ]]
+  [[ -d /home/dokku/reinstall-check-app ]]
+}
+
+@test "(backup:import) stops and cleans up when interrupted" {
+  local hook="/var/lib/dokku/plugins/available/$REINSTALL_PLUGIN-1" import_pid
+  sudo -u dokku cp -r /tmp/reinstall-check-src "$hook"
+  sudo -u dokku tee "$hook/pre-backup-import" >/dev/null <<'EOF'
+#!/usr/bin/env bash
+touch /tmp/reinstall-check-started
+for _ in {1..200}; do
+  [[ -f /tmp/reinstall-check-release ]] && exit 0
+  sleep 0.1
+done
+EOF
+  sudo -u dokku chmod +x "$hook/pre-backup-import"
+  sudo -u dokku ln -s "$hook" "/var/lib/dokku/plugins/enabled/$REINSTALL_PLUGIN-1"
+  REINSTALL_MANIFEST='{"schema_version":1,"backup_version":"dokku-backup/1","apps":{"reinstall-check-app":{}}}' create_plugin_archive "$REINSTALL_PLUGIN"
+
+  dokku backup:import --force "$REINSTALL_ARCHIVE" >/tmp/reinstall-check.log 2>&1 3>&- &
+  import_pid=$!
+  timeout 30 bash -c 'until [[ -f /tmp/reinstall-check-started ]]; do sleep 0.1; done'
+  pkill -TERM -f "backup/subcommands/import"
+  touch /tmp/reinstall-check-release
+
+  status=0
+  wait "$import_pid" || status=$?
+  echo "status: $status"
+  assert_failure
+  run cat /tmp/reinstall-check.log
+  echo "output: $output"
+  assert_output_contains "import interrupted"
+  [[ ! -d /home/dokku/reinstall-check-app ]]
+  run compgen -G "/tmp/.dokku-backup-import-*"
+  echo "output: $output"
+  assert_failure
 }
 
 @test "(plugin:install) --committish does not change a plugin that is already enabled" {
@@ -322,6 +362,8 @@ cleanup_reinstall_check() {
     rm -rf "/var/lib/dokku/plugins/enabled/$name" "/var/lib/dokku/plugins/available/$name"
   done
   rm -rf "$REINSTALL_SERVICE"
+  rm -rf /home/dokku/reinstall_check /tmp/reinstall-check.log /tmp/reinstall-check-started /tmp/reinstall-check-release
+  [[ ! -d /home/dokku/reinstall-check-app ]] || dokku --force apps:destroy reinstall-check-app
   rm -rf "$REINSTALL_OUTSIDE" /tmp/reinstall-check-src /tmp/reinstall-check-archive
   rm -rf "$REINSTALL_REPO" "$REINSTALL_ARCHIVE"
 }
