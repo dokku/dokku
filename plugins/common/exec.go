@@ -106,10 +106,15 @@ func CallExecCommandWithContext(ctx context.Context, input ExecCommandInput) (Ex
 		syscall.SIGINT,
 		syscall.SIGQUIT,
 		syscall.SIGTERM)
+	defer signal.Stop(signals)
 	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	go func() {
-		<-signals
-		cancel()
+		select {
+		case <-signals:
+			cancel()
+		case <-ctx.Done():
+		}
 	}()
 
 	// hack: colors do not work natively with io.MultiWriter
