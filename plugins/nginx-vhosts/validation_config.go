@@ -268,7 +268,7 @@ func writeValidationDirectives(output *strings.Builder, directives crossplane.Di
 	for _, directive := range directives {
 		output.WriteString(margin)
 
-		if strings.HasSuffix(directive.Directive, "_by_lua_block") {
+		if strings.HasSuffix(directive.Directive, "_by_lua_block") && directive.Block == nil && len(directive.Args) > 0 {
 			output.WriteString(lua.Build(directive))
 			output.WriteString("\n")
 			continue

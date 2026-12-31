@@ -154,6 +154,25 @@ func TestWriteValidationConfigKeepsLuaBlocks(t *testing.T) {
 	}
 }
 
+func TestWriteValidationConfigKeepsUnknownLuaBlocks(t *testing.T) {
+	output, _ := buildValidationConfig(t, `server {
+  listen 80;
+  location / {
+    proxy_ssl_verify_by_lua_block {
+    }
+  }
+}
+`)
+
+	if !strings.Contains(output, "proxy_ssl_verify_by_lua_block {\n") {
+		t.Errorf("expected a lua block directive crossplane does not know to keep its block:\n%s", output)
+	}
+
+	if strings.Count(output, "{") != strings.Count(output, "}") {
+		t.Errorf("expected balanced braces in output:\n%s", output)
+	}
+}
+
 func TestValidationListenAddress(t *testing.T) {
 	cases := map[string]string{
 		"80":                 "60080",
