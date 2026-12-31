@@ -156,7 +156,7 @@ EOF
   assert_success
 }
 
-@test "(cron:set) --global mailfrom and mailto must be a single line" {
+@test "(cron:set) --global mailfrom and mailto must be valid" {
   echo "echo '@daily;/bin/true'" >/var/lib/dokku/plugins/enabled/cron-entries/cron-entries
   chmod +x /var/lib/dokku/plugins/enabled/cron-entries/cron-entries
 
@@ -171,6 +171,12 @@ EOF
     echo "status: $status"
     assert_failure
     assert_output_contains "Invalid $property value, must be a single line without tabs or other control characters"
+
+    run dokku cron:set --global "$property" "ops@example.com, dev@example.com"
+    echo "output: $output"
+    echo "status: $status"
+    assert_failure
+    assert_output_contains "Invalid $property value, must start with a letter or digit"
 
     run /bin/bash -c "grep -cxF '${property^^}=ops@example.com' /var/spool/cron/crontabs/dokku"
     echo "output: $output"
