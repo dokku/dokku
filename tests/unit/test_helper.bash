@@ -1035,7 +1035,7 @@ run_concurrently() {
 stop_retire_timer() {
   declare desc="stops the dokku-retire timer and waits for an in-flight ps:retire so only the test runs ps:retire"
   local retire_lock="/var/lib/dokku/data/ps/retire"
-  if systemctl is-active --quiet dokku-retire.timer 2>/dev/null; then
+  if systemctl is-active --quiet dokku-retire.timer 2>/dev/null || systemctl is-failed --quiet dokku-retire.timer 2>/dev/null; then
     systemctl stop dokku-retire.timer
     RETIRE_TIMER_STOPPED=true
   fi
@@ -1046,8 +1046,9 @@ stop_retire_timer() {
 }
 
 start_retire_timer() {
-  declare desc="starts the dokku-retire timer if stop_retire_timer stopped it"
+  declare desc="starts the dokku-retire timer if stop_retire_timer stopped it, resetting the start limit of systemd that short tests would reach"
   if [[ "$RETIRE_TIMER_STOPPED" == "true" ]]; then
+    systemctl reset-failed dokku-retire.timer || true
     systemctl start dokku-retire.timer
   fi
 }
