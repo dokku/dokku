@@ -11,6 +11,8 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	v1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 )
 
 func setupChartMigrationTest(t *testing.T) {
@@ -339,4 +341,99 @@ func TestFailedRunContainerError(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestParseSchedulerEnterArgs(t *testing.T) {
+	RegisterTestingT(t)
+
+	tests := []struct {
+		name        string
+		args        []string
+		lenAtDash   int
+		podName     string
+		processType string
+		command     []string
+	}{
+		{"process type and command", []string{"k3s", "app", "web", "ls"}, 3, "", "web", []string{"ls"}},
+		{"process type only", []string{"k3s", "app", "web"}, 3, "", "web", []string{}},
+		{"app only", []string{"k3s", "app"}, 2, "", "", []string{}},
+		{"command without a process type", []string{"k3s", "app", "ls", "-la"}, 2, "", "", []string{"ls", "-la"}},
+		{"command for a pod", []string{"k3s", "app", "ls", "-la"}, 2, "pod-1", "", []string{"ls", "-la"}},
+		{"process type and command without a dash", []string{"k3s", "app", "web", "ls"}, -1, "", "web", []string{"ls"}},
+		{"command for a pod without a dash", []string{"k3s", "app", "web", "ls"}, -1, "pod-1", "", []string{"web", "ls"}},
+	}
+
+	for _, tt := range tests {
+		processType, command := ParseSchedulerEnterArgs(tt.args, tt.lenAtDash, tt.podName)
+		Expect(processType).To(Equal(tt.processType), tt.name)
+		Expect(command).To(Equal(tt.command), tt.name)
+	}
+}
+
+func TestSelectEnterPod(t *testing.T) {
+	RegisterTestingT(t)
+
+	pods := []corev1.Pod{
+		{ObjectMeta: metav1.ObjectMeta{Name: "web-a"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "web-b"}},
+	}
+
+	tests := []struct {
+		podName      string
+		processIndex int
+		expected     string
+		err          string
+	}{
+		{"", 1, "web-a", ""},
+		{"", 2, "web-b", ""},
+		{"", 0, "", "Process index 0 out of range for app my-app"},
+		{"", -1, "", "Process index -1 out of range for app my-app"},
+		{"", 3, "", "Process index 3 out of range for app my-app"},
+		{"web-b", 1, "web-b", ""},
+		{"web", 1, "", "Pod web not found for app my-app"},
+	}
+
+	for _, tt := range tests {
+		pod, err := selectEnterPod(pods, tt.podName, tt.processIndex, "my-app")
+		if tt.err != "" {
+			Expect(err).To(MatchError(tt.err))
+			continue
+		}
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(pod.Name).To(Equal(tt.expected))
+	}
+}
+
+func TestProcessPods(t *testing.T) {
+	RegisterTestingT(t)
+
+	newPod := func(name string, processType string, ownerKind string) corev1.Pod {
+		return corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+			Name:            name,
+			Labels:          map[string]string{"app.kubernetes.io/name": processType},
+			OwnerReferences: []metav1.OwnerReference{{Kind: ownerKind, Name: name, Controller: ptr.To(true)}},
+		}}
+	}
+	podNames := func(pods []corev1.Pod) []string {
+		names := []string{}
+		for _, pod := range pods {
+			names = append(names, pod.Name)
+		}
+		return names
+	}
+
+	Expect(podNames(processPods([]corev1.Pod{
+		newPod("cron-1", "cron", "Job"),
+		newPod("run-1", "run", "Job"),
+		newPod("web-1", "web", "ReplicaSet"),
+		newPod("worker-1", "worker", "ReplicaSet"),
+	}))).To(Equal([]string{"web-1", "worker-1"}))
+
+	Expect(podNames(processPods([]corev1.Pod{
+		newPod("cron-process", "cron", "ReplicaSet"),
+		newPod("cron-task", "cron", "Job"),
+	}))).To(Equal([]string{"cron-process"}))
+
+	Expect(processPods([]corev1.Pod{newPod("cron-task", "cron", "Job")})).To(BeEmpty())
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/ryanuber/columnize"
 	corev1 "k8s.io/api/core/v1"
 	v1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/kubectl/pkg/util/term"
 	"k8s.io/kubernetes/pkg/client/conditions"
 )
@@ -731,6 +732,61 @@ func TriggerSchedulerUsesHostCron(scheduler string) error {
 	return nil
 }
 
+// ParseSchedulerEnterArgs splits the arguments of the scheduler-enter trigger into a
+// process type and a command. The arguments start with the scheduler and the app, and
+// lenAtDash is the number of arguments before a `--`, or -1 if there was none.
+func ParseSchedulerEnterArgs(args []string, lenAtDash int, podName string) (processType string, command []string) {
+	if len(args) <= 2 {
+		return "", []string{}
+	}
+
+	hasProcessType := lenAtDash > 2
+	if lenAtDash < 0 {
+		hasProcessType = podName == ""
+	}
+
+	if hasProcessType {
+		return args[2], args[3:]
+	}
+
+	return "", args[2:]
+}
+
+// processPods returns the pods that belong to a process of an app, leaving out the
+// pods of cron tasks and one-off runs, which are the only ones controlled by a Job
+func processPods(pods []corev1.Pod) []corev1.Pod {
+	out := []corev1.Pod{}
+	for _, pod := range pods {
+		if owner := metav1.GetControllerOf(&pod); owner != nil && owner.Kind == "Job" {
+			continue
+		}
+
+		out = append(out, pod)
+	}
+
+	return out
+}
+
+// selectEnterPod returns the pod with the given name, or the one at the given index,
+// which starts at 1, if no name is given
+func selectEnterPod(pods []corev1.Pod, podName string, processIndex int, appName string) (corev1.Pod, error) {
+	if podName != "" {
+		for _, pod := range pods {
+			if pod.Name == podName {
+				return pod, nil
+			}
+		}
+
+		return corev1.Pod{}, fmt.Errorf("Pod %s not found for app %s", podName, appName)
+	}
+
+	if processIndex < 1 || processIndex > len(pods) {
+		return corev1.Pod{}, fmt.Errorf("Process index %d out of range for app %s", processIndex, appName)
+	}
+
+	return pods[processIndex-1], nil
+}
+
 // TriggerSchedulerEnter enters a container for a given application
 func TriggerSchedulerEnter(scheduler string, appName string, processType string, podName string, args []string) error {
 	if scheduler != "k3s" {
@@ -780,25 +836,17 @@ func TriggerSchedulerEnter(scheduler string, appName string, processType string,
 		return fmt.Errorf("Error listing pods: %w", err)
 	}
 
+	if processType == "" && podName == "" {
+		pods = processPods(pods)
+	}
+
 	if len(pods) == 0 {
 		return fmt.Errorf("No pods found for app %s", appName)
 	}
 
-	processIndex--
-	if processIndex > len(pods) {
-		return fmt.Errorf("Process index %d out of range for app %s", processIndex, appName)
-	}
-
-	var selectedPod corev1.Pod
-	if podName != "" {
-		for _, pod := range pods {
-			if pod.Name == podName {
-				selectedPod = pod
-				break
-			}
-		}
-	} else {
-		selectedPod = pods[processIndex]
+	selectedPod, err := selectEnterPod(pods, podName, processIndex, appName)
+	if err != nil {
+		return err
 	}
 
 	command := args

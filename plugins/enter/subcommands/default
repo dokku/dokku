@@ -17,29 +17,30 @@ cmd-enter-default() {
   while [[ $# -gt 0 ]]; do
     case $1 in
       --container-id=*)
-        local arg=$(printf "%s" "$1" | sed -E 's/(^--container-id=)//g')
-        CONTAINER_ID="$arg"
+        CONTAINER_ID="${1#*=}"
+        [[ -z "$CONTAINER_ID" ]] && dokku_log_fail "expected --container-id to have an argument"
         shift
         ;;
       --container-id)
-        if [[ ! $2 ]]; then
-          dokku_log_warn "expected $1 to have an argument"
-          break
-        fi
+        fn-require-flag-value "$1" "$(($# - 1))"
+        [[ -z "$2" ]] && dokku_log_fail "expected $1 to have an argument"
         CONTAINER_ID="$2"
         shift 2
         ;;
-      *)
-        CONTAINER_TYPE="$1"
+      --)
         shift
+        break
+        ;;
+      *)
+        if [[ -z "$CONTAINER_ID" ]]; then
+          CONTAINER_TYPE="$1"
+          shift
+          [[ "$1" == "--" ]] && shift
+        fi
         break
         ;;
     esac
   done
-
-  if [[ "$1" == "--" ]]; then
-    shift
-  fi
 
   local DOKKU_SCHEDULER=$(get_app_scheduler "$APP")
   if [[ -n "$CONTAINER_TYPE" ]]; then
