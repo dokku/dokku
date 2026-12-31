@@ -106,8 +106,8 @@ set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 
 ### `app-json-get-content`
 
-- Description: Outputs the contents of the app-json file, if any
-- Invoked by: Deployment checks
+- Description: Outputs the contents of the app's deployed `app.json` file as JSON, or `{}` if there is none
+- Invoked by: Deployment checks, `dokku resource:limit`, `dokku resource:limit-clear`, `dokku resource:reserve`, `dokku resource:reserve-clear`
 - Arguments: `$APP`
 - Example:
 

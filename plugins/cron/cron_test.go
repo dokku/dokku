@@ -3,7 +3,20 @@ package cron
 import (
 	"strings"
 	"testing"
+
+	appjson "github.com/dokku/dokku/plugins/app-json"
+	base36 "github.com/multiformats/go-base36"
 )
+
+func TestGenerateCommandIDKeepsItsFormat(t *testing.T) {
+	for _, command := range []string{"node index.js", "npm run send-email", "echo a===b", "echo ünï ✓", strings.Repeat("x", 300)} {
+		got := GenerateCommandID("node-js-app", appjson.CronTask{Command: command, Schedule: "0 0 * * *"})
+		want := base36.EncodeToStringLc([]byte("node-js-app===" + command + "===0 0 * * *"))
+		if got != want {
+			t.Errorf("GenerateCommandID(%q) = %q, want %q", command, got, want)
+		}
+	}
+}
 
 func TestDokkuRunCommandAppTaskDispatchesViaCronRun(t *testing.T) {
 	task := CronTask{

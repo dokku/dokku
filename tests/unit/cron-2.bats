@@ -327,6 +327,27 @@ teardown() {
   assert_output_contains "dokku cron:run $TEST_APP $first_id"
   assert_output_contains "dokku cron:run $TEST_APP $second_id"
 
+  run /bin/bash -c "dokku resource:limit --memory 100 --process-type $first_id $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku resource:report $TEST_APP --resource-$first_id.limit.memory"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "100"
+
+  run /bin/bash -c "dokku resource:limit-clear --process-type $first_id $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku resource:report $TEST_APP --resource-$first_id.limit.memory"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
   run /bin/bash -c "dokku cron:report $TEST_APP --cron-maintenance-$first_id"
   echo "output: $output"
   echo "status: $status"
