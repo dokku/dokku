@@ -1,13 +1,12 @@
 package openrestyvhosts
 
 import (
-	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 
 	"github.com/dokku/dokku/plugins/common"
-	crossplane "github.com/nginxinc/nginx-go-crossplane"
+	nginxconfig "github.com/dokku/nginx-config-parser"
 )
 
 // includeLogDir is the directory inside the openresty container that include files may write logs to
@@ -31,54 +30,29 @@ type includeCheck struct {
 	unsafeCaptures bool
 }
 
-// CheckIncludeFile parses an app-supplied openresty include file and returns an error if it cannot be parsed or uses a directive that is not allowed
+// CheckIncludeFile parses an app-supplied openresty include file the way nginx reads it and returns an error if it cannot be parsed or uses a directive that is not allowed
 func CheckIncludeFile(path string, allowScripting bool) error {
-	payload, err := crossplane.Parse(path, &crossplane.ParseOptions{
-		SingleFile:                true,
-		StopParsingOnError:        true,
-		SkipDirectiveContextCheck: true,
-		SkipDirectiveArgsCheck:    true,
-		ParseComments:             false,
-		LexOptions: crossplane.LexOptions{
-			Lexers: []crossplane.RegisterLexer{(&crossplane.Lua{}).RegisterLexer()},
-		},
-	})
+	statements, err := nginxconfig.ParseFile(path)
 	if err != nil {
 		return fmt.Errorf("unable to parse %s: %w", path, err)
 	}
 
-	if payload.Status != "ok" || len(payload.Errors) > 0 {
-		var errs []error
-		for _, perr := range payload.Errors {
-			errs = append(errs, perr.Error)
-		}
-		return fmt.Errorf("unable to parse %s: %w", path, errors.Join(errs...))
-	}
-
 	check := includeCheck{path: path, allowScripting: allowScripting}
-	for _, config := range payload.Config {
-		if hasUnsafeCaptures(config.Parsed) {
-			check.unsafeCaptures = true
-		}
+	if hasUnsafeCaptures(statements) {
+		check.unsafeCaptures = true
 	}
 
-	for _, config := range payload.Config {
-		if err := check.checkDirectives(config.Parsed, ""); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return check.checkDirectives(statements, "")
 }
 
 // checkDirectives checks a list of directives and their blocks
-func (c includeCheck) checkDirectives(directives crossplane.Directives, parent string) error {
-	for _, directive := range directives {
-		if err := c.checkDirective(directive, parent); err != nil {
-			return fmt.Errorf("%s:%d: %w", c.path, directive.Line, err)
+func (c includeCheck) checkDirectives(statements []*nginxconfig.Statement, parent string) error {
+	for _, statement := range statements {
+		if err := c.checkDirective(statement, parent); err != nil {
+			return fmt.Errorf("%s:%d: %w", c.path, statement.Line, err)
 		}
 
-		if err := c.checkDirectives(directive.Block, directive.Directive); err != nil {
+		if err := c.checkDirectives(statement.Block, statement.Name()); err != nil {
 			return err
 		}
 	}
@@ -87,9 +61,10 @@ func (c includeCheck) checkDirectives(directives crossplane.Directives, parent s
 }
 
 // checkDirective checks a single directive
-func (c includeCheck) checkDirective(directive *crossplane.Directive, parent string) error {
-	name := directive.Directive
-	if directive.IsMapBlockParameter {
+func (c includeCheck) checkDirective(statement *nginxconfig.Statement, parent string) error {
+	name := statement.Name()
+	args := statement.Args()
+	if nginxconfig.IsValueBlock(parent) && name != "include" {
 		return nil
 	}
 
@@ -97,7 +72,7 @@ func (c includeCheck) checkDirective(directive *crossplane.Directive, parent str
 		return fmt.Errorf("directive %q is not allowed in include files", name)
 	}
 
-	if !c.allowScripting && common.IsScriptingNginxDirective(name) {
+	if !c.allowScripting && (common.IsScriptingNginxDirective(name) || statement.IsLuaBlock) {
 		return fmt.Errorf("directive %q is not allowed in include files unless allow-scripting is enabled", name)
 	}
 
@@ -106,21 +81,21 @@ func (c includeCheck) checkDirective(directive *crossplane.Directive, parent str
 	}
 
 	if common.NginxServeDirectives[name] {
-		if len(directive.Args) > 0 && directive.Args[0] == "off" {
+		if len(args) > 0 && args[0] == "off" {
 			return nil
 		}
 		return fmt.Errorf("directive %q is not allowed in include files", name)
 	}
 
-	if common.NginxDirectiveTargetsUnixSocket(name, directive.Args, parent) {
+	if common.NginxDirectiveTargetsUnixSocket(name, args, parent) {
 		return fmt.Errorf("directive %q may not use a unix socket", name)
 	}
 
-	if common.NginxLogDirectives[name] && len(directive.Args) > 0 {
-		return checkIncludeLogPath(name, directive.Args[0])
+	if common.NginxLogDirectives[name] && len(args) > 0 {
+		return checkIncludeLogPath(name, args[0])
 	}
 
-	for _, arg := range common.NginxUriArgs(name, directive.Args) {
+	for _, arg := range common.NginxUriArgs(name, args) {
 		if err := common.CheckNginxUriVariables(name, arg, c.unsafeCaptures); err != nil {
 			return err
 		}
@@ -148,9 +123,9 @@ func checkIncludeLogPath(name string, value string) error {
 }
 
 // hasUnsafeCaptures returns whether an if condition sets regex captures from a variable that may hold parent path segments
-func hasUnsafeCaptures(directives crossplane.Directives) bool {
-	for _, directive := range directives {
-		if common.NginxIfSetsUnsafeCaptures(directive.Directive, directive.Args) || hasUnsafeCaptures(directive.Block) {
+func hasUnsafeCaptures(statements []*nginxconfig.Statement) bool {
+	for _, statement := range statements {
+		if common.NginxIfSetsUnsafeCaptures(statement.Name(), statement.Args()) || hasUnsafeCaptures(statement.Block) {
 			return true
 		}
 	}

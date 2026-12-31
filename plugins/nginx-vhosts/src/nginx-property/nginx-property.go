@@ -90,6 +90,8 @@ func appValue(appName string, property string) string {
 		value = nginx_vhosts.AppNginxConfSigilPath(appName)
 	case "nginx-service-command":
 		value = nginx_vhosts.AppNginxServiceCommand(appName)
+	case "validation-image":
+		value = nginx_vhosts.AppValidationImage(appName)
 	case "proxy-buffer-size":
 		value = nginx_vhosts.AppProxyBufferSize(appName)
 	case "proxy-buffering":
@@ -174,6 +176,8 @@ func computedValue(appName string, property string) string {
 		value = nginx_vhosts.ComputedNginxConfSigilPath(appName)
 	case "nginx-service-command":
 		value = nginx_vhosts.ComputedNginxServiceCommand(appName)
+	case "validation-image":
+		value = nginx_vhosts.ComputedValidationImage(appName)
 	case "proxy-buffer-size":
 		value = nginx_vhosts.ComputedProxyBufferSize(appName)
 	case "proxy-buffering":
@@ -258,6 +262,8 @@ func globalValue(appName string, property string) string {
 		value = nginx_vhosts.GlobalNginxConfSigilPath()
 	case "nginx-service-command":
 		value = nginx_vhosts.GlobalNginxServiceCommand()
+	case "validation-image":
+		value = nginx_vhosts.GlobalValidationImage()
 	case "proxy-buffer-size":
 		value = nginx_vhosts.GlobalProxyBufferSize()
 	case "proxy-buffering":

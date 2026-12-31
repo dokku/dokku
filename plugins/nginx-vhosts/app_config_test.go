@@ -201,6 +201,11 @@ func TestCheckAppConfigRejected(t *testing.T) {
 		"proxy to unix socket":             "server { location / { proxy_pass http://unix:/var/run/docker.sock:/; } }",
 		"fastcgi to unix socket":           "server { location / { fastcgi_pass unix:/run/php/php-fpm.sock; } }",
 		"upstream unix socket":             "upstream app { server unix:/var/run/docker.sock; }",
+		"log after a dollar brace":         "server { default_type ${;error_log /etc/cron.d/x; }",
+		"log after a brace in a word":      "server { default_type a}; access_log /etc/cron.d/x; }",
+		"capture with spaced parens":       "server { if ( $args ~ p=(.*) ) { set $x 1; } root " + tp.mountDir + "/$1; }",
+		"scripting directive quoted":       "server { location / { \"content_by_lua_block\" { ngx.say(1) } } }",
+		"glob include with a class":        "server { include " + tp.confD + "/[a].conf; }",
 	}
 
 	for name, config := range configs {

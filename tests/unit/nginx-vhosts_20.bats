@@ -20,6 +20,8 @@ teardown() {
   rm -rf "$NGINX_CHECK_DIR" "$NGINX_CHECK_TARGET"
   rm -f "$NGINX_CHECK_BROKEN_CONF"
   rm -f "/var/log/nginx/$TEST_APP-unprivileged-access.log" "/var/log/nginx/$TEST_APP-unprivileged-error.log"
+  rm -rf "/var/cache/nginx/$TEST_APP-unprivileged"
+  dokku nginx:set --global validation-image >/dev/null 2>&1 || true
   destroy_app
   global_teardown
 }
@@ -57,6 +59,53 @@ teardown() {
   assert_success
 }
 
+@test "(nginx-vhosts:validate-config) checks an app config without creating its log, cache or temp paths on the host" {
+  app_log_config "$DOKKU_ROOT/$TEST_APP/nginx.conf"
+  chown dokku:dokku "$DOKKU_ROOT/$TEST_APP/nginx.conf"
+
+  run /bin/bash -c "dokku nginx:validate-config $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "ls -d /var/log/nginx/$TEST_APP-unprivileged-access.log /var/log/nginx/$TEST_APP-unprivileged-error.log /var/cache/nginx/$TEST_APP-unprivileged 2>/dev/null | wc -l"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "0"
+
+  run /bin/bash -c "find $DOKKU_ROOT -maxdepth 1 -name '.nginx-validate-*' | wc -l"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "0"
+}
+
+@test "(nginx-vhosts:validate-config) runs the check in the validation-image override" {
+  app_log_config "$DOKKU_ROOT/$TEST_APP/nginx.conf"
+  chown dokku:dokku "$DOKKU_ROOT/$TEST_APP/nginx.conf"
+
+  run /bin/bash -c "dokku nginx:set --global validation-image busybox:latest"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku nginx:validate-config $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "dokku nginx:set --global validation-image"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku nginx:validate-config $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+}
+
 temp_path_config() {
   declare desc="writes an nginx main config whose client body temp path is the check target"
   declare CONFIG_PATH="$1"
@@ -73,11 +122,13 @@ EOC
 }
 
 app_log_config() {
-  declare desc="writes an app nginx config that listens on port 80 and logs to the nginx log directory"
+  declare desc="writes an app nginx config that listens on port 80, logs to the nginx log directory and caches in the nginx cache directory"
   declare CONFIG_PATH="$1"
   cat >"$CONFIG_PATH" <<EOC
+proxy_cache_path /var/cache/nginx/$TEST_APP-unprivileged keys_zone=$TEST_APP-unprivileged:1m;
 server {
   listen 80;
+  listen [::]:80;
   server_name $TEST_APP.dokku-unprivileged.test;
   access_log /var/log/nginx/$TEST_APP-unprivileged-access.log;
   error_log /var/log/nginx/$TEST_APP-unprivileged-error.log;

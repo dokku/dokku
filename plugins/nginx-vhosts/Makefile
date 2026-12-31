@@ -1,5 +1,5 @@
 TRIGGERS = triggers/backup-app-export triggers/backup-app-import triggers/backup-global-export triggers/backup-global-import triggers/report
-BUILD = app-config-check validation-config pagesize nginx-property report-subcommand triggers
+BUILD = app-config-check pagesize nginx-property report-subcommand triggers
 PLUGIN_NAME = nginx-vhosts
 
 clean-report-subcommand:
@@ -14,12 +14,6 @@ clean-app-config-check:
 
 app-config-check: clean-app-config-check **/**/app-config-check.go
 	GOARCH=$(GOARCH) go build -ldflags="-s -w" $(GO_ARGS) -o app-config-check src/app-config-check/app-config-check.go
-
-clean-validation-config:
-	rm -rf validation-config
-
-validation-config: clean-validation-config **/**/validation-config.go
-	GOARCH=$(GOARCH) go build -ldflags="-s -w" $(GO_ARGS) -o validation-config src/validation-config/validation-config.go
 
 clean-pagesize:
 	rm -rf pagesize

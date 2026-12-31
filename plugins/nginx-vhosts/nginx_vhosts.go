@@ -430,6 +430,20 @@ func GlobalNginxServiceCommand() string {
 	return common.PropertyGet("nginx", "--global", "nginx-service-command")
 }
 
+func AppValidationImage(appName string) string {
+	return common.PropertyGet("nginx", appName, "validation-image")
+}
+
+// ComputedValidationImage returns the image nginx config checks run in, which is only
+// read from the global scope
+func ComputedValidationImage(appName string) string {
+	return GlobalValidationImage()
+}
+
+func GlobalValidationImage() string {
+	return common.PropertyGet("nginx", "--global", "validation-image")
+}
+
 func AppKeepaliveTimeout(appName string) string {
 	return common.PropertyGet("nginx", appName, "keepalive-timeout")
 }

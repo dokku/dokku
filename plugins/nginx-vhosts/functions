@@ -553,7 +553,7 @@ fn-nginx-vhosts-pre-validate-custom-template() {
   plugn trigger ports-configure "$APP" >/dev/null
 
   local TMP_WORK_DIR
-  TMP_WORK_DIR="$(mktemp -d "/tmp/dokku-${DOKKU_PID}-pre-validate-nginx.XXXXXX")"
+  TMP_WORK_DIR="$(fn-nginx-vhosts-validation-work-dir "pre-validate")"
   trap "rm -rf '$TMP_WORK_DIR' >/dev/null" RETURN INT TERM EXIT
 
   local TMP_RENDERED="$TMP_WORK_DIR/nginx.conf"
@@ -580,7 +580,7 @@ fn-nginx-vhosts-pre-validate-custom-template() {
   fn-nginx-vhosts-render-validate-wrapper "$APP" "$TMP_RENDERED" "$TMP_WRAPPER"
 
   local TEST_OUTPUT
-  if ! TEST_OUTPUT="$(fn-nginx-vhosts-test-validate-config "$TMP_WRAPPER" "$TMP_WORK_DIR" 2>&1)"; then
+  if ! TEST_OUTPUT="$(fn-nginx-vhosts-test-validate-config "$APP" "$TMP_WRAPPER" "$TMP_WORK_DIR" 2>&1)"; then
     dokku_log_warn "Failed to validate custom nginx.conf.sigil. Rendered output below..."
     cat "$TMP_RENDERED"
     echo "$TEST_OUTPUT"

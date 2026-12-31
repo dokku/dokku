@@ -11,7 +11,19 @@ A custom `nginx.conf.sigil` is pre-validated at the start of every deploy, immed
 
 Pre-validation is skipped when the proxy type is not `nginx` or when `disable-custom-config` is set to `true` for the app.
 
-Dokku runs `nginx -t` as the `dokku` user, without `sudo`, on a copy of the wrapper config with every included file inlined. The copy replaces the host paths that nginx opens or creates while testing: `access_log` files and every `error_log` become `/dev/null`, and a top-level `error_log /dev/null` is added, the directories of `proxy_cache_path`, `client_body_temp_path` and the other cache and temp path directives move into a temporary directory, `listen` ports below 1024 move up by 60000 (or a smaller multiple of 1000 when that would land on a port the config already uses), and the `user` and `pid` directives are removed. The test therefore creates no log files and changes the owner of no directory, and the path rules below decide which log, cache and temp paths an app template may use. Files the config loads, such as certificates and included files, must be readable by the `dokku` user.
+Dokku runs `nginx -t` as the `dokku` user, without `sudo`, in a throwaway container with a read-only filesystem. The container sees the wrapper config, the app's directory under `/home/dokku/<app>` (which holds its `nginx.conf.d` includes and certificates), `/etc/ssl` and `/etc/letsencrypt`, all read-only, and keeps the nginx log, cache, temp and pid directories in memory, so the test creates no log files and changes the owner of no directory on the host. Files the config loads from anywhere else are not visible to the check and make it fail. The path rules below still decide which log, cache and temp paths an app template may use when the config is loaded by the real nginx.
+
+By default the container runs the host's own nginx, from the host's `/usr` and nginx config directory mounted read-only, in an image of the host's Ubuntu or Debian release (for example `ubuntu:24.04`, read from `/etc/os-release`), which is pulled the first time a check runs. When Dokku itself runs in the `dokku/dokku` image, the check runs in the `dokku/dokku` image of the same version, with the nginx and nginx config that image ships. To use another image, set the global `validation-image` property. Nothing from the host's `/usr` is mounted into it, and it must provide `nginx` on its `PATH` along with any modules the app config uses:
+
+```shell
+dokku nginx:set --global validation-image registry.example.com/team/nginx:1.27
+```
+
+Unset it to return to the default:
+
+```shell
+dokku nginx:set --global validation-image
+```
 
 ### Paths in app templates
 

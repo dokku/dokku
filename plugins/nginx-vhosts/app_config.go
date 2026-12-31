@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/dokku/dokku/plugins/common"
-	crossplane "github.com/nginxinc/nginx-go-crossplane"
+	nginxconfig "github.com/dokku/nginx-config-parser"
 )
 
 // maxIncludeDepth is the deepest chain of included files that is followed
@@ -122,56 +122,32 @@ func (p appConfigPolicy) check(configPath string) error {
 	return p.checkFile(configPath, map[string]bool{}, 0)
 }
 
-// checkFile parses a single config file and checks its directives, following includes
+// checkFile parses a single config file the way nginx reads it and checks its directives, following includes
 func (p appConfigPolicy) checkFile(configPath string, seen map[string]bool, depth int) error {
 	if depth > maxIncludeDepth {
 		return fmt.Errorf("%s: too many nested includes", configPath)
 	}
 
-	payload, err := crossplane.Parse(configPath, &crossplane.ParseOptions{
-		SingleFile:                true,
-		StopParsingOnError:        true,
-		SkipDirectiveContextCheck: true,
-		SkipDirectiveArgsCheck:    true,
-		LexOptions: crossplane.LexOptions{
-			Lexers: []crossplane.RegisterLexer{(&crossplane.Lua{}).RegisterLexer()},
-		},
-	})
+	statements, err := nginxconfig.ParseFile(configPath)
 	if err != nil {
 		return fmt.Errorf("unable to parse %s: %w", configPath, err)
 	}
 
-	if payload.Status != "ok" || len(payload.Errors) > 0 {
-		var errs []error
-		for _, perr := range payload.Errors {
-			errs = append(errs, perr.Error)
-		}
-		return fmt.Errorf("unable to parse %s: %w", configPath, errors.Join(errs...))
+	if hasUnsafeCaptures(statements) {
+		p.unsafeCaptures = true
 	}
 
-	for _, config := range payload.Config {
-		if hasUnsafeCaptures(config.Parsed) {
-			p.unsafeCaptures = true
-		}
-	}
-
-	for _, config := range payload.Config {
-		if err := p.checkDirectives(configPath, config.Parsed, "", seen, depth); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return p.checkDirectives(configPath, statements, "", seen, depth)
 }
 
 // checkDirectives checks a list of directives and their blocks
-func (p appConfigPolicy) checkDirectives(configPath string, directives crossplane.Directives, parent string, seen map[string]bool, depth int) error {
-	for _, directive := range directives {
-		if err := p.checkDirective(configPath, directive, parent, seen, depth); err != nil {
-			return fmt.Errorf("%s:%d: %w", configPath, directive.Line, err)
+func (p appConfigPolicy) checkDirectives(configPath string, statements []*nginxconfig.Statement, parent string, seen map[string]bool, depth int) error {
+	for _, statement := range statements {
+		if err := p.checkDirective(statement, parent, seen, depth); err != nil {
+			return fmt.Errorf("%s:%d: %w", configPath, statement.Line, err)
 		}
 
-		if err := p.checkDirectives(configPath, directive.Block, directive.Directive, seen, depth); err != nil {
+		if err := p.checkDirectives(configPath, statement.Block, statement.Name(), seen, depth); err != nil {
 			return err
 		}
 	}
@@ -180,13 +156,14 @@ func (p appConfigPolicy) checkDirectives(configPath string, directives crossplan
 }
 
 // checkDirective checks a single directive against the policy
-func (p appConfigPolicy) checkDirective(configPath string, directive *crossplane.Directive, parent string, seen map[string]bool, depth int) error {
-	name := directive.Directive
+func (p appConfigPolicy) checkDirective(statement *nginxconfig.Statement, parent string, seen map[string]bool, depth int) error {
+	name := statement.Name()
+	args := statement.Args()
 	if name == "include" {
-		return p.checkInclude(directive, seen, depth)
+		return p.checkInclude(args, seen, depth)
 	}
 
-	if directive.IsMapBlockParameter {
+	if nginxconfig.IsValueBlock(parent) {
 		return nil
 	}
 
@@ -194,63 +171,56 @@ func (p appConfigPolicy) checkDirective(configPath string, directive *crossplane
 		return fmt.Errorf("the %s directive is not allowed", name)
 	}
 
-	if !p.AllowScripting && common.IsScriptingNginxDirective(name) {
+	if !p.AllowScripting && (common.IsScriptingNginxDirective(name) || statement.IsLuaBlock) {
 		return fmt.Errorf("the %s directive is not allowed unless allow-scripting is enabled", name)
 	}
 
-	if common.NginxDirectiveTargetsUnixSocket(name, directive.Args, parent) {
+	if common.NginxDirectiveTargetsUnixSocket(name, args, parent) {
 		return fmt.Errorf("%s may not use a unix socket", name)
 	}
 
-	if len(directive.Args) == 0 {
+	if len(args) == 0 {
 		return nil
 	}
 
 	if common.NginxServeDirectives[name] {
-		return p.checkServePath(name, directive.Args[0])
+		return p.checkServePath(name, args[0])
 	}
 
-	for _, arg := range common.NginxUriArgs(name, directive.Args) {
+	for _, arg := range common.NginxUriArgs(name, args) {
 		if err := common.CheckNginxUriVariables(name, arg, p.unsafeCaptures); err != nil {
 			return err
 		}
 	}
 
 	if common.NginxReadDirectives[name] {
-		value := directive.Args[0]
+		value := args[0]
 		if name == "js_import" {
-			value = directive.Args[len(directive.Args)-1]
+			value = args[len(args)-1]
 		}
 		return p.checkReadPath(name, value)
 	}
 
 	if common.NginxLogDirectives[name] {
-		return p.checkLogPath(name, directive.Args[0])
+		return p.checkLogPath(name, args[0])
 	}
 
 	if common.NginxCacheDirectives[name] {
-		return p.checkCachePath(name, directive.Args[0])
+		return p.checkCachePath(name, args[0])
 	}
 
 	return nil
 }
 
 // checkInclude checks that every file matched by an include directive is allowed, readable and itself valid
-func (p appConfigPolicy) checkInclude(directive *crossplane.Directive, seen map[string]bool, depth int) error {
-	if len(directive.Args) != 1 {
+func (p appConfigPolicy) checkInclude(args []string, seen map[string]bool, depth int) error {
+	if len(args) != 1 {
 		return errors.New("include takes a single path")
 	}
 
-	pattern := p.absolutePath(directive.Args[0])
-	var matches []string
-	if strings.ContainsAny(pattern, "*?[") {
-		var err error
-		matches, err = filepath.Glob(pattern)
-		if err != nil {
-			return fmt.Errorf("include path %s is invalid: %w", directive.Args[0], err)
-		}
-	} else {
-		matches = []string{pattern}
+	matches, err := nginxconfig.IncludeFiles(args[0], p.ConfRoot)
+	if err != nil {
+		return err
 	}
 
 	for _, match := range matches {
@@ -376,9 +346,9 @@ func (p appConfigPolicy) checkServePath(name string, value string) error {
 }
 
 // hasUnsafeCaptures returns whether an if condition sets regex captures from a variable that may hold parent path segments
-func hasUnsafeCaptures(directives crossplane.Directives) bool {
-	for _, directive := range directives {
-		if common.NginxIfSetsUnsafeCaptures(directive.Directive, directive.Args) || hasUnsafeCaptures(directive.Block) {
+func hasUnsafeCaptures(statements []*nginxconfig.Statement) bool {
+	for _, statement := range statements {
+		if common.NginxIfSetsUnsafeCaptures(statement.Name(), statement.Args()) || hasUnsafeCaptures(statement.Block) {
 			return true
 		}
 	}

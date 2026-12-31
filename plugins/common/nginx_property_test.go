@@ -1,6 +1,9 @@
 package common
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestValidateNginxPropertyValue(t *testing.T) {
 	valid := map[string][]string{
@@ -23,6 +26,7 @@ func TestValidateNginxPropertyValue(t *testing.T) {
 		"proxy-http-version":      {"1.1", "2"},
 		"proxy-keepalive":         {"8"},
 		"underscore-in-headers":   {"on", "off"},
+		"validation-image":        {"ubuntu:24.04", "dokku/dokku:0.38.34", "registry.example.com:5000/team/nginx:1.27", "nginx@sha256:" + strings.Repeat("a", 64)},
 		"x-forwarded-for-value":   {"$remote_addr", "$proxy_add_x_forwarded_for"},
 		"x-forwarded-port-value":  {"8080", "$server_port"},
 		"x-forwarded-ssl":         {"on", "off"},
@@ -53,6 +57,7 @@ func TestValidateNginxPropertyValue(t *testing.T) {
 		"proxy-busy-buffers-size": {"16k }"},
 		"proxy-http-version":      {"3"},
 		"underscore-in-headers":   {"true"},
+		"validation-image":        {"--privileged", "Ubuntu:24.04", "ubuntu 24.04", "ubuntu:24.04;id", "-v/:/host"},
 		"x-forwarded-for-value":   {"$remote_addr;\n  return 200", "a{b}", "a'b", "a\"b", "a\\b"},
 		"x-forwarded-ssl":         {"true"},
 	}

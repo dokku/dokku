@@ -157,9 +157,42 @@ func CheckNginxUriVariables(name string, value string, unsafeCaptures bool) erro
 	return nil
 }
 
+// NginxIfCondition returns the condition of an if directive with its parentheses removed, as ngx_http_rewrite_if removes them:
+// a leading ( is removed from the first argument, or the argument dropped when it is only (, and the same for a trailing ) on the last
+func NginxIfCondition(args []string) []string {
+	condition := append([]string{}, args...)
+	if len(condition) == 0 || !strings.HasPrefix(condition[0], "(") {
+		return condition
+	}
+
+	if condition[0] == "(" {
+		condition = condition[1:]
+	} else {
+		condition[0] = condition[0][1:]
+	}
+
+	if len(condition) == 0 {
+		return condition
+	}
+
+	last := len(condition) - 1
+	if condition[last] == ")" {
+		condition = condition[:last]
+	} else if strings.HasSuffix(condition[last], ")") {
+		condition[last] = strings.TrimSuffix(condition[last], ")")
+	}
+
+	return condition
+}
+
 // NginxIfSetsUnsafeCaptures returns whether an if directive's arguments set regex captures from a variable that may hold parent path segments
 func NginxIfSetsUnsafeCaptures(name string, args []string) bool {
-	if name != "if" || len(args) < 3 {
+	if name != "if" {
+		return false
+	}
+
+	args = NginxIfCondition(args)
+	if len(args) < 3 {
 		return false
 	}
 

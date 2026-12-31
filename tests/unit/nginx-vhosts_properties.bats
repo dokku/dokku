@@ -140,6 +140,35 @@ assert_nginx_property_set_get() {
   assert_success
 }
 
+@test "(nginx:set) validation-image is global only" {
+  run /bin/bash -c "dokku nginx:set $TEST_APP validation-image ubuntu:24.04"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "The key 'validation-image' can only be set globally"
+
+  run /bin/bash -c "dokku nginx:set --global validation-image --privileged"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "dokku nginx:set --global validation-image ubuntu:24.04"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku nginx:report $TEST_APP --format json | jq -r '.\"computed-validation-image\"'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "ubuntu:24.04"
+
+  run /bin/bash -c "dokku nginx:set --global validation-image"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+}
+
 @test "(nginx:set) rejects values that do not match the property format" {
   run /bin/bash -c "dokku nginx:set $TEST_APP proxy-read-timeout forever"
   echo "output: $output"

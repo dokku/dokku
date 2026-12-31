@@ -43,6 +43,8 @@ func TestCheckIncludeFile(t *testing.T) {
 		{"load module", "load_module modules/x.so;\n", true},
 		{"ssl engine", "ssl_engine x;\n", true},
 		{"unbalanced", "location / {\n", true},
+		{"log after a dollar brace", "default_type ${;error_log /etc/resty-auto-ssl/x.log;\n", true},
+		{"capture with spaced parens", "if ( $args ~ p=(.*) ) {\n  rewrite ^ /$1 break;\n}\n", true},
 	}
 
 	dir := t.TempDir()

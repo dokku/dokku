@@ -161,9 +161,9 @@ App-supplied `nginx.conf.sigil` files are pre-validated automatically at the sta
 
 The wrapper config used for validation does not include the top-level `load_module` directives from the global nginx config, so a `nginx.conf.sigil` that relies on a directive from a dynamically loaded module will fail this validation even when `nginx -t` passes against the real server config. See [Custom nginx modules](/docs/appendices/file-formats/nginx-conf-sigil.md#custom-nginx-modules) for how to supply a custom validation wrapper via the `nginx-app-template-source` trigger's `validate-config` template type.
 
-The check runs as the `dokku` user on a copy of the wrapper whose log files, cache and temp directories and low listen ports are replaced, so validating a template never creates log files or changes the owner of a directory. See [Validation](/docs/appendices/file-formats/nginx-conf-sigil.md#validation) for what the copy changes.
+The check runs `nginx -t` in a throwaway container, as the `dokku` user, so validating a template never creates log files or changes the owner of a directory on the host. See [Validation](/docs/appendices/file-formats/nginx-conf-sigil.md#validation) for what the container can see and how to pick its image.
 
-It may also be desired to validate an nginx config outside of the deployment process. To do so, run the `nginx:validate-config` command. With no arguments, this will validate all app nginx configs, one at a time. A minimal wrapper nginx config is generated for each app's nginx config, upon which `nginx -t` will be run as the `dokku` user, as described in [Validation](/docs/appendices/file-formats/nginx-conf-sigil.md#validation).
+It may also be desired to validate an nginx config outside of the deployment process. To do so, run the `nginx:validate-config` command. With no arguments, this will validate all app nginx configs, one at a time. A minimal wrapper nginx config is generated for each app's nginx config, upon which `nginx -t` will be run as the `dokku` user in a throwaway container, as described in [Validation](/docs/appendices/file-formats/nginx-conf-sigil.md#validation).
 
 ```shell
 dokku nginx:validate-config
@@ -524,6 +524,7 @@ Values are validated when they are set:
 - `proxy-http-version` takes `1.0`, `1.1` or `2`.
 - `bind-address-ipv4` and `bind-address-ipv6` take an IPv4 or IPv6 address, or a comma-separated list of them with no spaces, such as `127.0.0.1,10.0.0.2`.
 - `nginx-conf-sigil-path` takes a relative path within the app, and `nginx-service-command` takes an absolute path.
+- `validation-image` takes a docker image reference, such as `ubuntu:24.04` or `registry.example.com:5000/team/nginx:1.27`.
 - Any other value may not contain semicolons, braces, quotes, backslashes or newlines.
 
 An empty value always unsets the property. When an app uses the `k3s` scheduler, a deploy fails before the build starts if a stored value does not match its format, for example one set before these checks existed. Building an app's nginx config, and `nginx:access-logs` and `nginx:error-logs`, fail if the app's computed `access-log-path` or `error-log-path` is not allowed.
@@ -561,6 +562,7 @@ An empty value always unsets the property. When an app uses the `k3s` scheduler,
 | proxy-send-timeout        | `60s`                                 | string  | Timeout (with units) for transmitting a request to your backend server              |
 | send-timeout              | `60s`                                 | string  | Timeout (with units) for transmitting a response to your the client                 |
 | underscore-in-headers     | `off`                                 | string  | Enables or disables the use of underscores in client request header fields.         |
+| validation-image          |                                       | string  | Image that config checks run `nginx -t` in. The image must provide `nginx` on its `PATH`. This property can only be set globally |
 | x-forwarded-for-value     | `$remote_addr`                        | string  | Used for specifying the header value to set for the `X-Forwarded-For` header        |
 | x-forwarded-port-value    | `$server_port`                        | string  | Used for specifying the header value to set for the `X-Forwarded-Port` header       |
 | x-forwarded-proto-value   | `$scheme`                             | string  | Used for specifying the header value to set for the `X-Forwarded-Proto` header      |
@@ -853,6 +855,7 @@ All nginx-vhosts properties are settable at both the app and global scope.
 | `proxy-send-timeout` | app + global | `60s` | `--nginx-proxy-send-timeout`, `--nginx-global-proxy-send-timeout`, `--nginx-computed-proxy-send-timeout` | Time to transmit a request to the upstream |
 | `send-timeout` | app + global | `60s` | `--nginx-send-timeout`, `--nginx-global-send-timeout`, `--nginx-computed-send-timeout` | Time between two successive write operations to the client |
 | `underscore-in-headers` | app + global | `off` | `--nginx-underscore-in-headers`, `--nginx-global-underscore-in-headers`, `--nginx-computed-underscore-in-headers` | Whether to allow underscores in client request header field names |
+| `validation-image` | global only | none | `--nginx-validation-image`, `--nginx-global-validation-image`, `--nginx-computed-validation-image` | Image that config checks run `nginx -t` in, instead of the default described in [Validating nginx configs](#validating-nginx-configs) |
 | `x-forwarded-for-value` | app + global | `$remote_addr` | `--nginx-x-forwarded-for-value`, `--nginx-global-x-forwarded-for-value`, `--nginx-computed-x-forwarded-for-value` | Value used for the `X-Forwarded-For` header |
 | `x-forwarded-port-value` | app + global | `$server_port` | `--nginx-x-forwarded-port-value`, `--nginx-global-x-forwarded-port-value`, `--nginx-computed-x-forwarded-port-value` | Value used for the `X-Forwarded-Port` header |
 | `x-forwarded-proto-value` | app + global | `$scheme` | `--nginx-x-forwarded-proto-value`, `--nginx-global-x-forwarded-proto-value`, `--nginx-computed-x-forwarded-proto-value` | Value used for the `X-Forwarded-Proto` header |

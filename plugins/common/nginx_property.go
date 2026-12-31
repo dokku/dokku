@@ -16,6 +16,7 @@ var (
 	nginxLogPathRegex    = regexp.MustCompile(`^/[A-Za-z0-9._/-]+$`)
 	nginxLogFormatRegex  = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 	nginxUnsafeCharacter = regexp.MustCompile("[;{}'\"`\\\\\\r\\n]")
+	nginxImageReference  = regexp.MustCompile(`^([a-z0-9][a-z0-9.-]*(:[0-9]+)?/)?[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?(@sha256:[a-f0-9]{64})?$`)
 )
 
 // ValidateNginxPropertyValue checks that a value is acceptable for the given nginx property.
@@ -70,6 +71,11 @@ func ValidateNginxPropertyValue(key string, value string) error {
 	case "nginx-service-command":
 		if !filepath.IsAbs(value) || nginxUnsafeCharacter.MatchString(value) {
 			return fmt.Errorf("Invalid value for %s: must be an absolute path", key)
+		}
+		return nil
+	case "validation-image":
+		if !nginxImageReference.MatchString(value) {
+			return fmt.Errorf("Invalid value for %s: must be a docker image reference", key)
 		}
 		return nil
 	}
