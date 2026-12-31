@@ -3,7 +3,6 @@ package logs
 import (
 	"strings"
 	"testing"
-	"text/template"
 )
 
 func renderComposeTemplate(t *testing.T, data vectorTemplateData) string {
@@ -12,13 +11,9 @@ func renderComposeTemplate(t *testing.T, data vectorTemplateData) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tmpl, err := template.New("compose.yml").Parse(string(contents))
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	var got strings.Builder
-	if err := tmpl.Execute(&got, data); err != nil {
+	if err := writeComposeFile(&got, contents, data); err != nil {
 		t.Fatal(err)
 	}
 	return got.String()
