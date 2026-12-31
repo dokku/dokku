@@ -10,9 +10,11 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/dokku/dokku/plugins/common"
 	"github.com/dokku/dokku/plugins/config"
@@ -22,11 +24,22 @@ import (
 	"github.com/dokku/dokku/plugins/registry"
 	"github.com/fatih/color"
 	"github.com/ryanuber/columnize"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/kubectl/pkg/util/term"
 	"k8s.io/kubernetes/pkg/client/conditions"
+	"k8s.io/utils/ptr"
+)
+
+const (
+	// stoppedProperty is the property that records when an app was stopped
+	stoppedProperty = "stopped"
+
+	// suspendTimeout is how long suspending the CronJobs of a stopped app, or
+	// stopping it again, may take after a deploy
+	suspendTimeout = 30 * time.Second
 )
 
 // TriggerCorePostDeploy moves a configured kustomize root path to be in the app root dir
@@ -426,24 +439,31 @@ func TriggerSchedulerAppStatus(scheduler string, appName string) error {
 		return fmt.Errorf("Error listing pods: %w", err)
 	}
 
-	processCount := 0
+	processCount, running := appStatus(deployments, appStopped(appName))
+	fmt.Printf("%d %s", processCount, running)
+	return nil
+}
+
+// appStatus returns the number of processes an app should run and whether they
+// are running. An app that was stopped but runs again, as when its autoscaler
+// scaled it up, is mixed so that starting it deploys it.
+func appStatus(deployments []appsv1.Deployment, stopped bool) (int, string) {
 	expectedProcesses := 0
 	runningProcesses := 0
 	for _, deployment := range deployments {
-		processCount += int(*deployment.Spec.Replicas)
 		expectedProcesses += int(*deployment.Spec.Replicas)
 		runningProcesses += int(deployment.Status.AvailableReplicas)
 	}
 
-	running := "true"
 	if expectedProcesses == 0 || runningProcesses == 0 {
-		running = "false"
-	} else if runningProcesses < expectedProcesses {
-		running = "mixed"
+		return expectedProcesses, "false"
 	}
 
-	fmt.Printf("%d %s", processCount, running)
-	return nil
+	if runningProcesses < expectedProcesses || stopped {
+		return expectedProcesses, "mixed"
+	}
+
+	return expectedProcesses, "true"
 }
 
 // TriggerSchedulerCronWrite writes out cron tasks for a given application
@@ -460,6 +480,9 @@ func TriggerSchedulerCronWrite(scheduler string, appName string) error {
 	if err != nil {
 		return fmt.Errorf("Error fetching cron tasks: %w", err)
 	}
+	if len(cronTasks) == 0 {
+		return nil
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	signals := make(chan os.Signal, 1)
@@ -469,7 +492,7 @@ func TriggerSchedulerCronWrite(scheduler string, appName string) error {
 		syscall.SIGTERM)
 	go func() {
 		<-signals
-		common.LogWarn(fmt.Sprintf("Deployment of %s has been cancelled", appName))
+		common.LogWarn(fmt.Sprintf("Updating the cron tasks of %s has been cancelled", appName))
 		cancel()
 	}()
 
@@ -480,31 +503,57 @@ func TriggerSchedulerCronWrite(scheduler string, appName string) error {
 		return fmt.Errorf("Error creating kubernetes client: %w", err)
 	}
 
-	for _, cronTask := range cronTasks {
-		labelSelector := []string{
-			fmt.Sprintf("app.kubernetes.io/part-of=%s", appName),
-			fmt.Sprintf("dokku.com/cron-hash=%s", cronIDLabelValue(cronTask.ID)),
-		}
+	return writeCronTasks(ctx, clientset, namespace, appName, cronTasks)
+}
 
-		if cronTask.Maintenance {
-			err = clientset.SuspendCronJobs(ctx, SuspendCronJobsInput{
-				Namespace:     namespace,
-				LabelSelector: strings.Join(labelSelector, ","),
-			})
-			if err != nil {
-				return fmt.Errorf("Error suspending cron jobs: %w", err)
-			}
-		} else {
-			err = clientset.ResumeCronJobs(ctx, ResumeCronJobsInput{
-				Namespace:     namespace,
-				LabelSelector: strings.Join(labelSelector, ","),
-			})
-			if err != nil {
-				return fmt.Errorf("Error resuming cron jobs: %w", err)
-			}
+// writeCronTasks suspends the CronJobs of tasks in maintenance and resumes the
+// others. The CronJobs of the app are listed once, and only the ones that
+// differ are updated. A CronJob that belongs to none of the tasks is left as it
+// is. No task is resumed while the app is stopped, as deploying it resumes
+// them. A stop may also happen meanwhile, or an interrupted deploy may have
+// left tasks active, so every CronJob of a stopped app is suspended at the end.
+func writeCronTasks(ctx context.Context, clientset KubernetesClient, namespace string, appName string, cronTasks []cron.CronTask) error {
+	maintenance := map[string]bool{}
+	for _, cronTask := range cronTasks {
+		maintenance[cronIDLabelValue(cronTask.ID)] = cronTask.Maintenance
+	}
+
+	labelSelector := fmt.Sprintf("app.kubernetes.io/part-of=%s", appName)
+	cronJobs, err := clientset.ListCronJobs(ctx, ListCronJobsInput{
+		LabelSelector: labelSelector,
+		Namespace:     namespace,
+	})
+	if err != nil {
+		return fmt.Errorf("Error listing cron jobs: %w", err)
+	}
+
+	for _, cronJob := range cronJobs {
+		suspend, ok := maintenance[cronJob.Labels["dokku.com/cron-hash"]]
+		if !ok || suspend == ptr.Deref(cronJob.Spec.Suspend, false) {
+			continue
+		}
+		if !suspend && appStopped(appName) {
+			break
+		}
+		if err := clientset.SetCronJobSuspend(ctx, cronJob, suspend); err != nil {
+			return fmt.Errorf("Error updating cron job %s: %w", cronJob.Name, err)
 		}
 	}
 
+	if !appStopped(appName) {
+		return nil
+	}
+
+	err = clientset.SuspendCronJobs(ctx, SuspendCronJobsInput{
+		LabelSelector: labelSelector,
+		Namespace:     namespace,
+	})
+	if err != nil {
+		return fmt.Errorf("Error suspending cron jobs: %w", err)
+	}
+	if slices.ContainsFunc(cronTasks, func(cronTask cron.CronTask) bool { return !cronTask.Maintenance }) {
+		common.LogWarn(fmt.Sprintf("%s is stopped, so its cron tasks stay suspended until it is started with 'dokku ps:start %s'", appName, appName))
+	}
 	return nil
 }
 
@@ -520,6 +569,7 @@ func TriggerSchedulerDeploy(scheduler string, appName string, imageTag string, p
 	if err := validateAppGatewayRoutes(appName); err != nil {
 		return err
 	}
+	stopBeforeDeploy := lastStop(appName)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	signals := make(chan os.Signal, 1)
@@ -679,7 +729,15 @@ func TriggerSchedulerDeploy(scheduler string, appName string, imageTag string, p
 		Wait:              true,
 	})
 	if err != nil {
+		err = suspendAfterFailedDeploy(clientset, chartResult.Namespace, appName, err)
+		stopAfterDeploy(clientset, chartResult.Namespace, appName, stopBeforeDeploy, silentReleaseState)
 		return err
+	}
+
+	if !stopAfterDeploy(clientset, chartResult.Namespace, appName, stopBeforeDeploy, silentReleaseState) {
+		if err := clearAppStopped(appName); err != nil {
+			return fmt.Errorf("Error recording that %s is started: %w", appName, err)
+		}
 	}
 
 	if err := pinAppHostPathVolumes(ctx, clientset, appName); err != nil {
@@ -1620,7 +1678,103 @@ func TriggerSchedulerStop(scheduler string, appName string) error {
 		return fmt.Errorf("kubernetes api not available: %w", err)
 	}
 
-	namespace := getComputedNamespace(appName)
+	return stopApp(ctx, clientset, getComputedNamespace(appName), appName)
+}
+
+// appStopped returns whether an app was stopped and not deployed since
+func appStopped(appName string) bool {
+	return lastStop(appName) != ""
+}
+
+// lastStop returns the time an app was stopped at, or an empty string when it
+// was deployed since
+func lastStop(appName string) string {
+	return common.PropertyGet("scheduler-k3s", appName, stoppedProperty)
+}
+
+// markAppStopped records that an app is stopped, and when, which tells one stop
+// from another
+func markAppStopped(appName string) error {
+	return common.PropertyWrite("scheduler-k3s", appName, stoppedProperty, strconv.FormatInt(time.Now().UnixNano(), 10))
+}
+
+// clearAppStopped records that an app is no longer stopped
+func clearAppStopped(appName string) error {
+	return common.PropertyDelete("scheduler-k3s", appName, stoppedProperty)
+}
+
+// stopSuperseded returns a check for whether a stop no longer applies, as the
+// app was started or stopped again since, or a newer deploy is being installed
+func stopSuperseded(appName string, stop string, releaseState releaseStateReader, namespace string) func() (bool, error) {
+	return func() (bool, error) {
+		if lastStop(appName) != stop {
+			return true, nil
+		}
+		state, err := releaseState(namespace, appName)
+		if err != nil {
+			return false, fmt.Errorf("Error reading the release state: %w", err)
+		}
+		return state.LatestPending(), nil
+	}
+}
+
+// stopAfterDeploy stops an app again when it was stopped during the deploy, as
+// the deploy may have started its processes and cron tasks after the stop. It
+// returns whether there was such a stop, which is when the last stop is not the
+// one from before the deploy, and uses its own context as the one of the deploy
+// may be cancelled.
+func stopAfterDeploy(clientset KubernetesClient, namespace string, appName string, stopBeforeDeploy string, releaseState releaseStateReader) bool {
+	stop := lastStop(appName)
+	if stop == "" || stop == stopBeforeDeploy {
+		return false
+	}
+
+	common.LogWarn(fmt.Sprintf("%s was stopped during the deploy, start it with 'dokku ps:start %s'", appName, appName))
+	ctx, cancel := context.WithTimeout(context.Background(), suspendTimeout)
+	defer cancel()
+	if err := stopWorkloads(ctx, clientset, namespace, appName, stopSuperseded(appName, stop, releaseState, namespace)); err != nil {
+		common.LogWarn(fmt.Sprintf("Unable to stop %s again after the deploy, stop the app with 'dokku ps:stop %s': %s", appName, appName, err.Error()))
+	}
+	return true
+}
+
+// suspendAfterFailedDeploy suspends the CronJobs of a stopped app again after a
+// failed deploy, which may already have applied them as active. It returns the
+// error of the deploy, and uses its own context as the one of the deploy may be
+// cancelled.
+func suspendAfterFailedDeploy(clientset KubernetesClient, namespace string, appName string, deployErr error) error {
+	if !appStopped(appName) {
+		return deployErr
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), suspendTimeout)
+	defer cancel()
+	err := clientset.SuspendCronJobs(ctx, SuspendCronJobsInput{
+		Namespace:     namespace,
+		LabelSelector: fmt.Sprintf("app.kubernetes.io/part-of=%s", appName),
+	})
+	if err != nil {
+		common.LogWarn(fmt.Sprintf("Unable to suspend the cron tasks of %s again after the failed deploy, stop the app with 'dokku ps:stop %s': %s", appName, appName, err.Error()))
+	}
+
+	return deployErr
+}
+
+// stopApp scales every process of an app to zero and suspends its CronJobs. The
+// stop is recorded first, so that nothing resumes a CronJob once it is
+// suspended.
+func stopApp(ctx context.Context, clientset KubernetesClient, namespace string, appName string) error {
+	if err := markAppStopped(appName); err != nil {
+		return fmt.Errorf("Error recording that %s is stopped: %w", appName, err)
+	}
+
+	return stopWorkloads(ctx, clientset, namespace, appName, func() (bool, error) { return false, nil })
+}
+
+// stopWorkloads scales every process of an app to zero and suspends its
+// CronJobs. It ends without changing anything else once superseded reports that
+// the stop no longer applies, which is checked before each change.
+func stopWorkloads(ctx context.Context, clientset KubernetesClient, namespace string, appName string, superseded func() (bool, error)) error {
 	deployments, err := clientset.ListDeployments(ctx, ListDeploymentsInput{
 		Namespace:     namespace,
 		LabelSelector: fmt.Sprintf("app.kubernetes.io/part-of=%s", appName),
@@ -1634,6 +1788,9 @@ func TriggerSchedulerStop(scheduler string, appName string) error {
 		if !ok {
 			return fmt.Errorf("Deployment %s does not have a process type label", deployment.Name)
 		}
+		if done, err := superseded(); done || err != nil {
+			return err
+		}
 		common.LogVerboseQuiet(fmt.Sprintf("Stopping %s process", processType))
 		err := clientset.ScaleDeployment(ctx, ScaleDeploymentInput{
 			Name:      deployment.Name,
@@ -1645,7 +1802,9 @@ func TriggerSchedulerStop(scheduler string, appName string) error {
 		}
 	}
 
-	// get all cronjobs for the app
+	if done, err := superseded(); done || err != nil {
+		return err
+	}
 	err = clientset.SuspendCronJobs(ctx, SuspendCronJobsInput{
 		Namespace:     namespace,
 		LabelSelector: fmt.Sprintf("app.kubernetes.io/part-of=%s", appName),

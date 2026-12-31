@@ -520,6 +520,15 @@ func (h *HelmAgent) ReleaseState(releaseName string) (ReleaseState, error) {
 	return releaseStateFromRevisions(revisions), nil
 }
 
+// silentReleaseState reads the state of a helm release without logging it
+func silentReleaseState(namespace string, releaseName string) (ReleaseState, error) {
+	helmAgent, err := NewHelmAgent(namespace, DevNullPrinter)
+	if err != nil {
+		return ReleaseState{}, fmt.Errorf("Error creating helm agent: %w", err)
+	}
+	return helmAgent.ReleaseState(releaseName)
+}
+
 // DeployedRevision returns the deployed revision of a release as
 // releaseStateFromRevisions decides it, or an empty Release when there is
 // none. A failed or pending revision is not serving, so it does not count as

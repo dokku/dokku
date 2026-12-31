@@ -179,6 +179,8 @@ dokku cron:resume node-js-app cGhwPT09cGhwIHRlc3QucGhwPT09QGRhaWx5
 
 Once resumed, the task will execute according to its schedule again. The cron ID can be retrieved from the `cron:list` output.
 
+The tasks of a stopped app on the `k3s` scheduler stay suspended until the app is started with `ps:start`. Until then, `cron:resume` only saves the setting and shows a warning. An app that is stopped with `ps:stop` during a deploy is stopped again when the deploy ends.
+
 The `cron:resume` command also clears the suspension of a task that was removed from `app.json`. The `cron:report` command shows the IDs of all suspended tasks.
 
 #### Settings for cron tasks

@@ -3016,8 +3016,8 @@ mail -s "$APP containers on $HOSTNAME failed to retire" ops@dokku.me
 > The scheduler plugin trigger apis are under development and may change
 > between minor releases until the 1.0 release.
 
-- Description: Fetch the status of an app
-- Invoked by: `dokku ps:report`
+- Description: Outputs the status of an app as `$PROCESS_COUNT $RUNNING`, where `$RUNNING` is `true`, `false` or `mixed`
+- Invoked by: `dokku ps:report`, `dokku ps:start`
 - Arguments: `$DOKKU_SCHEDULER $APP`
 - Example:
 

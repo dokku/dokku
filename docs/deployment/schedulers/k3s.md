@@ -1850,6 +1850,8 @@ This plugin implements various functionality through `plugn` triggers to integra
 - `ps:restart`
     - Supports targeting a single process type, see [Restarting apps](#restarting-apps)
 - `ps:stop`
+    - Cron tasks are suspended until the app is started again. Until then, `cron:resume` and `cron:set` only save the setting
+    - If autoscaling starts the processes of a stopped app again, `ps:report` shows `mixed` as its running state, and `ps:start` deploys the app
 - `run`
     - The `scheduler-post-run` trigger is not always triggered
 - `run:detached`
