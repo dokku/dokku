@@ -57,12 +57,13 @@ Bind mounts and docker volumes added with `-v` or `--volume` can only be added b
 
 #### Options that require root
 
-Some options give an app's containers or builds access to the Dokku host, such as its files, devices, namespaces or Docker socket. Unless `docker-options:add` is run by `root` on the Dokku server, it refuses these options for every phase. Users running commands over ssh, including the default `dokku` user, are not `root`, and should run the command with `sudo dokku docker-options:add ...` on the server instead.
+Some options give an app's containers or builds access to the Dokku host, such as its files, devices, namespaces or Docker socket, or run a build on another Docker endpoint or builder. Unless `docker-options:add` is run by `root` on the Dokku server, it refuses these options for every phase. Users running commands over ssh, including the default `dokku` user, are not `root`, and should run the command with `sudo dokku docker-options:add ...` on the server instead.
 
 The following options are refused in any form, including `--option=value` and bundled single-letter flags such as `-tv /:/host`:
 
-- `--allow`, `--cap-add`, `--cgroup-parent`, `--cidfile`, `--device` and every option starting with `--device`, `--env-file`, `--label-file`, `--mount`, `--privileged`, `--runtime`, `--secret`, `--ssh`, `--use-api-socket`, `--volume-driver` and `--volumes-from`
-- the `pack` options `--lifecycle-image`, `--trust-builder`, `--trust-extra-buildpacks` and `--userns-host`
+- `--allow`, `--builder`, `--cap-add`, `--cgroup-parent`, `--cidfile`, `--device` and every option starting with `--device`, `--env-file`, `--label-file`, `--mount`, `--privileged`, `--runtime`, `--secret`, `--ssh`, `--use-api-socket`, `--volume-driver` and `--volumes-from`
+- the `nixpacks` options `--docker-host` and `--docker-tls-verify`
+- the `pack` options `--cache`, `--lifecycle-image`, `--trust-builder`, `--trust-extra-buildpacks` and `--userns-host`
 
 The following options are refused for some values:
 
@@ -71,11 +72,10 @@ The following options are refused for some values:
 - `--ipc` and `--pid`: `host` or `container:<name>`.
 - `--uts`, `--userns` and `--cgroupns`: `host`.
 - `--security-opt`: any value other than `no-new-privileges`, `no-new-privileges:true` or `no-new-privileges=true`.
-- `--cache-to` and `--cache-from`: `type=local`.
-- the `pack` option `--cache`: `format=bind`, or `format=volume` with a `name`.
+- `--cache-to` and `--cache-from`: a `type` other than `registry` or `inline`, such as `local`, `s3`, `azblob` or `gha`. An image reference such as `--cache-from user/app:cache` is allowed.
 - `--buildpack`, `-b`, `--pre-buildpack`, `--post-buildpack` and `--extension`: a value starting with `/`, `~` or `file:`, or with a `..` path segment. Every value of a comma-separated `--buildpack`, `-b` or `--extension` list is checked. The values are also checked after percent-decoding, where a percent sign that does not start a valid encoding is kept as it is. The `nixpacks` builder reads `-b` as `--build-cmd`, so a build command starting with an absolute path must use `--build-cmd` or be added by `root`.
 
-An option that is checked by value is also refused when its value is not part of the same option, such as `docker-options:add node-js-app deploy "--network"`, and a value that cannot be parsed is refused.
+An option that is checked by value is also refused when its value is not part of the same option, such as `docker-options:add node-js-app deploy "--network"`, and a value that cannot be parsed, or that has spaces around a `key=value` field's key or value, is refused. Without a `--cache` option, `pack` keeps each app's build cache in a volume of its own.
 
 Options added before this check was added keep working. Review them with `docker-options:report <app>`, and remove them with `docker-options:remove`.
 
