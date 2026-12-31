@@ -22,6 +22,8 @@ teardown() {
   # torn down cleanly without a cluster, and would otherwise leak into the next
   # test's cleanup_apps
   dokku scheduler:set "$TEST_APP" selected docker-local 2>/dev/null || true
+  dokku scheduler:set --global selected 2>/dev/null || true
+  dokku cron:set --global maintenance 2>/dev/null || true
   destroy_app
   global_teardown
 }
@@ -176,6 +178,51 @@ teardown() {
   echo "status: $status"
   assert_success
   assert_output_not_contains "unknown flag"
+}
+
+@test "(cron:set) --global maintenance with a different global scheduler" {
+  run deploy_app python dokku@$DOKKU_DOMAIN:$TEST_APP template_cron_file_valid
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  cron_id="$(dokku cron:list $TEST_APP --format json | jq -r '.[0].id')"
+  run /bin/bash -c "cat /var/spool/cron/crontabs/dokku"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "dokku cron:run $TEST_APP $cron_id"
+
+  run /bin/bash -c "dokku scheduler:set $TEST_APP selected docker-local"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku scheduler:set --global selected k3s"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku cron:set --global maintenance true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "crontab -l -u dokku | grep -c 'dokku cron:run $TEST_APP $cron_id'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "dokku cron:set --global maintenance"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "cat /var/spool/cron/crontabs/dokku"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "dokku cron:run $TEST_APP $cron_id"
 }
 
 @test "(cron:report) maintenance raw vs computed vs global" {

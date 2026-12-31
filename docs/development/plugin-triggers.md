@@ -3036,9 +3036,9 @@ DOKKU_SCHEDULER="$1"; APP="$2";
 > The scheduler plugin trigger apis are under development and may change
 > between minor releases until the 1.0 release.
 
-- Description: Force triggers writing out cron tasks. Arguments are optional. The `cron` plugin implements this for host-crontab schedulers (regenerating the whole `dokku` user crontab when the scheduler uses host cron or when no scheduler is given); self-managed schedulers such as `k3s` implement it to update their own cron backend.
-- Invoked by: `ps:start`, `ps:stop`, `cron:set`, `apps:destroy`
-- Arguments: `$DOKKU_SCHEDULER $APP`
+- Description: Force triggers writing out cron tasks. Called without arguments, only with `$DOKKU_SCHEDULER`, or with both arguments. The `cron` plugin implements this for host-crontab schedulers (regenerating the whole `dokku` user crontab when the scheduler uses host cron or when no scheduler is given); self-managed schedulers such as `k3s` implement it to update their own cron backend.
+- Invoked by: `ps:start`, `ps:stop`, `cron:set`, `apps:destroy`. `cron:set --global` calls it once without arguments, and for the `maintenance` property also once with both arguments for each app with cron tasks whose scheduler does not use the host crontab. Each of those calls may take 2 minutes, after which its processes receive `SIGTERM`, and `SIGKILL` 5 seconds later.
+- Arguments: `[$DOKKU_SCHEDULER [$APP]]`
 - Example:
 
 ```shell

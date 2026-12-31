@@ -179,17 +179,11 @@ func CommandSet(appName string, property string, value string) error {
 	}
 
 	common.CommandPropertySet("cron", appName, property, value, validProperties, globalProperties)
-	scheduler := common.GetAppScheduler(appName)
-	triggerArgs := []string{scheduler, appName}
 	if appName == "--global" {
-		triggerArgs = []string{scheduler}
+		return writeGlobalCron(property)
 	}
-	_, err := common.CallPlugnTrigger(common.PlugnTriggerInput{
-		Trigger:     "scheduler-cron-write",
-		Args:        triggerArgs,
-		StreamStdio: true,
-	})
-	return err
+
+	return triggerCronWrite(common.GetAppScheduler(appName), appName)
 }
 
 // validateTaskMaintenance returns an error unless a maintenance.<cron-id>

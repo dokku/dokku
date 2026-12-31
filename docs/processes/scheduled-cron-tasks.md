@@ -124,6 +124,8 @@ The global default value may be set by passing an empty value for the option.
 dokku cron:set --global maintenance
 ```
 
+A change to the global `maintenance` value applies to every app at once. If the cron tasks of some apps can't be read or updated, or the update of an app takes longer than 2 minutes, the command names those apps and fails, with the setting saved. Run it again, or deploy those apps.
+
 #### Listing Cron tasks
 
 Cron tasks for an app can be listed via the `cron:list` command. This command takes an `app` argument.
