@@ -28,6 +28,21 @@ teardown() {
   echo "status: $status"
   assert_output "1"
 
+  run /bin/bash -c "stat -c '%U:%G %a' /etc/rancher/k3s/k3s.yaml"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "root:dokku 640"
+
+  run /bin/bash -c "sudo -u dokku test -r /etc/rancher/k3s/k3s.yaml"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "sudo -u nobody test -r /etc/rancher/k3s/k3s.yaml"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
   run /bin/bash -c "grep -c -- --token /etc/systemd/system/k3s.service"
   echo "output: $output"
   echo "status: $status"
