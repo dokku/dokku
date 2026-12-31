@@ -1810,8 +1810,6 @@ type InitializeInstallerArgsInput struct {
 	NodeName string
 	// TaintScheduling is whether to taint the node against app workloads
 	TaintScheduling bool
-	// Token is the cluster join token
-	Token string
 }
 
 // initializeInstallerArgs builds the argument list handed to the k3s installer
@@ -1821,7 +1819,7 @@ func initializeInstallerArgs(input InitializeInstallerArgsInput) []string {
 		// initialize the cluster
 		"--cluster-init",
 	}
-	args = append(args, sharedInstallerArgs(input.NodeName, input.Token)...)
+	args = append(args, sharedInstallerArgs(input.NodeName)...)
 	args = append(args, serverInstallerArgs()...)
 	return append(args, nodeInstallerArgs(input.TaintScheduling, input.KubeletArgs)...)
 }
@@ -1838,14 +1836,12 @@ type JoinInstallerArgsInput struct {
 	ServerIP string
 	// TaintScheduling is whether to taint the node against app workloads
 	TaintScheduling bool
-	// Token is the cluster join token
-	Token string
 }
 
 // joinInstallerArgs builds the argument list handed to the k3s installer
 // when joining a node to an existing cluster
 func joinInstallerArgs(input JoinInstallerArgsInput) []string {
-	args := sharedInstallerArgs(input.NodeName, input.Token)
+	args := sharedInstallerArgs(input.NodeName)
 	args = append(args,
 		// server to connect to as the main
 		"--server", fmt.Sprintf("https://%s:6443", input.ServerIP),
@@ -1898,8 +1894,10 @@ func shellQuoteArgs(args []string) []string {
 }
 
 // sharedInstallerArgs returns the installer arguments used by every node,
-// whether it initializes the cluster or joins it
-func sharedInstallerArgs(nodeName string, token string) []string {
+// whether it initializes the cluster or joins it. The installer writes its
+// arguments to the k3s service file, so the token is passed to it as K3S_TOKEN
+// in the environment instead, which the installer keeps in a file of its own.
+func sharedInstallerArgs(nodeName string) []string {
 	return []string{
 		// disable local-storage
 		"--disable", "local-storage",
@@ -1909,8 +1907,6 @@ func sharedInstallerArgs(nodeName string, token string) []string {
 		"--flannel-backend=wireguard-native",
 		// specify the node name
 		"--node-name", nodeName,
-		// specify a token
-		"--token", token,
 	}
 }
 
@@ -1948,8 +1944,10 @@ func nodeInstallerArgs(taintScheduling bool, kubeletArgs []string) []string {
 
 // k3sInstallerEnv builds the environment handed to the k3s installer so that
 // it installs the requested k3s release instead of the latest stable channel
-func k3sInstallerEnv(version string) map[string]string {
+// and starts k3s with the cluster join token
+func k3sInstallerEnv(version string, token string) map[string]string {
 	return map[string]string{
+		"K3S_TOKEN":           token,
 		"INSTALL_K3S_VERSION": version,
 	}
 }

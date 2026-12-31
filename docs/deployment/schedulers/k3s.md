@@ -323,6 +323,42 @@ systemctl restart k3s
 
 Server nodes added by this release of Dokku or later are joined with `--disable traefik` and need no cleanup.
 
+#### Changing the cluster token
+
+Nodes join the cluster with the token stored in the `token` property. k3s reads it from `K3S_TOKEN` in `/etc/systemd/system/k3s.service.env`, which only root can read. On nodes set up before Dokku 0.39.0, the Dokku server included, the token is a `--token` argument in `/etc/systemd/system/k3s.service` instead. Upgrading Dokku or k3s does not change this, so follow the steps below on such a cluster, which also replace the token.
+
+> [!WARNING]
+> Finish all steps in one go. Until a node has the new token, k3s cannot start again on it, for example after a reboot or during `scheduler-k3s:upgrade`. When this leaves too few running server nodes, such as one of two, the whole cluster stops responding until the remaining nodes have the new token. Do not add nodes until all steps are done.
+
+First, make sure that every node is `Ready`, and note the current token:
+
+```shell
+dokku scheduler-k3s:report --global --scheduler-k3s-global-token
+```
+
+Then create a new token without backslashes or whitespace, change it in the cluster from the Dokku server, and store it in Dokku. Keep a record of the old token, as restoring an etcd snapshot taken before the change needs it. The commands show the tokens in the process list while they run, so run them while no untrusted user is logged in.
+
+```shell
+openssl rand -hex 32
+k3s token rotate --token OLD_TOKEN --new-token NEW_TOKEN
+dokku scheduler-k3s:set --global token NEW_TOKEN
+```
+
+Next, on every node, workers included, starting with the Dokku server and one node at a time:
+
+1. In `/etc/systemd/system/k3s.service`, remove the `'--token'` argument and the value that follows it, if they are there.
+2. In `/etc/systemd/system/k3s.service.env`, set `K3S_TOKEN='NEW_TOKEN'`, replacing an existing `K3S_TOKEN` line. Keep the mode of the file at `0600`.
+3. Restart k3s, and wait until the node is `Ready` before going on to the next one:
+
+```shell
+systemctl daemon-reload
+systemctl restart k3s
+```
+
+A server accepts the old token until it is restarted.
+
+Changing the token stops new nodes from joining with the old one, but does not undo earlier use of it. The token gives access to the private keys of the cluster's certificate authorities, and changing it does not replace those keys. If someone else may have had the old token, move the apps to a new cluster, and replace the credentials that apps and registries use, as they are stored in the cluster. Removing an unknown node is not enough, as it can register itself again with the certificate it already has. Neither is the default procedure for [replacing the certificate authorities](https://docs.k3s.io/cli/certificate), as the cluster keeps trusting the old ones.
+
 ### Node Profiles
 
 Node profiles capture repeatable `scheduler-k3s:cluster:add` options so you can join multiple nodes with identical settings. A profile name can be specified for the `scheduler-k3s:cluster:add` command via the  `--profile <name>` flag. Any flags passed directly to `scheduler-k3s:cluster:add` override the stored values for that run.
@@ -1880,6 +1916,6 @@ If unspecified for any task, the default reservation will be `.1` CPU and `128Mi
 | `upgrade-window-end-time` | global only | none | `--scheduler-k3s-global-upgrade-window-end-time`, `--scheduler-k3s-computed-upgrade-window-end-time` | End of the upgrade window, in `HH:MM` format |
 | `upgrade-window-start-time` | global only | none | `--scheduler-k3s-global-upgrade-window-start-time`, `--scheduler-k3s-computed-upgrade-window-start-time` | Start of the upgrade window, in `HH:MM` format |
 | `upgrade-window-time-zone` | global only | none (UTC) | `--scheduler-k3s-global-upgrade-window-time-zone`, `--scheduler-k3s-computed-upgrade-window-time-zone` | Time zone of the upgrade window, such as `Europe/Paris` |
-| `token` | global only | none | `--scheduler-k3s-global-token` (masked as `*******` in default stdout output; the raw value is returned when queried via `--format json` or when this flag is requested explicitly) | Cluster join token used by `scheduler-k3s:cluster-add` |
+| `token` | global only | none | `--scheduler-k3s-global-token` (masked as `*******` in default stdout output; the raw value is returned when queried via `--format json` or when this flag is requested explicitly) | Cluster join token used by `scheduler-k3s:cluster-add`. See [Changing the cluster token](#changing-the-cluster-token) before changing it on an existing cluster |
 | `chart-enabled.<chart-name>` | global only | none | `--scheduler-k3s-global-chart-enabled.<chart-name>` (dynamic per chart) | Whether the chart named `<chart-name>` is installed and upgraded. Manage this via the `scheduler-k3s:charts:enable` and `scheduler-k3s:charts:disable` commands. |
 | `chart.<chart-name>.<property>` | global only | none | `--scheduler-k3s-global-chart.<chart-name>.<property>` (dynamic per chart/property) | Override a value injected into the helm chart named `<chart-name>` (one row per chart/property pair). Manage these via the dedicated `scheduler-k3s:charts:set` / `scheduler-k3s:charts:report` commands; the `scheduler-k3s:set`/`scheduler-k3s:report` form is deprecated. |
