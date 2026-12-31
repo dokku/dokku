@@ -100,8 +100,8 @@ fn-plugin-git-source() {
   [[ -d "$PLUGIN_DIR/.git" ]] || return 0
   url="$(git -C "$PLUGIN_DIR" -c safe.directory="$PLUGIN_DIR" config --get remote.origin.url 2>/dev/null || true)"
   [[ -n "$url" ]] || return 0
-  committish="$(git -C "$PLUGIN_DIR" -c safe.directory="$PLUGIN_DIR" symbolic-ref --short -q HEAD 2>/dev/null || git -C "$PLUGIN_DIR" -c safe.directory="$PLUGIN_DIR" rev-parse HEAD 2>/dev/null || true)"
-  printf '%s\t%s' "$url" "$committish"
+  committish="$(git -C "$PLUGIN_DIR" -c safe.directory="$PLUGIN_DIR" symbolic-ref -q HEAD 2>/dev/null || git -C "$PLUGIN_DIR" -c safe.directory="$PLUGIN_DIR" rev-parse HEAD 2>/dev/null || true)"
+  printf '%s\t%s' "$url" "${committish#refs/heads/}"
 }
 
 fn-plugin-is-safe-name() {
@@ -121,7 +121,7 @@ fn-plugin-is-safe-source() {
 }
 
 fn-plugin-backup-pending() {
-  declare desc="outputs the name, remote and committish of each plugin recorded in a backup that can be installed"
+  declare desc="outputs the name, remote, kind of committish and committish of each plugin recorded in a backup that can be installed"
   declare SCOPE_DIR="$1"
   local SRC="$SCOPE_DIR/data/plugin/plugins.txt"
   local line name rest url committish plugin_dir recorded_source
@@ -157,6 +157,10 @@ fn-plugin-backup-pending() {
       fi
       continue
     fi
+    if [[ -e "$PLUGIN_ENABLED_PATH/$name" ]] || [[ -L "$PLUGIN_ENABLED_PATH/$name" ]]; then
+      dokku_log_warn "Cannot reinstall plugin $name: $PLUGIN_ENABLED_PATH/$name already exists"
+      continue
+    fi
 
     if [[ -z "$url" ]]; then
       dokku_log_warn "Cannot reinstall plugin $name: no remote recorded in backup"
@@ -166,21 +170,75 @@ fn-plugin-backup-pending() {
       dokku_log_warn "Cannot reinstall plugin $name: invalid remote recorded in backup"
       continue
     fi
-    printf '%s\t%s\t%s\n' "$name" "$url" "$committish"
+    if [[ "${url##*/}" == *.tar.gz ]] || [[ "${url##*/}" == *.tgz ]]; then
+      dokku_log_warn "Cannot reinstall plugin $name: only git remotes can be installed from a backup"
+      continue
+    fi
+    printf '%s\t%s\t%s\t%s\n' "$name" "$url" "$(fn-plugin-committish-kind "$committish")" "$committish"
   done <"$SRC"
 }
 
-fn-plugin-backup-install() {
-  declare desc="installs a plugin recorded in a backup, and only enables it once its source matches the recorded one"
-  declare NAME="$1" URL="$2" COMMITTISH="$3"
+fn-plugin-committish-kind() {
+  declare desc="outputs whether a recorded committish is a full commit hash, a branch, or missing"
+  declare COMMITTISH="$1"
+  local LC_ALL=C
 
-  plugn install "$URL" "$NAME" || return 1
-  if [[ -n "$COMMITTISH" ]]; then
-    plugn update "$NAME" "$COMMITTISH" || return 1
-    if [[ "$(fn-plugin-git-source "$PLUGIN_AVAILABLE_PATH/$NAME")" != "$URL"$'\t'"$COMMITTISH" ]]; then
-      dokku_log_warn "Plugin $NAME could not be checked out at $COMMITTISH"
-      return 1
-    fi
+  if [[ -z "$COMMITTISH" ]]; then
+    echo "default"
+  elif [[ "$COMMITTISH" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+    echo "commit"
+  else
+    echo "branch"
   fi
-  plugn enable "$NAME"
+}
+
+fn-plugin-backup-checkout() {
+  declare desc="clones a git remote into an empty directory and checks out exactly the recorded commit or branch"
+  declare DIR="$1" URL="$2" KIND="$3" COMMITTISH="$4"
+
+  GIT_ALLOW_PROTOCOL="file:git:http:https:ssh" git clone --no-local --origin origin --no-checkout -- "$URL" "$DIR" || return 1
+  case "$KIND" in
+    commit)
+      git -C "$DIR" checkout -q --detach "$COMMITTISH^{commit}" || return 1
+      [[ "$(git -C "$DIR" rev-parse --verify HEAD)" == "$COMMITTISH" ]] || return 1
+      rm -f "$DIR/.plugin_committish" || return 1
+      echo "$COMMITTISH" >"$DIR/.plugin_committish"
+      ;;
+    branch)
+      git -C "$DIR" checkout -q -B "$COMMITTISH" --track "refs/remotes/origin/$COMMITTISH" || return 1
+      [[ "$(git -C "$DIR" symbolic-ref HEAD)" == "refs/heads/$COMMITTISH" ]]
+      ;;
+    default)
+      git -C "$DIR" checkout -q
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+fn-plugin-backup-install() {
+  declare desc="installs a plugin recorded in a backup, and only enables it once the recorded source is checked out"
+  declare NAME="$1" URL="$2" KIND="$3" COMMITTISH="$4"
+
+  if [[ -e "$PLUGIN_ENABLED_PATH/$NAME" ]] || [[ -L "$PLUGIN_ENABLED_PATH/$NAME" ]]; then
+    dokku_log_warn "$PLUGIN_ENABLED_PATH/$NAME already exists, leaving it unchanged"
+    return 1
+  fi
+  mkdir "$PLUGIN_AVAILABLE_PATH/$NAME" || return 1
+  PLUGIN_BACKUP_INSTALLING="$NAME"
+  if ! fn-plugin-backup-checkout "$PLUGIN_AVAILABLE_PATH/$NAME" "$URL" "$KIND" "$COMMITTISH" || ! plugn enable "$NAME"; then
+    fn-plugin-backup-discard
+    return 1
+  fi
+  PLUGIN_BACKUP_INSTALLING=""
+}
+
+fn-plugin-backup-discard() {
+  declare desc="removes the plugin that is being installed from a backup, if any"
+
+  [[ -n "$PLUGIN_BACKUP_INSTALLING" ]] || return 0
+  dokku_log_warn "Removing plugin $PLUGIN_BACKUP_INSTALLING, which was not fully installed"
+  plugn uninstall "$PLUGIN_BACKUP_INSTALLING"
+  PLUGIN_BACKUP_INSTALLING=""
 }

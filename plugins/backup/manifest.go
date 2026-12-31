@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
+
+	"github.com/dokku/dokku/plugins/common"
 )
 
 // Manifest is the top-level inventory of a backup. It is the source of truth
@@ -100,7 +103,8 @@ func ReadManifest(path string) (*Manifest, error) {
 }
 
 // Validate ensures the manifest is well-formed and can be imported by this
-// version of dokku. It rejects a schema_version newer than supported.
+// version of dokku. It rejects a schema_version newer than supported, and app or
+// service names that could name another path.
 func (m *Manifest) Validate() error {
 	if m.BackupVersion == "" {
 		return fmt.Errorf("backup is missing a backup_version; it may be corrupt")
@@ -111,5 +115,19 @@ func (m *Manifest) Validate() error {
 	if m.SchemaVersion > ManifestSchemaVersion {
 		return fmt.Errorf("backup schema_version %d is newer than supported version %d; upgrade dokku to import this backup", m.SchemaVersion, ManifestSchemaVersion)
 	}
+	for appName := range m.Apps {
+		if err := common.IsValidAppNameOld(appName); err != nil {
+			return fmt.Errorf("backup has an invalid app name: %+q", appName)
+		}
+	}
+	for key := range m.Services {
+		if !validServiceKey.MatchString(key) {
+			return fmt.Errorf("backup has an invalid service name: %+q", key)
+		}
+	}
 	return nil
 }
+
+// validServiceKey matches a "type/name" service key whose parts are single path
+// components.
+var validServiceKey = regexp.MustCompile(`^[0-9A-Za-z_][0-9A-Za-z_.-]*/[0-9A-Za-z_][0-9A-Za-z_.-]*$`)

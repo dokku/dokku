@@ -26,7 +26,7 @@ teardown() {
   echo "status: $status"
   assert_success
   assert_output_contains "re-run backup:import with --install-plugins"
-  assert_output_contains "$REINSTALL_PLUGIN ($REINSTALL_REPO at master)"
+  assert_output_contains "$REINSTALL_PLUGIN ($REINSTALL_REPO at branch master)"
   [[ ! -e "/var/lib/dokku/plugins/available/$REINSTALL_PLUGIN" ]]
 }
 
@@ -35,7 +35,7 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_output_contains "The following plugins will be installed"
-  assert_output_contains "$REINSTALL_PLUGIN ($REINSTALL_REPO at master)"
+  assert_output_contains "$REINSTALL_PLUGIN ($REINSTALL_REPO at branch master)"
   [[ -e "/var/lib/dokku/plugins/enabled/$REINSTALL_PLUGIN" ]]
 }
 
@@ -44,7 +44,7 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_failure
-  assert_output_contains "$REINSTALL_PLUGIN ($REINSTALL_REPO at master)"
+  assert_output_contains "$REINSTALL_PLUGIN ($REINSTALL_REPO at branch master)"
   assert_output_contains "confirmation did not match"
   [[ ! -e "/var/lib/dokku/plugins/available/$REINSTALL_PLUGIN" ]]
 }
@@ -53,7 +53,7 @@ teardown() {
   run /bin/bash -c "echo '$(basename "$REINSTALL_ARCHIVE")' | script -qec 'dokku backup:import --install-plugins $REINSTALL_ARCHIVE' /dev/null"
   echo "output: $output"
   echo "status: $status"
-  assert_output_contains "$REINSTALL_PLUGIN ($REINSTALL_REPO at master)"
+  assert_output_contains "$REINSTALL_PLUGIN ($REINSTALL_REPO at branch master)"
   [[ -e "/var/lib/dokku/plugins/enabled/$REINSTALL_PLUGIN" ]]
 }
 
@@ -110,7 +110,7 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_failure
-  assert_output_contains "Unable to install plugin $REINSTALL_PLUGIN, removing it" -1
+  assert_output_contains "Unable to install plugin $REINSTALL_PLUGIN" -1
   [[ ! -e "/var/lib/dokku/plugins/available/$REINSTALL_PLUGIN" ]]
   [[ ! -e "/var/lib/dokku/plugins/enabled/$REINSTALL_PLUGIN" ]]
 
@@ -176,6 +176,107 @@ teardown() {
   assert_output "live"
 }
 
+@test "(backup:import) --install-plugins refuses anything but the recorded commit or branch" {
+  local pinned
+  pinned="$(git -C /tmp/reinstall-check-src rev-parse HEAD)"
+  git -C /tmp/reinstall-check-src checkout -q -b "${pinned:0:12}"
+  git -C /tmp/reinstall-check-src commit -q --allow-empty -m newer
+  git -C /tmp/reinstall-check-src update-ref "refs/heads/$pinned" HEAD
+  git -C /tmp/reinstall-check-src symbolic-ref HEAD "refs/heads/$pinned"
+  git -C /tmp/reinstall-check-src tag master HEAD
+  publish_plugin_repo
+  create_archive "$REINSTALL_PLUGIN" "$REINSTALL_REPO" "$pinned" \
+    "$REINSTALL_PLUGIN-1" "$REINSTALL_REPO" master \
+    "$REINSTALL_PLUGIN-2" "$REINSTALL_REPO" plugin.toml \
+    "$REINSTALL_PLUGIN-3" "https://example.com/plugin.tar.gz" "$pinned"
+
+  run /bin/bash -c "dokku backup:import --force --install-plugins $REINSTALL_ARCHIVE 2>&1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "$REINSTALL_PLUGIN ($REINSTALL_REPO at commit $pinned)"
+  assert_output_contains "Cannot reinstall plugin $REINSTALL_PLUGIN-3: only git remotes can be installed from a backup"
+  [[ ! -e "/var/lib/dokku/plugins/available/$REINSTALL_PLUGIN-2" ]]
+  [[ ! -e "/var/lib/dokku/plugins/available/$REINSTALL_PLUGIN-3" ]]
+
+  local name
+  for name in "$REINSTALL_PLUGIN" "$REINSTALL_PLUGIN-1"; do
+    [[ -e "/var/lib/dokku/plugins/enabled/$name" ]]
+    run sudo -u dokku -H git -C "/var/lib/dokku/plugins/available/$name" rev-parse HEAD
+    echo "output: $output"
+    assert_output "$pinned"
+  done
+}
+
+@test "(backup:import) --install-plugins leaves an existing enabled entry unchanged" {
+  sudo -u dokku ln -s "/var/lib/dokku/plugins/available/$REINSTALL_PLUGIN" "/var/lib/dokku/plugins/enabled/$REINSTALL_PLUGIN"
+
+  run /bin/bash -c "dokku backup:import --force --install-plugins $REINSTALL_ARCHIVE 2>&1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "enabled/$REINSTALL_PLUGIN already exists"
+  [[ -L "/var/lib/dokku/plugins/enabled/$REINSTALL_PLUGIN" ]]
+  [[ ! -e "/var/lib/dokku/plugins/available/$REINSTALL_PLUGIN" ]]
+}
+
+@test "(backup:import) refuses to continue when existing services cannot be listed" {
+  local plugin_dir="/var/lib/dokku/plugins/available/$REINSTALL_PLUGIN-1"
+  create_service_archive
+  sudo -u dokku cp -r /tmp/reinstall-check-src "$plugin_dir"
+  printf '#!/usr/bin/env bash\nexit 3\n' | sudo -u dokku tee "$plugin_dir/service-list" >/dev/null
+  sudo -u dokku chmod +x "$plugin_dir/service-list"
+  sudo -u dokku ln -s "$plugin_dir" "/var/lib/dokku/plugins/enabled/$REINSTALL_PLUGIN-1"
+
+  run /bin/bash -c "dokku backup:import $REINSTALL_ARCHIVE </dev/null 2>&1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "unable to check whether service fake:reinstall-check exists"
+
+  run /bin/bash -c "dokku backup:import --force $REINSTALL_ARCHIVE 2>&1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "backup import completed with errors for: fake:reinstall-check"
+}
+
+@test "(backup:import) refuses app names that could name another path" {
+  REINSTALL_MANIFEST='{"schema_version":1,"backup_version":"dokku-backup/1","apps":{"":{}}}' create_plugin_archive "$REINSTALL_PLUGIN"
+
+  run /bin/bash -c "dokku backup:import --force $REINSTALL_ARCHIVE 2>&1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains 'backup has an invalid app name: ""'
+  [[ -d /home/dokku ]]
+}
+
+@test "(plugin:install) --committish does not change a plugin that is already enabled" {
+  local pinned
+  chown -R root:root "$REINSTALL_REPO"
+  run /bin/bash -c "dokku plugin:install file://$REINSTALL_REPO --name $REINSTALL_PLUGIN"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  pinned="$(sudo -u dokku -H git -C "/var/lib/dokku/plugins/available/$REINSTALL_PLUGIN" -c safe.directory='*' rev-parse HEAD)"
+
+  git -C /tmp/reinstall-check-src commit -q --allow-empty -m newer
+  git -C /tmp/reinstall-check-src branch newer
+  publish_plugin_repo
+  chown -R root:root "$REINSTALL_REPO"
+
+  run /bin/bash -c "dokku plugin:install file://$REINSTALL_REPO --name $REINSTALL_PLUGIN --committish newer"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Plugin already enabled"
+
+  run sudo -u dokku -H git -C "/var/lib/dokku/plugins/available/$REINSTALL_PLUGIN" -c safe.directory='*' rev-parse HEAD
+  echo "output: $output"
+  assert_output "$pinned"
+}
+
 create_plugin_repo() {
   local src="/tmp/reinstall-check-src"
   mkdir -p "$src"
@@ -217,7 +318,7 @@ create_archive() {
 
 cleanup_reinstall_check() {
   local name
-  for name in "$REINSTALL_PLUGIN" "$REINSTALL_PLUGIN-1" "$REINSTALL_PLUGIN-2"; do
+  for name in "$REINSTALL_PLUGIN" "$REINSTALL_PLUGIN-1" "$REINSTALL_PLUGIN-2" "$REINSTALL_PLUGIN-3"; do
     rm -rf "/var/lib/dokku/plugins/enabled/$name" "/var/lib/dokku/plugins/available/$name"
   done
   rm -rf "$REINSTALL_SERVICE"

@@ -2,27 +2,22 @@ package backup
 
 import (
 	"context"
-	"errors"
 	"io"
-	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"testing"
-	"time"
 )
 
 // TestParsePendingPlugins verifies trigger output is parsed into plugins and
 // that lines without a remote are ignored.
 func TestParsePendingPlugins(t *testing.T) {
-	plugins := parsePendingPlugins("postgres\thttps://example.com/postgres.git\tmaster\nredis\thttps://example.com/redis.git\t\nbroken\n")
+	plugins := parsePendingPlugins("postgres\thttps://example.com/postgres.git\tbranch\tmaster\nredis\thttps://example.com/redis.git\tdefault\t\nbroken\n")
 	if len(plugins) != 2 {
 		t.Fatalf("expected 2 plugins, got %v", plugins)
 	}
-	if got := plugins[0].String(); got != "postgres (https://example.com/postgres.git at master)" {
+	if got := plugins[0].String(); got != "postgres (https://example.com/postgres.git at branch master)" {
 		t.Errorf("unexpected description: %s", got)
 	}
-	if got := plugins[1].String(); got != "redis (https://example.com/redis.git)" {
+	if got := plugins[1].String(); got != "redis (https://example.com/redis.git at the default branch)" {
 		t.Errorf("unexpected description: %s", got)
 	}
 }
@@ -55,7 +50,7 @@ func TestRecordedPluginStringHidesCredentials(t *testing.T) {
 		"ssh://git@example.com/p.git":            "ssh://git@example.com/p.git",
 	}
 	for url, want := range cases {
-		if got := (recordedPlugin{Name: "p", URL: url}).String(); got != "p ("+want+")" {
+		if got := (recordedPlugin{Name: "p", URL: url}).String(); got != "p ("+want+" at the default branch)" {
 			t.Errorf("unexpected description for %s: %s", url, got)
 		}
 	}
@@ -76,41 +71,25 @@ func TestOverwriteConsent(t *testing.T) {
 	}
 }
 
-// TestReadAnswer verifies a line is returned and that a signal ends the wait.
+// TestReadAnswer verifies a line is returned and that cancelling ends the wait.
 func TestReadAnswer(t *testing.T) {
-	answer, err := readAnswer(strings.NewReader("name\n"))
+	answer, err := readAnswer(context.Background(), strings.NewReader("name\n"))
 	if err != nil || answer != "name\n" {
 		t.Fatalf("unexpected answer %q, error %v", answer, err)
 	}
 
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, os.Interrupt)
-	defer signal.Stop(signals)
-
 	reader, writer := io.Pipe()
 	defer writer.Close()
-	done := make(chan error, 1)
-	go func() {
-		_, err := readAnswer(reader)
-		done <- err
-	}()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := readAnswer(ctx, reader); !interrupted(ctx, err) {
+		t.Fatalf("expected a cancelled wait, got %v", err)
+	}
+}
 
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	timeout := time.After(10 * time.Second)
-	for {
-		select {
-		case err := <-done:
-			if !errors.Is(err, context.Canceled) {
-				t.Fatalf("expected a cancelled wait, got %v", err)
-			}
-			return
-		case <-ticker.C:
-			if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
-				t.Fatal(err)
-			}
-		case <-timeout:
-			t.Fatal("the signal did not end the wait")
-		}
+// TestPrintable verifies archive text cannot change how a terminal shows it.
+func TestPrintable(t *testing.T) {
+	if got := printable("a\x1b[8m\u202eb\nc d"); got != "a?[8m?b?c d" {
+		t.Errorf("unexpected text %q", got)
 	}
 }

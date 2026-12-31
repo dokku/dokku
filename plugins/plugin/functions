@@ -59,6 +59,7 @@ download_and_enable_plugin() {
     esac
   done
   local PLUGIN_NAME=${CUSTOM_NAME:-$(plugin_name "$PLUGIN_GIT_URL")}
+  [[ -e "$PLUGIN_ENABLED_PATH/$PLUGIN_NAME" ]] && dokku_log_fail "Plugin already enabled"
   dokku_log_info1_quiet "Cloning plugin repo $PLUGIN_GIT_URL to $PLUGIN_AVAILABLE_PATH/$PLUGIN_NAME"
   download_plugin "$PLUGIN_GIT_URL" "$PLUGIN_NAME"
   if [[ -n "$PLUGIN_COMMITTISH" ]]; then

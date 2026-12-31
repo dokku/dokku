@@ -9,27 +9,28 @@ trigger-plugin-backup-plugins-install() {
   declare trigger="backup-plugins-install"
   declare SCOPE_DIR="$1"
 
-  # Ensure the plugn paths are exported so the nested `plugn install` (run from
+  # Ensure the plugn paths are exported so the nested `plugn enable` (run from
   # fn-plugin-backup-install) can locate the plugin directories.
   export PLUGIN_PATH="${PLUGIN_PATH:-${DOKKU_LIB_ROOT:-/var/lib/dokku}/plugins}"
   export PLUGIN_AVAILABLE_PATH="${PLUGIN_AVAILABLE_PATH:-$PLUGIN_PATH/available}"
   export PLUGIN_ENABLED_PATH="${PLUGIN_ENABLED_PATH:-$PLUGIN_PATH/enabled}"
 
-  local pending name url committish
+  local pending name url kind committish
   local installed_any=false
   local failed=()
 
   pending="$(fn-plugin-backup-pending "$SCOPE_DIR" 2>/dev/null)"
   [[ -n "$pending" ]] || return 0
 
-  while IFS=$'\t' read -r -u 3 name url committish; do
+  trap 'fn-plugin-backup-discard' EXIT
+  trap 'exit 130' HUP INT TERM
+  while IFS=$'\t' read -r -u 3 name url kind committish; do
     dokku_log_info1 "Reinstalling plugin $name"
-    if fn-plugin-backup-install "$name" "$url" "$committish"; then
+    if fn-plugin-backup-install "$name" "$url" "$kind" "$committish"; then
       installed_any=true
       continue
     fi
-    dokku_log_warn "Unable to install plugin $name, removing it"
-    plugn uninstall "$name"
+    dokku_log_warn "Unable to install plugin $name"
     failed+=("$name")
   done 3<<<"$pending"
 

@@ -57,7 +57,7 @@ A backup records the third-party plugins that were installed (by name and git re
 sudo dokku backup:import --install-plugins "$BACKUP_FILE"
 ```
 
-The import lists each plugin it is about to install, with its remote and committish, and asks for confirmation. With `--force` the plugins are listed and installed without asking. Plugins are installed even when `--app` or `--service` limits the restore. A plugin is only enabled once its recorded committish is checked out, and one that cannot be installed is removed and reported while the others are still installed. A plugin that is already installed is never changed, and the import warns when its remote or committish differs from the one in the backup.
+The import lists each plugin it is about to install, with its remote and its branch or commit, and asks for confirmation. With `--force` the plugins are listed and installed without asking. Plugins are installed even when `--app` or `--service` limits the restore. Only plugins with a git remote can be installed, from a branch or a full commit hash, as a backup records them. A plugin is only enabled once exactly that commit or branch is checked out, and one that cannot be installed is removed and reported while the others are still installed. A plugin that is already installed is never changed, and the import warns when its remote or committish differs from the one in the backup.
 
 Plugins are installed as the `dokku` user, so `install` triggers that need `root` fail and the import reports an error. Install such plugins with [`plugin:install`](/docs/advanced-usage/plugin-management.md#installing-a-plugin) before running the import instead.
 

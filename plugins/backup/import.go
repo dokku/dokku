@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"unicode"
 
 	"github.com/dokku/dokku/plugins/common"
 	"github.com/mattn/go-isatty"
@@ -33,6 +34,9 @@ func CommandImport(backupFile string, appNames []string, serviceSpecs []string, 
 		return err
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGTERM)
+	defer stop()
+
 	if !common.FileExists(backupFile) {
 		return fmt.Errorf("backup file does not exist: %s", backupFile)
 	}
@@ -45,12 +49,15 @@ func CommandImport(backupFile string, appNames []string, serviceSpecs []string, 
 
 	common.LogStderr(fmt.Sprintf("Extracting backup %s", backupFile))
 	if err := TarGzExtract(backupFile, workDir); err != nil {
-		return err
+		return errors.New(printable(err.Error()))
+	}
+	if ctx.Err() != nil {
+		return errInterrupted
 	}
 
 	manifest, err := ReadManifest(filepath.Join(workDir, ManifestFilename))
 	if err != nil {
-		return fmt.Errorf("unable to read backup manifest: %w", err)
+		return fmt.Errorf("unable to read backup manifest: %s", printable(err.Error()))
 	}
 	if err := manifest.Validate(); err != nil {
 		return err
@@ -84,12 +91,18 @@ func CommandImport(backupFile string, appNames []string, serviceSpecs []string, 
 		plugins = nil
 	}
 
-	conflicts := preflightConflicts(workDir, apps, services, force)
+	conflicts, err := preflightConflicts(workDir, apps, services, force)
+	if interrupted(ctx, err) {
+		return errInterrupted
+	}
+	if err != nil {
+		return err
+	}
 	if !force && len(conflicts)+len(plugins) > 0 {
 		if !stdinIsTerminal() {
 			return nonInteractiveError(conflicts, plugins)
 		}
-		if err := confirmImport(conflicts, plugins, backupFile); err != nil {
+		if err := confirmImport(ctx, conflicts, plugins, backupFile); err != nil {
 			return err
 		}
 	}
@@ -101,42 +114,50 @@ func CommandImport(backupFile string, appNames []string, serviceSpecs []string, 
 	// that datastore and other plugins exist before their state is restored.
 	if len(plugins) > 0 {
 		common.LogStderr("Reinstalling plugins recorded in the backup")
-		if err := dispatchTrigger("backup-plugins-install", globalScopeDir(workDir)); err != nil {
-			if errors.Is(err, context.Canceled) {
-				return errInterrupted
-			}
+		err := dispatchTrigger("backup-plugins-install", globalScopeDir(workDir))
+		if interrupted(ctx, err) {
+			return errInterrupted
+		}
+		if err != nil {
 			common.LogWarn(fmt.Sprintf("plugin reinstall failed: %v", err))
 			failures = append(failures, "plugins")
 		}
 	}
 
-	if err := dispatchTrigger("pre-backup-import", workDir, backupFile); err != nil {
+	err = dispatchTrigger("pre-backup-import", workDir, backupFile)
+	if interrupted(ctx, err) {
+		return errInterrupted
+	}
+	if err != nil {
 		return err
 	}
 
-	if err := dispatchTrigger("backup-global-import", globalScopeDir(workDir)); err != nil {
-		if errors.Is(err, context.Canceled) {
-			return errInterrupted
-		}
+	err = dispatchTrigger("backup-global-import", globalScopeDir(workDir))
+	if interrupted(ctx, err) {
+		return errInterrupted
+	}
+	if err != nil {
 		common.LogWarn(fmt.Sprintf("global import failed: %v", err))
 		failures = append(failures, "global")
 	}
 
 	for _, ref := range services {
-		if err := importService(workDir, ref, consent.allows(ref.String())); err != nil {
-			if errors.Is(err, context.Canceled) {
-				return errInterrupted
-			}
+		err := importService(workDir, ref, consent.allows(ref.String()))
+		if interrupted(ctx, err) {
+			return errInterrupted
+		}
+		if err != nil {
 			common.LogWarn(err.Error())
 			failures = append(failures, ref.String())
 		}
 	}
 
 	for _, appName := range apps {
-		if err := importApp(workDir, appName, manifest.Apps[appName], consent.allows(appName)); err != nil {
-			if errors.Is(err, context.Canceled) {
-				return errInterrupted
-			}
+		err := importApp(ctx, workDir, appName, manifest.Apps[appName], consent.allows(appName))
+		if interrupted(ctx, err) {
+			return errInterrupted
+		}
+		if err != nil {
 			common.LogWarn(err.Error())
 			failures = append(failures, appName)
 		}
@@ -213,10 +234,11 @@ const globalConflictName = "global configuration"
 // would be overwritten without --force. The global configuration is always
 // listed when the backup carries any global state, since every host has global
 // configuration of its own. Inaccessible existing targets are not listed (they
-// are skipped generically during restore).
-func preflightConflicts(workDir string, apps []string, services []serviceRef, force bool) []string {
+// are skipped generically during restore). It fails when the existing services
+// cannot be listed, since the prompt would then be incomplete.
+func preflightConflicts(workDir string, apps []string, services []serviceRef, force bool) ([]string, error) {
 	if force {
-		return nil
+		return nil, nil
 	}
 	var conflicts []string
 	for _, appName := range apps {
@@ -225,7 +247,11 @@ func preflightConflicts(workDir string, apps []string, services []serviceRef, fo
 		}
 	}
 	for _, ref := range services {
-		if serviceExists(ref) && callerHasServiceAccess(ref) {
+		exists, err := serviceExists(ref)
+		if err != nil {
+			return nil, err
+		}
+		if exists && callerHasServiceAccess(ref) {
 			conflicts = append(conflicts, ref.String())
 		}
 	}
@@ -233,11 +259,28 @@ func preflightConflicts(workDir string, apps []string, services []serviceRef, fo
 	if directoryHasFiles(globalScopeDir(workDir)) {
 		conflicts = append(conflicts, globalConflictName)
 	}
-	return conflicts
+	return conflicts, nil
 }
 
 // errInterrupted is returned when an import is interrupted by a signal.
 var errInterrupted = errors.New("import interrupted; the backup was not fully restored")
+
+// interrupted reports whether a signal arrived, either seen by the import itself
+// or by the trigger that returned err.
+func interrupted(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, context.Canceled)
+}
+
+// printable replaces characters that could change how a terminal shows text
+// taken from an archive.
+func printable(text string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return '?'
+	}, text)
+}
 
 // overwriteConsent records what an import may overwrite: everything with
 // --force, otherwise only the items listed in the confirmation prompt.
@@ -269,6 +312,7 @@ var urlCredentials = regexp.MustCompile(`^(?i)(https?://)[^/?#]*@`)
 type recordedPlugin struct {
 	Name       string
 	URL        string
+	Kind       string
 	Committish string
 }
 
@@ -277,9 +321,9 @@ type recordedPlugin struct {
 func (p recordedPlugin) String() string {
 	url := urlCredentials.ReplaceAllString(p.URL, "${1}***@")
 	if p.Committish == "" {
-		return fmt.Sprintf("%s (%s)", p.Name, url)
+		return fmt.Sprintf("%s (%s at the default branch)", p.Name, url)
 	}
-	return fmt.Sprintf("%s (%s at %s)", p.Name, url, p.Committish)
+	return fmt.Sprintf("%s (%s at %s %s)", p.Name, url, p.Kind, p.Committish)
 }
 
 // pendingPlugins returns the plugins recorded in the backup that an import
@@ -297,18 +341,18 @@ func pendingPlugins(workDir string) ([]recordedPlugin, error) {
 	return parsePendingPlugins(result.StdoutContents()), nil
 }
 
-// parsePendingPlugins parses the tab-separated name, remote and committish
+// parsePendingPlugins parses the tab-separated name, remote, kind and committish
 // lines written by the backup-plugins-list trigger.
 func parsePendingPlugins(output string) []recordedPlugin {
 	var plugins []recordedPlugin
 	for _, line := range uniqueNonEmptyLines(output) {
 		fields := strings.Split(line, "\t")
-		if len(fields) < 2 {
+		if len(fields) < 3 {
 			continue
 		}
-		plugin := recordedPlugin{Name: fields[0], URL: fields[1]}
-		if len(fields) > 2 {
-			plugin.Committish = fields[2]
+		plugin := recordedPlugin{Name: fields[0], URL: fields[1], Kind: fields[2]}
+		if len(fields) > 3 {
+			plugin.Committish = fields[3]
 		}
 		plugins = append(plugins, plugin)
 	}
@@ -353,7 +397,7 @@ func nonInteractiveError(conflicts []string, plugins []recordedPlugin) error {
 // it would install have been listed, and asks the caller to confirm by typing a
 // name: the app or service itself when overwriting it is the only thing to
 // confirm, otherwise the backup archive's file name.
-func confirmImport(conflicts []string, plugins []recordedPlugin, backupFile string) error {
+func confirmImport(ctx context.Context, conflicts []string, plugins []recordedPlugin, backupFile string) error {
 	expected := filepath.Base(backupFile)
 	if len(plugins) == 0 && len(conflicts) == 1 && conflicts[0] != globalConflictName {
 		expected = conflicts[0]
@@ -369,8 +413,8 @@ func confirmImport(conflicts []string, plugins []recordedPlugin, backupFile stri
 	common.LogWarn(fmt.Sprintf("To proceed, type \"%s\"", expected))
 	fmt.Fprint(os.Stderr, "> ")
 
-	response, err := readAnswer(os.Stdin)
-	if errors.Is(err, context.Canceled) {
+	response, err := readAnswer(ctx, os.Stdin)
+	if interrupted(ctx, err) {
 		return fmt.Errorf("restore aborted")
 	}
 	if err != nil && response == "" {
@@ -382,13 +426,9 @@ func confirmImport(conflicts []string, plugins []recordedPlugin, backupFile stri
 	return nil
 }
 
-// readAnswer reads a line from input, returning context.Canceled when a signal
-// arrives first. The command helpers register signal handlers that outlive the
-// commands they run, so a signal no longer ends the process by itself.
-func readAnswer(input io.Reader) (string, error) {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGTERM)
-	defer stop()
-
+// readAnswer reads a line from input, or returns the context's error when it is
+// cancelled first.
+func readAnswer(ctx context.Context, input io.Reader) (string, error) {
 	type answer struct {
 		text string
 		err  error
@@ -401,7 +441,7 @@ func readAnswer(input io.Reader) (string, error) {
 
 	select {
 	case <-ctx.Done():
-		return "", context.Canceled
+		return "", ctx.Err()
 	case result := <-answers:
 		return result.text, result.err
 	}
@@ -434,7 +474,7 @@ func directoryHasFiles(root string) bool {
 // importApp restores a single app: it enforces access, (re)creates the app,
 // dispatches the app-import triggers so each plugin reapplies its slice, and
 // redeploys once when the app was deployed with code.
-func importApp(workDir string, appName string, meta ManifestApp, force bool) error {
+func importApp(ctx context.Context, workDir string, appName string, meta ManifestApp, force bool) error {
 	scope := appScopeDir(workDir, appName)
 	exists := appExists(appName)
 
@@ -468,7 +508,11 @@ func importApp(workDir string, appName string, meta ManifestApp, force bool) err
 		// Give plugins a chance to act right before the restore redeploy (for
 		// example refreshing a TLS certificate). Best-effort: a failure here must
 		// not block the redeploy.
-		if err := dispatchTrigger("pre-backup-app-deploy", appName, scope); err != nil {
+		err := dispatchTrigger("pre-backup-app-deploy", appName, scope)
+		if interrupted(ctx, err) {
+			return errInterrupted
+		}
+		if err != nil {
 			common.LogWarn(fmt.Sprintf("pre-backup-app-deploy failed for %s: %v", appName, err))
 		}
 
@@ -495,7 +539,10 @@ func importService(workDir string, ref serviceRef, force bool) error {
 		return nil
 	}
 
-	exists := serviceExists(ref)
+	exists, err := serviceExists(ref)
+	if err != nil {
+		return err
+	}
 	if exists && !callerHasServiceAccess(ref) {
 		return fmt.Errorf("Unable to restore %s", ref)
 	}
@@ -513,7 +560,11 @@ func importService(workDir string, ref serviceRef, force bool) error {
 	if err := dispatchTriggerWithEnv(env, "backup-service-import", ref.Type, ref.Name, scope); err != nil {
 		return err
 	}
-	if !serviceExists(ref) {
+	restored, err := serviceExists(ref)
+	if err != nil {
+		return err
+	}
+	if !restored {
 		if !serviceTypeHasOwnPlugin(ref.Type) {
 			return fmt.Errorf("Unable to restore %s: no installed plugin provides %s services", ref, ref.Type)
 		}

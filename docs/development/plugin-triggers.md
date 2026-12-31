@@ -387,7 +387,7 @@ SCOPE_DIR="$1"
 
 ### `backup-plugins-list`
 
-- Description: Lists the third-party plugins recorded in a backup that are not installed yet, one per line as tab-separated name, git remote and committish. Dispatched by `dokku backup:import --install-plugins` to show what will be installed, and implemented by the core `plugin` plugin.
+- Description: Lists the third-party plugins recorded in a backup that are not installed yet, one per line as tab-separated name, git remote, kind of committish (`commit`, `branch` or `default`) and committish. Dispatched by every `dokku backup:import` to show which plugins are missing or, with `--install-plugins`, will be installed, and implemented by the core `plugin` plugin.
 - Invoked by: `dokku backup:import`
 - Arguments: `$SCOPE_DIR`
 - Example:
