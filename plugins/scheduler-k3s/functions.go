@@ -1822,6 +1822,8 @@ func nodeLabels(role string, profileName string) map[string]string {
 type InitializeInstallerArgsInput struct {
 	// IngressClass is the ingress class the cluster is initialized with
 	IngressClass string
+	// K3sVersion is the k3s version to install
+	K3sVersion string
 	// KubeletArgs is a list of key=value kubelet arguments for the server node
 	KubeletArgs []string
 	// NodeName is the generated name of the server node
@@ -1838,12 +1840,14 @@ func initializeInstallerArgs(input InitializeInstallerArgsInput) []string {
 		"--cluster-init",
 	}
 	args = append(args, sharedInstallerArgs(input.NodeName)...)
-	args = append(args, serverInstallerArgs("0640")...)
+	args = append(args, serverInstallerArgs("0640", input.K3sVersion)...)
 	return append(args, nodeInstallerArgs(input.TaintScheduling, input.KubeletArgs)...)
 }
 
 // JoinInstallerArgsInput contains the inputs to joinInstallerArgs
 type JoinInstallerArgsInput struct {
+	// K3sVersion is the k3s version to install
+	K3sVersion string
 	// KubeletArgs is a list of key=value kubelet arguments for the joining node
 	KubeletArgs []string
 	// NodeName is the generated name of the joining node
@@ -1867,7 +1871,7 @@ func joinInstallerArgs(input JoinInstallerArgsInput) []string {
 
 	if input.Role == "server" {
 		args = append([]string{"server"}, args...)
-		args = append(args, serverInstallerArgs("0600")...)
+		args = append(args, serverInstallerArgs("0600", input.K3sVersion)...)
 	} else {
 		args = append(args,
 			// disable etcd on workers
@@ -1928,12 +1932,29 @@ func sharedInstallerArgs(nodeName string) []string {
 	}
 }
 
-// serverInstallerArgs returns the installer arguments used by every server node.
+// helmControllerInstallerArgs returns the installer arguments that let the jobs
+// k3s installs its own charts with run on nodes tainted with --taint-scheduling.
+// The Gateway API CRDs are the only such chart dokku keeps enabled, so versions
+// that do not bundle them, some of which lack the flag, get no argument, and
+// neither does a version that cannot be parsed, as k3s does not start with a
+// flag it does not know. The trailing dash makes k3s put these tolerations
+// before any the operator sets in the k3s config, which then win.
+func helmControllerInstallerArgs(k3sVersion string) []string {
+	bundled, err := kubeVersionSatisfied(gatewayKubeVersion, k3sVersion)
+	if err != nil || !bundled {
+		return []string{}
+	}
+	return []string{"--helm-controller-arg", `job-tolerations-=[{"key":"CriticalAddonsOnly","operator":"Exists"}]`}
+}
+
+// serverInstallerArgs returns the installer arguments used by every server
+// node. They do not depend on whether the node is tainted, as any server may
+// be the one running the helm controller for the cluster.
 // The kubeconfig of a server gives full access to the cluster. Only the dokku
 // user of the Dokku server reads it, through the group of the file, so the mode
 // is 0640 there and 0600 on servers that join later.
-func serverInstallerArgs(kubeconfigMode string) []string {
-	return []string{
+func serverInstallerArgs(kubeconfigMode string, k3sVersion string) []string {
+	args := []string{
 		// expose etcd metrics
 		"--etcd-expose-metrics",
 		// bind controller-manager to all interfaces
@@ -1947,6 +1968,7 @@ func serverInstallerArgs(kubeconfigMode string) []string {
 		// limit access to the kubeconfig
 		"--write-kubeconfig-mode", kubeconfigMode,
 	}
+	return append(args, helmControllerInstallerArgs(k3sVersion)...)
 }
 
 // nodeInstallerArgs returns the per-node taint and kubelet installer arguments

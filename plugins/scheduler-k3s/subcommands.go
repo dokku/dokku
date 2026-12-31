@@ -579,6 +579,7 @@ func CommandInitialize(input InitializeInput) error {
 
 	args := initializeInstallerArgs(InitializeInstallerArgsInput{
 		IngressClass:    ingressClass,
+		K3sVersion:      k3sVersion,
 		KubeletArgs:     kubeletArgs,
 		NodeName:        nodeName,
 		TaintScheduling: taintScheduling,
@@ -1220,6 +1221,7 @@ func CommandClusterAdd(profileName string, role string, remoteHost string, serve
 	nodeName = strings.ReplaceAll(strings.ToLower(fmt.Sprintf("ip-%s-%s", nodeName, fmt.Sprintf("%X", b))), ".", "-")
 
 	args := clusterAddInstallerArgs(JoinInstallerArgsInput{
+		K3sVersion:      lowestNodeVersion,
 		KubeletArgs:     incomingProfile.KubeletArgs,
 		NodeName:        nodeName,
 		Role:            incomingProfile.Role,

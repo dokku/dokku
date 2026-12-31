@@ -538,6 +538,21 @@ On a cluster that already runs Kubernetes 1.37, restart k3s on each server node 
 systemctl restart k3s
 ```
 
+##### Gateway API CRDs on tainted servers
+
+k3s installs the component with a job in the `kube-system` namespace, which stays pending when every node is tainted with `--taint-scheduling`. When `scheduler-k3s:initialize` and `scheduler-k3s:cluster:add` install a server with Kubernetes 1.37 or newer, they set a k3s argument that lets such jobs run on tainted nodes.
+
+Upgrading k3s does not change the arguments of existing servers. If every node is tainted and the servers were installed with an older Kubernetes version, or by a Dokku version before 0.39.0, add the argument to `/etc/rancher/k3s/config.yaml` on every server node before upgrading to Kubernetes 1.37:
+
+```yaml
+helm-controller-arg:
+  - 'job-tolerations=[{"key":"CriticalAddonsOnly","operator":"Exists"}]'
+```
+
+k3s does not need to be restarted before the upgrade. On a cluster that already runs Kubernetes 1.37, restart k3s on each server node after changing the file.
+
+If the file sets `job-tolerations`, that value replaces the one Dokku sets, so it has to include this toleration as well. Other `helm-controller-arg` values are combined with it.
+
 #### Upgrade settings
 
 Nodes are cordoned while they are upgraded, which stops new pods from being scheduled on them without evicting the pods already running. Set the global `upgrade-drain` property to `true` to drain each node before upgrading it instead:

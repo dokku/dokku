@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -221,6 +222,46 @@ func TestInstallerArgsForEveryNode(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestInstallerArgsHelmControllerTolerations(t *testing.T) {
+	const toleration = `job-tolerations-=[{"key":"CriticalAddonsOnly","operator":"Exists"}]`
+	builders := map[string]func(version string, taint bool) []string{
+		"initialize": func(version string, taint bool) []string {
+			return initializeInstallerArgs(InitializeInstallerArgsInput{K3sVersion: version, NodeName: "n", TaintScheduling: taint})
+		},
+		"join server": func(version string, taint bool) []string {
+			return joinInstallerArgs(JoinInstallerArgsInput{K3sVersion: version, NodeName: "n", Role: "server", ServerIP: "10.0.0.1", TaintScheduling: taint})
+		},
+		"join worker": func(version string, taint bool) []string {
+			return joinInstallerArgs(JoinInstallerArgsInput{K3sVersion: version, NodeName: "n", Role: "worker", ServerIP: "10.0.0.1", TaintScheduling: taint})
+		},
+		"cluster:add server": func(version string, taint bool) []string {
+			return shellWords(t, clusterAddInstallerArgs(JoinInstallerArgsInput{K3sVersion: version, NodeName: "n", Role: "server", ServerIP: "10.0.0.1", TaintScheduling: taint}))
+		},
+	}
+
+	for name, build := range builders {
+		for version, bundled := range map[string]bool{
+			"v1.32.0+k3s1": false,
+			"v1.36.8+k3s1": false,
+			"v1.37.0+k3s1": true,
+			"v1.37.4+k3s1": true,
+			"v1.38.0+k3s1": true,
+			"":             false,
+		} {
+			for _, taint := range []bool{true, false} {
+				args := build(version, taint)
+				want := 0
+				if bundled && name != "join worker" {
+					want = 1
+				}
+				if got := countArgPair(args, "--helm-controller-arg", toleration); got != want || slices.Contains(args, "--helm-controller-arg") != (want == 1) {
+					t.Errorf("%s on %q with taint %t has the toleration %d times, want %d, got %v", name, version, taint, got, want, args)
+				}
+			}
+		}
 	}
 }
 
