@@ -15,10 +15,12 @@ var hostReservedEnvKeys = map[string]bool{
 	"GLOBIGNORE": true,
 	"HOME":       true,
 	"IFS":        true,
+	"PACK_HOME":  true,
 	"PATH":       true,
 	"PS4":        true,
 	"SHELL":      true,
 	"SHELLOPTS":  true,
+	"TMPDIR":     true,
 }
 
 // hostReservedEnvPrefixes are environment variable name prefixes that host
@@ -45,8 +47,8 @@ var appUIDPattern = regexp.MustCompile(`^[0-9]{1,10}$`)
 // IsHostReservedEnvKey reports whether an app or global config key names an
 // environment variable that a host process started by dokku interprets: bash
 // (BASH_ENV, SHELLOPTS, PS4), the dynamic loader (LD_PRELOAD), the docker CLI
-// and its credential helpers (DOCKER_*, HOME, PATH), git, sigil and dokku
-// itself. Such keys are never placed in the environment of a host process.
+// and its credential helpers (DOCKER_*, HOME, PATH), pack (PACK_HOME), the
+// temporary directory of any tool (TMPDIR), git, sigil and dokku itself. Such keys are never placed in the environment of a host process.
 // They are still delivered to app containers, with their value inline.
 func IsHostReservedEnvKey(key string) bool {
 	if hostReservedEnvKeys[key] {

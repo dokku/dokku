@@ -14,6 +14,7 @@ func TestIsHostReservedEnvKey(t *testing.T) {
 		"BASH_ENV", "BASH_FUNC_x%%", "LD_PRELOAD", "LD_LIBRARY_PATH", "DOCKER_BIN", "DOCKER_HOST",
 		"DOCKER_CONFIG", "DOKKU_ROOT", "DOKKU_GLOBAL_RUN_ARGS", "GIT_SSH_COMMAND", "PLUGIN_AVAILABLE_PATH",
 		"SIGIL_DELIMS", "BUILDKIT_HOST", "BUILDX_GIT_INFO", "BUILDX_GIT_LABELS", "BUILDX_BUILDER",
+		"PACK_HOME", "TMPDIR",
 	}
 	for _, key := range reserved {
 		Expect(IsHostReservedEnvKey(key)).To(BeTrue(), key)
@@ -22,6 +23,7 @@ func TestIsHostReservedEnvKey(t *testing.T) {
 	allowed := []string{
 		"DATABASE_URL", "NODE_ENV", "IMAGE", "SSH_USER", "NAME", "GITHUB_TOKEN", "DOCKERFILE_PATH",
 		"MY_PATH", "path", "HTTP_PROXY", "BUILDPACK_URL", "DOKKU", "LD", "BUILDX",
+		"PACK_HOMEPAGE", "TMP", "tmpdir",
 	}
 	for _, key := range allowed {
 		Expect(IsHostReservedEnvKey(key)).To(BeFalse(), key)

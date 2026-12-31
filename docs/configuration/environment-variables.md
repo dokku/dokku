@@ -182,7 +182,7 @@ The following config variables have special meanings and can be set in a variety
 
 App and global config is the environment of an app's containers. Dokku never loads it into its own shell, and never places the following names in the environment of a process it runs on the host, such as `docker`, `pack`, `nixpacks`, `railpack` or `sigil`:
 
-- `PATH`, `HOME`, `ENV`, `IFS`, `PS4`, `SHELLOPTS`, `BASHOPTS`, `CDPATH`, `GLOBIGNORE` and `SHELL`
+- `PATH`, `HOME`, `ENV`, `IFS`, `PS4`, `SHELLOPTS`, `BASHOPTS`, `CDPATH`, `GLOBIGNORE`, `SHELL`, `PACK_HOME` and `TMPDIR`
 - any name starting with `BASH_`, `BUILDKIT_`, `BUILDX_`, `DOCKER_`, `DOKKU_`, `GIT_`, `LD_`, `PLUGIN_` or `SIGIL_`
 
 These names can still be set with `config:set`, and are still passed to the app's containers, with their value given inline to `docker container create`. A value for one of these names that spans several lines is skipped with a warning, as it cannot be passed inline.
