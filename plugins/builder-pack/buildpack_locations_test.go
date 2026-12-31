@@ -73,6 +73,23 @@ func TestValidateBuildpackLocationsProjectToml(t *testing.T) {
 		{name: "inline script", project: "[[io.buildpacks.group]]\nid = \"OTHER\"\n[io.buildpacks.group.script]\napi = \"0.10\"\ninline = \"echo hi\"\n"},
 		{name: "empty file", project: ""},
 		{name: "invalid toml", project: "[[io.buildpacks.group]\n", wantErr: "Unable to read project.toml"},
+		{name: "key in two letter cases", project: "[[io.buildpacks.group]]\nuri = \"heroku/nodejs\"\nURI = \"OTHER\"\n", wantErr: "keys in a table may not differ only in letter case"},
+		{name: "table in two letter cases", project: "[[io.buildpacks.group]]\nuri = \"heroku/nodejs\"\n[[io.Buildpacks.group]]\nuri = \"OTHER\"\n", wantErr: "keys in a table may not differ only in letter case"},
+		{name: "table in two unicode cases", project: "[[io.buildpacks.group]]\nuri = \"heroku/nodejs\"\n[[io.\"buildpack\u017f\".group]]\nuri = \"OTHER\"\n", wantErr: "keys in a table may not differ only in letter case"},
+		{name: "letter case differs between entries", project: "[[io.buildpacks.group]]\nuri = \"heroku/nodejs\"\n[[io.buildpacks.group]]\nURI = \"heroku/python\"\n"},
+		{
+			name:    "percent encoded path",
+			project: "[[io.buildpacks.group]]\nuri = \"..%2Fother\"\n",
+			setup: func(t *testing.T, sourceDir string, otherDir string) {
+				writeSourceFile(t, sourceDir, "..%2Fother/buildpack.toml", "api = \"0.10\"\n")
+			},
+			wantErr: "paths may not contain a percent sign",
+		},
+		{name: "schema 0.2 with a custom build table", project: "[_]\nschema-version = \"0.2\"\n[build]\nbuildpacks = \"x\"\n[[io.buildpacks.group]]\nuri = \"heroku/nodejs\"\n"},
+		{name: "schema 0.2 with a custom build table and an outside buildpack", project: "[_]\nschema-version = \"0.2\"\n[build]\nbuildpacks = \"x\"\n[[io.buildpacks.group]]\nuri = \"OTHER\"\n", wantErr: "paths must be relative"},
+		{name: "schema 0.1 with a custom io table", project: "[io]\nbuildpacks = \"x\"\n[[build.buildpacks]]\nuri = \"heroku/nodejs\"\n"},
+		{name: "schema 0.1 with an invalid build table", project: "[build]\nbuildpacks = \"x\"\n", wantErr: "Unable to read project.toml"},
+		{name: "schema 0.2 with an invalid io table", project: "[_]\nschema-version = \"0.2\"\n[io]\nbuildpacks = \"x\"\n", wantErr: "Unable to read project.toml"},
 	}
 
 	for _, test := range tests {
@@ -150,6 +167,59 @@ func TestValidateBuildpackLocationsPackageToml(t *testing.T) {
 			packArgs: []string{"--buildpack=heroku/nodejs"},
 			files:    map[string]string{"heroku/nodejs/package.toml": "[buildpack]\nuri = \".\"\n[[dependencies]]\nuri = \"OTHER\"\n"},
 			wantErr:  "paths must be relative",
+		},
+		{
+			name:     "registry buildpack argument with a package.toml in the source",
+			packArgs: []string{"--buildpack=urn:cnb:registry:a/b"},
+			files:    map[string]string{"urn:cnb:registry:a/b/package.toml": "[buildpack]\nuri = \".\"\n[[dependencies]]\nuri = \"OTHER\"\n"},
+			wantErr:  "paths must be relative",
+		},
+		{
+			name:     "registry buildpack in project.toml with a package.toml in the source",
+			project:  "[[io.buildpacks.group]]\nuri = \"urn:cnb:registry:a/b\"\n",
+			files:    map[string]string{"urn:cnb:registry:a/b/package.toml": "[buildpack]\nuri = \".\"\n[[dependencies]]\nuri = \"OTHER\"\n"},
+			wantErr:  "paths must be relative",
+			location: "dependency 1 of the package.toml of entry 1 of the io.buildpacks.group list in project.toml",
+		},
+		{
+			name:     "image dependency with a base outside",
+			packArgs: []string{"--buildpack=bp"},
+			files:    map[string]string{"bp/package.toml": "[buildpack]\nuri = \"../../other\"\n[[dependencies]]\nimage = \"a/b\"\n"},
+			wantErr:  "paths must be within the app source",
+		},
+		{
+			name:     "empty dependency with a base outside",
+			packArgs: []string{"--buildpack=bp"},
+			files:    map[string]string{"bp/package.toml": "[buildpack]\nuri = \"../../other\"\n[[dependencies]]\n"},
+			wantErr:  "paths must be within the app source",
+		},
+		{
+			name:     "dependency key in two letter cases",
+			packArgs: []string{"--buildpack=bp"},
+			files:    map[string]string{"bp/package.toml": "[buildpack]\nuri = \".\"\n[[dependencies]]\nuri = \"https://e.com/dep.tgz\"\nURI = \"OTHER\"\n"},
+			wantErr:  "keys in a table may not differ only in letter case",
+		},
+		{
+			name:     "percent encoded dependency",
+			packArgs: []string{"--buildpack=bp"},
+			files:    map[string]string{"bp/package.toml": "[buildpack]\nuri = \".\"\n[[dependencies]]\nuri = \"..%2F..%2Fother\"\n"},
+			wantErr:  "paths may not contain a percent sign",
+		},
+		{
+			name:     "percent encoded dependency base",
+			packArgs: []string{"--buildpack=bp"},
+			files:    map[string]string{"bp/package.toml": "[buildpack]\nuri = \"..%2F..\"\n[[dependencies]]\nuri = \"other\"\n"},
+			wantErr:  "paths may not contain a percent sign",
+		},
+		{
+			name:     "pre buildpack is a single value",
+			packArgs: []string{"--pre-buildpack=a,b"},
+			files:    map[string]string{"a,b/package.toml": "[buildpack]\nuri = \".\"\n[[dependencies]]\nuri = \"OTHER\"\n"},
+			wantErr:  "paths must be relative",
+		},
+		{
+			name:     "post buildpack with a quote",
+			packArgs: []string{"--post-buildpack=\"x"},
 		},
 		{
 			name:     "buildpack list",
