@@ -11,8 +11,11 @@ import (
 	"time"
 
 	"github.com/dokku/dokku/plugins/common"
+	"helm.sh/helm/v3/pkg/release"
+	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/wait"
 )
 
@@ -36,6 +39,17 @@ const (
 	// gatewayKubeVersion is the Kubernetes version range k3s bundles the
 	// Gateway API CRDs in
 	gatewayKubeVersion = ">=1.37.0-0"
+
+	// gatewayCRDNamespace is the namespace of the gateway-api-crd release
+	gatewayCRDNamespace = "kube-system"
+
+	// gatewayCRDReleaseName is the helm release k3s installs the Gateway API
+	// CRDs with
+	gatewayCRDReleaseName = "gateway-api-crd"
+
+	// gatewayCRDPodSelector selects the pods of the job k3s installs the
+	// Gateway API CRDs with
+	gatewayCRDPodSelector = "helmcharts.helm.cattle.io/chart=" + gatewayCRDReleaseName
 
 	// gatewayKindsInterval is how often the Gateway API kinds are looked up
 	// while waiting for k3s to install them
@@ -124,6 +138,25 @@ func requiredGatewayKinds(ingressClass string) []string {
 		return []string{"ListenerSet", "TCPRoute"}
 	}
 	return []string{"ListenerSet"}
+}
+
+// verifiedGatewayKinds returns the Gateway API kinds a cluster that bundles the
+// CRDs is checked for. Without a Gateway API ingress class, these are the kinds
+// any of them needs, so that switching to one works.
+func verifiedGatewayKinds(ingressClass string) []string {
+	if isGatewayClass(ingressClass) {
+		return requiredGatewayKinds(ingressClass)
+	}
+
+	kinds := []string{}
+	for _, name := range ingressClassNames() {
+		for _, kind := range requiredGatewayKinds(name) {
+			if !slices.Contains(kinds, kind) {
+				kinds = append(kinds, kind)
+			}
+		}
+	}
+	return kinds
 }
 
 // servedGatewayKinds returns the Gateway API kinds the cluster serves
@@ -249,28 +282,223 @@ func checkGatewayRequirements(input GatewayRequirementsInput) error {
 	return errors.Join(errs...)
 }
 
-// waitForGatewayKinds waits until the cluster serves the Gateway API kinds an
-// ingress class needs, as k3s installs the CRDs after its API server is up
-func waitForGatewayKinds(ctx context.Context, ingressClass string, servedKinds func() (map[string]bool, error), interval time.Duration, timeout time.Duration) error {
-	if !isGatewayClass(ingressClass) {
-		return nil
-	}
+// GatewayWaitInput is the input for waitForGatewayKinds
+type GatewayWaitInput struct {
+	// Action is what was done to k3s before the wait, such as installed
+	Action string
 
-	missing := requiredGatewayKinds(ingressClass)
-	var lastErr error
-	err := wait.PollUntilContextTimeout(ctx, interval, timeout, true, func(ctx context.Context) (bool, error) {
-		served, err := servedKinds()
-		lastErr = err
-		if err != nil {
-			return false, nil
-		}
-		missing = missingGatewayKinds(ingressClass, served)
-		return len(missing) == 0, nil
+	// IngressClass is the ingress class configured for the cluster
+	IngressClass string
+
+	// InstallChart returns whether k3s has a chart to install the CRDs with,
+	// which it has unless the component is disabled
+	InstallChart func() (bool, error)
+
+	// InstallPods returns the pods of the job k3s installs the CRDs with
+	InstallPods func() ([]corev1.Pod, error)
+
+	// Interval is how often the cluster is checked
+	Interval time.Duration
+
+	// K3sVersion is the lowest k3s version the nodes run
+	K3sVersion string
+
+	// ReleaseState returns the state of a helm release
+	ReleaseState releaseStateReader
+
+	// RerunCommand is the command that finishes the work after a failed wait
+	RerunCommand string
+
+	// ServedKinds returns the Gateway API kinds the cluster serves
+	ServedKinds func() (map[string]bool, error)
+
+	// Timeout is how long the Gateway API CRDs may take
+	Timeout time.Duration
+}
+
+// newGatewayWaitInput returns the input for waiting for the Gateway API CRDs of
+// the live cluster
+func newGatewayWaitInput(ctx context.Context, clientset KubernetesClient, ingressClass string) GatewayWaitInput {
+	return GatewayWaitInput{
+		IngressClass: ingressClass,
+		InstallChart: func() (bool, error) {
+			return gatewayCRDChartExists(ctx, clientset)
+		},
+		InstallPods: func() ([]corev1.Pod, error) {
+			return gatewayCRDInstallPods(ctx, clientset)
+		},
+		Interval:     gatewayKindsInterval,
+		ReleaseState: silentReleaseState,
+		ServedKinds: func() (map[string]bool, error) {
+			return servedGatewayKinds(clientset)
+		},
+		Timeout: gatewayKindsTimeout,
+	}
+}
+
+// withGatewayKinds runs steps, which install the charts, along with waitForKinds,
+// which waits for the Gateway API CRDs. A Gateway API ingress class needs the CRDs
+// for its charts, so it waits first. Any other class waits last, so that
+// missing CRDs leave none of the steps undone.
+func withGatewayKinds(ingressClass string, waitForKinds func() error, steps func() error) error {
+	first, last := steps, waitForKinds
+	if isGatewayClass(ingressClass) {
+		first, last = waitForKinds, steps
+	}
+	if err := first(); err != nil {
+		return err
+	}
+	return last()
+}
+
+// pollGatewayKinds waits until the cluster serves the Gateway API kinds and the
+// release k3s installs them with is deployed, unless k3s has no chart to
+// install, as when the component is disabled. A failed release is waited for as
+// well, as k3s retries it.
+func pollGatewayKinds(ctx context.Context, input GatewayWaitInput) error {
+	problem, fix := "", ""
+	err := wait.PollUntilContextTimeout(ctx, input.Interval, input.Timeout, true, func(ctx context.Context) (bool, error) {
+		problem, fix = gatewayKindsProblem(input)
+		return problem == "", nil
 	})
 	if err != nil {
-		return fmt.Errorf("The cluster does not serve %s in %s, which the %s ingress-class requires. Check that the gateway-api-crd component bundled with k3s is not disabled: %w", strings.Join(missing, " and "), GatewayAPIVersion, ingressClass, errors.Join(err, lastErr))
+		return fmt.Errorf("the Gateway API CRDs are not ready (%w): %s. %s, and then run '%s'", err, problem, fix, input.RerunCommand)
 	}
 	return nil
+}
+
+// servedOrInstallingKinds returns the Gateway API kinds the cluster serves. When
+// a kind the ingress class needs is missing while k3s has a chart to install,
+// as after an earlier wait failed, it waits for the install first.
+func servedOrInstallingKinds(ctx context.Context, input GatewayWaitInput) (map[string]bool, error) {
+	served, err := input.ServedKinds()
+	if err != nil || len(missingGatewayKinds(input.IngressClass, served)) == 0 {
+		return served, err
+	}
+
+	installing, err := input.InstallChart()
+	if err != nil {
+		return nil, err
+	}
+	if !installing {
+		return served, nil
+	}
+
+	common.LogInfo2Quiet("Waiting for the Gateway API CRDs")
+	if err := pollGatewayKinds(ctx, input); err != nil {
+		return nil, fmt.Errorf("The %s ingress-class cannot be used yet, as %w", input.IngressClass, err)
+	}
+	return input.ServedKinds()
+}
+
+// waitForGatewayKinds waits for the Gateway API CRDs, which k3s installs after
+// its API server is up. There is no wait on a k3s version that does not bundle
+// them.
+func waitForGatewayKinds(ctx context.Context, input GatewayWaitInput) error {
+	bundled, err := kubeVersionSatisfied(gatewayKubeVersion, input.K3sVersion)
+	if err != nil || !bundled {
+		return err
+	}
+
+	common.LogInfo2Quiet("Waiting for the Gateway API CRDs")
+	if err := pollGatewayKinds(ctx, input); err != nil {
+		return fmt.Errorf("k3s %s was %s, but %w", input.K3sVersion, input.Action, err)
+	}
+	return nil
+}
+
+// gatewayCRDChartExists returns whether k3s has a chart to install the Gateway
+// API CRDs with
+func gatewayCRDChartExists(ctx context.Context, clientset KubernetesClient) (bool, error) {
+	charts, err := clientset.ListHelmCharts(ctx, gatewayCRDNamespace)
+	if err != nil {
+		return false, fmt.Errorf("Error listing the charts k3s installs: %w", err)
+	}
+	return slices.ContainsFunc(charts, func(chart unstructured.Unstructured) bool {
+		return chart.GetName() == gatewayCRDReleaseName
+	}), nil
+}
+
+// gatewayCRDInstallPods returns the pods of the job k3s installs the Gateway API
+// CRDs with
+func gatewayCRDInstallPods(ctx context.Context, clientset KubernetesClient) ([]corev1.Pod, error) {
+	return clientset.ListPods(ctx, ListPodsInput{
+		LabelSelector: gatewayCRDPodSelector,
+		Namespace:     gatewayCRDNamespace,
+	})
+}
+
+// unschedulableReason returns the name of the first pod that no node can run
+// and the scheduler's reason, both empty when there is none
+func unschedulableReason(pods []corev1.Pod) (string, string) {
+	for _, pod := range pods {
+		for _, condition := range pod.Status.Conditions {
+			if condition.Type == corev1.PodScheduled && condition.Status == corev1.ConditionFalse && condition.Reason == corev1.PodReasonUnschedulable {
+				return pod.Name, strings.TrimSuffix(condition.Message, ".")
+			}
+		}
+	}
+	return "", ""
+}
+
+// gatewayKindsProblem returns why the Gateway API CRDs are not ready and how to
+// fix it, both empty when they are ready. An install job no node can run
+// explains missing CRDs better than the CRDs themselves do.
+func gatewayKindsProblem(input GatewayWaitInput) (string, string) {
+	problem, fix := gatewayKindsState(input)
+	if problem == "" {
+		return "", ""
+	}
+
+	pods, err := input.InstallPods()
+	if err != nil {
+		return problem, fix
+	}
+	if name, reason := unschedulableReason(pods); name != "" {
+		return fmt.Sprintf("No node can run pod %s in namespace %s, which installs them: %s", name, gatewayCRDNamespace, reason),
+			"Add a node that can run it, or let it run on tainted server nodes as described under 'Gateway API CRDs' in the k3s scheduler documentation"
+	}
+	return problem, fix
+}
+
+// gatewayKindsState returns what is missing from the release and the kinds of
+// the Gateway API CRDs and how to fix it, both empty when nothing is
+func gatewayKindsState(input GatewayWaitInput) (string, string) {
+	inspect := fmt.Sprintf("Check the job installing them with 'kubectl -n %s describe pods -l %s' and 'kubectl -n %s logs job/helm-install-%s'", gatewayCRDNamespace, gatewayCRDPodSelector, gatewayCRDNamespace, gatewayCRDReleaseName)
+	state, err := input.ReleaseState(gatewayCRDNamespace, gatewayCRDReleaseName)
+	if err != nil {
+		return fmt.Sprintf("Unable to get release state for %s: %s", gatewayCRDReleaseName, err.Error()), "Check that the cluster is reachable"
+	}
+	if state.Latest.Name != "" && state.Latest.Status != release.StatusDeployed {
+		return fmt.Sprintf("Release %s in namespace %s is %s", gatewayCRDReleaseName, gatewayCRDNamespace, state.Latest.Status), inspect
+	}
+
+	installing, err := input.InstallChart()
+	if err != nil {
+		return err.Error(), "Check that the cluster is reachable"
+	}
+	if installing && state.Latest.Name == "" {
+		return fmt.Sprintf("k3s has not installed its %s chart yet", gatewayCRDReleaseName), inspect
+	}
+
+	served, err := input.ServedKinds()
+	if err != nil {
+		return err.Error(), "Check that the cluster is reachable"
+	}
+	missing := []string{}
+	for _, kind := range verifiedGatewayKinds(input.IngressClass) {
+		if !served[kind] {
+			missing = append(missing, kind)
+		}
+	}
+	if len(missing) > 0 {
+		problem := fmt.Sprintf("The cluster does not serve %s in %s", strings.Join(missing, " and "), GatewayAPIVersion)
+		if installing {
+			return problem, inspect
+		}
+		return problem, "Remove gateway-api-crd from the disabled k3s components on every server node and restart k3s, or install the Gateway API v1.7.0 CRDs or newer"
+	}
+	return "", ""
 }
 
 // releaseStateReader returns the state of a helm release in a namespace

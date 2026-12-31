@@ -3016,7 +3016,7 @@ func installHelmCharts(ctx context.Context, clientset KubernetesClient, input In
 	}
 
 	sources := newChartPlanSources(ctx, runChartCache(input.ChartCache))
-	err = checkIngressPreflight(clientset, input.IngressClass, clusterVersion, sources)
+	err = checkIngressPreflight(ctx, clientset, checkIngressPreflightInput{ClusterVersion: clusterVersion, IngressClass: input.IngressClass, RerunCommand: "dokku scheduler-k3s:ensure-charts"}, sources)
 	if err != nil {
 		return fmt.Errorf("Chart preflight failed:\n%w", err)
 	}
@@ -3113,12 +3113,26 @@ func installHelmCharts(ctx context.Context, clientset KubernetesClient, input In
 	return nil
 }
 
-// checkIngressPreflight checks that the cluster can serve the ingress class
-// and that the releases dokku installs alongside the charts are not pending
-func checkIngressPreflight(clientset KubernetesClient, ingressClass string, clusterVersion string, sources chartPlanSources) error {
+// checkIngressPreflightInput is the input for checkIngressPreflight
+type checkIngressPreflightInput struct {
+	// ClusterVersion is the lowest Kubernetes version running in the cluster
+	ClusterVersion string
+
+	// IngressClass is the ingress class configured for the cluster
+	IngressClass string
+
+	// RerunCommand is the command to run again once the Gateway API CRDs are
+	// installed
+	RerunCommand string
+}
+
+// checkIngressPreflight checks that the cluster can serve the ingress class,
+// waiting for the Gateway API CRDs it needs while k3s installs them, and that
+// the releases dokku installs alongside the charts are not pending
+func checkIngressPreflight(ctx context.Context, clientset KubernetesClient, input checkIngressPreflightInput, sources chartPlanSources) error {
 	err := checkGatewayRequirements(GatewayRequirementsInput{
 		Charts:         HelmCharts,
-		ClusterVersion: clusterVersion,
+		ClusterVersion: input.ClusterVersion,
 		Enabled: func(chart HelmChart) (bool, error) {
 			state, err := sources.ReleaseState(chart)
 			if err != nil {
@@ -3128,12 +3142,17 @@ func checkIngressPreflight(clientset KubernetesClient, ingressClass string, clus
 			return enabledState.Enabled, err
 		},
 		ExternalCluster: !isK3sKubernetes(),
-		IngressClass:    ingressClass,
+		IngressClass:    input.IngressClass,
 		ServedKinds: func() (map[string]bool, error) {
-			return servedGatewayKinds(clientset)
+			if !isK3sKubernetes() {
+				return servedGatewayKinds(clientset)
+			}
+			wait := newGatewayWaitInput(ctx, clientset, input.IngressClass)
+			wait.RerunCommand = input.RerunCommand
+			return servedOrInstallingKinds(ctx, wait)
 		},
 	})
-	return errors.Join(err, checkIngressReleases(ingressClass, helmReleaseState))
+	return errors.Join(err, checkIngressReleases(input.IngressClass, helmReleaseState))
 }
 
 const (

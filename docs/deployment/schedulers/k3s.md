@@ -523,7 +523,9 @@ Nodes added later use the arguments stored in their [node profile](#node-profile
 
 Starting with Kubernetes 1.37, k3s installs the [Gateway API](https://docs.k3s.io/networking/networking-services#gateway-api) CRDs through its packaged `gateway-api-crd` component, and takes over any Gateway API CRDs that are already in the cluster. The component also installs the `safe-upgrades.gateway.networking.k8s.io` policy, which denies applying Gateway API CRDs older than `v1.7.0`, or experimental CRDs over standard ones. Dokku uses these CRDs for the [Gateway API ingress classes](#choosing-an-ingress-class).
 
-To manage the Gateway API CRDs yourself, install `v1.7.0` or newer, and disable the component on every server node before upgrading, by adding it to the `disable` list in `/etc/rancher/k3s/config.yaml`:
+On Kubernetes 1.37 or newer, `scheduler-k3s:initialize` and `scheduler-k3s:upgrade` wait up to 5 minutes for the CRDs, whichever ingress class is set and whoever installs them, and fail if they are missing or still being installed after that. k3s itself is installed or upgraded at that point. Follow the error message, and then run the `scheduler-k3s:upgrade` command it shows, which also finishes an incomplete `scheduler-k3s:initialize`. With a Gateway API ingress class, the charts are only installed once the CRDs are ready, and `scheduler-k3s:ensure-charts` waits for them as well while k3s is still installing them.
+
+To manage the Gateway API CRDs yourself, install `v1.7.0` or newer first, as `scheduler-k3s:upgrade` fails without them, and disable the component on every server node before upgrading, by adding it to the `disable` list in `/etc/rancher/k3s/config.yaml`:
 
 ```yaml
 disable:

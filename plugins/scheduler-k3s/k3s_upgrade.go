@@ -1991,6 +1991,16 @@ type upgradeValidation struct {
 	Steps []string
 }
 
+// upgradeCommand returns the command that upgrades to a k3s version, or to the
+// version pinned by dokku when it is empty. On a cluster that already runs the
+// version, the command installs what is missing without upgrading a node.
+func upgradeCommand(k3sVersion string) string {
+	if k3sVersion == "" {
+		return "dokku scheduler-k3s:upgrade"
+	}
+	return "dokku scheduler-k3s:upgrade --k3s-version " + k3sVersion
+}
+
 // runK3sUpgrade upgrades every node of a dokku-managed k3s cluster to the
 // target k3s version through system-upgrade-controller Plans, one Kubernetes
 // minor at a time, upgrading charts around each step
@@ -2112,23 +2122,35 @@ func runK3sUpgrade(ctx context.Context, input UpgradeInput) error {
 		return err
 	}
 
-	common.LogInfo2Quiet("Upgrading helm charts")
-	err = installHelmCharts(ctx, clientset, InstallHelmChartsInput{
-		ChartCache:   run.cache,
-		IngressClass: run.ingressClass,
-		LogDecisions: true,
+	err = withGatewayKinds(run.ingressClass, func() error {
+		wait := newGatewayWaitInput(ctx, clientset, run.ingressClass)
+		wait.Action = "upgraded"
+		wait.K3sVersion = target
+		wait.RerunCommand = upgradeCommand(input.K3sVersion)
+		return waitForGatewayKinds(ctx, wait)
+	}, func() error {
+		common.LogInfo2Quiet("Upgrading helm charts")
+		err := installHelmCharts(ctx, clientset, InstallHelmChartsInput{
+			ChartCache:   run.cache,
+			IngressClass: run.ingressClass,
+			LogDecisions: true,
+		})
+		if err != nil {
+			return fmt.Errorf("Unable to install helm charts: %w", err)
+		}
+
+		if err := reapplyClusterIssuers(ctx); err != nil {
+			return err
+		}
+
+		common.LogInfo2Quiet("Applying node sysctls")
+		if err := CreateOrUpdateNodeSysctls(ctx); err != nil {
+			return fmt.Errorf("Unable to apply node sysctls: %w", rerunPendingReleaseError(err, "scheduler-k3s:upgrade"))
+		}
+		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("Unable to install helm charts: %w", err)
-	}
-
-	if err := reapplyClusterIssuers(ctx); err != nil {
 		return err
-	}
-
-	common.LogInfo2Quiet("Applying node sysctls")
-	if err := CreateOrUpdateNodeSysctls(ctx); err != nil {
-		return fmt.Errorf("Unable to apply node sysctls: %w", rerunPendingReleaseError(err, "scheduler-k3s:upgrade"))
 	}
 
 	common.LogInfo2Quiet(fmt.Sprintf("Every node runs k3s %s or newer", target))
@@ -2268,7 +2290,7 @@ func (r *k3sUpgradeRun) checkSteps(ctx context.Context, nodeVersions []NodeVersi
 
 	sources := newChartPlanSources(ctx, r.cache)
 	err = upgradeChartPreflight(func() error {
-		if err := checkIngressPreflight(r.clientset, r.ingressClass, lowest, sources); err != nil {
+		if err := checkIngressPreflight(ctx, r.clientset, checkIngressPreflightInput{ClusterVersion: lowest, IngressClass: r.ingressClass, RerunCommand: upgradeCommand(r.input.K3sVersion)}, sources); err != nil {
 			return err
 		}
 		return planChartPath(ctx, PlanChartInstallsInput{

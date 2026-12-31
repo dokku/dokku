@@ -640,28 +640,30 @@ func CommandInitialize(input InitializeInput) error {
 		return fmt.Errorf("Unable to install helper commands: %w", err)
 	}
 
-	if isGatewayClass(ingressClass) {
-		common.LogInfo2Quiet("Waiting for the Gateway API CRDs")
-		err = waitForGatewayKinds(ctx, ingressClass, func() (map[string]bool, error) {
-			return servedGatewayKinds(clientset)
-		}, gatewayKindsInterval, gatewayKindsTimeout)
+	err = withGatewayKinds(ingressClass, func() error {
+		wait := newGatewayWaitInput(ctx, clientset, ingressClass)
+		wait.Action = "installed"
+		wait.K3sVersion = k3sVersion
+		wait.RerunCommand = upgradeCommand(k3sVersion)
+		return waitForGatewayKinds(ctx, wait)
+	}, func() error {
+		common.LogInfo2Quiet("Installing helm charts")
+		err := installHelmCharts(ctx, clientset, InstallHelmChartsInput{
+			ForceInstall: true,
+			IngressClass: ingressClass,
+		})
 		if err != nil {
-			return err
+			return fmt.Errorf("Unable to install helm charts: %w", err)
 		}
-	}
 
-	common.LogInfo2Quiet("Installing helm charts")
-	err = installHelmCharts(ctx, clientset, InstallHelmChartsInput{
-		ForceInstall: true,
-		IngressClass: ingressClass,
+		common.LogInfo2Quiet("Applying node sysctls")
+		if err := CreateOrUpdateNodeSysctls(ctx); err != nil {
+			return fmt.Errorf("Unable to apply node sysctls: %w", err)
+		}
+		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("Unable to install helm charts: %w", err)
-	}
-
-	common.LogInfo2Quiet("Applying node sysctls")
-	if err := CreateOrUpdateNodeSysctls(ctx); err != nil {
-		return fmt.Errorf("Unable to apply node sysctls: %w", err)
+		return err
 	}
 
 	common.LogVerboseQuiet("Done")
