@@ -179,6 +179,8 @@ dokku cron:resume node-js-app cGhwPT09cGhwIHRlc3QucGhwPT09QGRhaWx5
 
 Once resumed, the task will execute according to its schedule again. The cron ID can be retrieved from the `cron:list` output.
 
+The `cron:resume` command also clears the suspension of a task that was removed from `app.json`. The `cron:report` command shows the IDs of all suspended tasks.
+
 #### Executing a cron task on the fly
 
 Cron tasks can be invoked via the `cron:run` command. This command takes an `app` argument and a `cron id` (retrievable from `cron:list` output).
