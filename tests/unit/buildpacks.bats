@@ -62,7 +62,7 @@ teardown() {
   run /bin/bash -c "dokku --quiet buildpacks:list $TEST_APP | xargs"
   echo "output: $output"
   echo "status: $status"
-  assert_output_contains "https://github.com/heroku/heroku-buildpack-nodejs.git"
+  assert_output_contains "heroku/nodejs"
 
   run /bin/bash -c "dokku buildpacks:add $TEST_APP heroku/ruby"
   echo "output: $output"
@@ -72,7 +72,7 @@ teardown() {
   run /bin/bash -c "dokku --quiet buildpacks:list $TEST_APP | xargs"
   echo "output: $output"
   echo "status: $status"
-  assert_output "https://github.com/heroku/heroku-buildpack-nodejs.git https://github.com/heroku/heroku-buildpack-ruby.git"
+  assert_output "heroku/nodejs heroku/ruby"
 
   run /bin/bash -c "dokku buildpacks:add --index 1 $TEST_APP heroku/golang"
   echo "output: $output"
@@ -82,7 +82,7 @@ teardown() {
   run /bin/bash -c "dokku --quiet buildpacks:list $TEST_APP | xargs"
   echo "output: $output"
   echo "status: $status"
-  assert_output "https://github.com/heroku/heroku-buildpack-golang.git https://github.com/heroku/heroku-buildpack-nodejs.git https://github.com/heroku/heroku-buildpack-ruby.git"
+  assert_output "heroku/golang heroku/nodejs heroku/ruby"
 
   run /bin/bash -c "dokku buildpacks:add --index 2 $TEST_APP heroku/python"
   echo "output: $output"
@@ -92,7 +92,7 @@ teardown() {
   run /bin/bash -c "dokku --quiet buildpacks:list $TEST_APP | xargs"
   echo "output: $output"
   echo "status: $status"
-  assert_output "https://github.com/heroku/heroku-buildpack-golang.git https://github.com/heroku/heroku-buildpack-python.git https://github.com/heroku/heroku-buildpack-nodejs.git https://github.com/heroku/heroku-buildpack-ruby.git"
+  assert_output "heroku/golang heroku/python heroku/nodejs heroku/ruby"
 
   run /bin/bash -c "dokku buildpacks:add --index 100 $TEST_APP heroku/php"
   echo "output: $output"
@@ -102,7 +102,7 @@ teardown() {
   run /bin/bash -c "dokku --quiet buildpacks:list $TEST_APP | xargs"
   echo "output: $output"
   echo "status: $status"
-  assert_output "https://github.com/heroku/heroku-buildpack-golang.git https://github.com/heroku/heroku-buildpack-python.git https://github.com/heroku/heroku-buildpack-nodejs.git https://github.com/heroku/heroku-buildpack-ruby.git https://github.com/heroku/heroku-buildpack-php.git"
+  assert_output "heroku/golang heroku/python heroku/nodejs heroku/ruby heroku/php"
 }
 
 @test "(buildpacks) buildpacks:set - failure" {
@@ -141,7 +141,7 @@ teardown() {
   run /bin/bash -c "dokku --quiet buildpacks:list $TEST_APP | xargs"
   echo "output: $output"
   echo "status: $status"
-  assert_output_contains "https://github.com/heroku/heroku-buildpack-nodejs.git"
+  assert_output_contains "heroku/nodejs"
 
   run /bin/bash -c "dokku buildpacks:set $TEST_APP heroku/ruby"
   echo "output: $output"
@@ -151,7 +151,7 @@ teardown() {
   run /bin/bash -c "dokku --quiet buildpacks:list $TEST_APP | xargs"
   echo "output: $output"
   echo "status: $status"
-  assert_output "https://github.com/heroku/heroku-buildpack-ruby.git"
+  assert_output "heroku/ruby"
 
   run /bin/bash -c "dokku buildpacks:set --index 1 $TEST_APP heroku/golang"
   echo "output: $output"
@@ -161,7 +161,7 @@ teardown() {
   run /bin/bash -c "dokku --quiet buildpacks:list $TEST_APP | xargs"
   echo "output: $output"
   echo "status: $status"
-  assert_output "https://github.com/heroku/heroku-buildpack-golang.git"
+  assert_output "heroku/golang"
 
   run /bin/bash -c "dokku buildpacks:set --index 2 $TEST_APP heroku/python"
   echo "output: $output"
@@ -171,7 +171,7 @@ teardown() {
   run /bin/bash -c "dokku --quiet buildpacks:list $TEST_APP | xargs"
   echo "output: $output"
   echo "status: $status"
-  assert_output "https://github.com/heroku/heroku-buildpack-golang.git https://github.com/heroku/heroku-buildpack-python.git"
+  assert_output "heroku/golang heroku/python"
 
   run /bin/bash -c "dokku buildpacks:set --index 100 $TEST_APP heroku/php"
   echo "output: $output"
@@ -181,7 +181,7 @@ teardown() {
   run /bin/bash -c "dokku --quiet buildpacks:list $TEST_APP | xargs"
   echo "output: $output"
   echo "status: $status"
-  assert_output "https://github.com/heroku/heroku-buildpack-golang.git https://github.com/heroku/heroku-buildpack-python.git https://github.com/heroku/heroku-buildpack-php.git"
+  assert_output "heroku/golang heroku/python heroku/php"
 }
 
 @test "(buildpacks) buildpacks:set --replace - failure" {
@@ -218,7 +218,7 @@ teardown() {
   run /bin/bash -c "dokku --quiet buildpacks:list $TEST_APP | xargs"
   echo "output: $output"
   echo "status: $status"
-  assert_output "https://github.com/heroku/heroku-buildpack-nodejs.git"
+  assert_output "heroku/nodejs"
 }
 
 @test "(buildpacks) buildpacks:set --replace - success" {
@@ -240,7 +240,7 @@ teardown() {
   run /bin/bash -c "dokku --quiet buildpacks:list $TEST_APP | xargs"
   echo "output: $output"
   echo "status: $status"
-  assert_output "https://github.com/heroku/heroku-buildpack-ruby.git https://github.com/heroku/heroku-buildpack-golang.git https://github.com/heroku/heroku-buildpack-php.git"
+  assert_output "heroku/ruby heroku/golang heroku/php"
 
   run /bin/bash -c "dokku buildpacks:set --replace $TEST_APP heroku/nodejs"
   echo "output: $output"
@@ -250,7 +250,7 @@ teardown() {
   run /bin/bash -c "dokku --quiet buildpacks:list $TEST_APP | xargs"
   echo "output: $output"
   echo "status: $status"
-  assert_output "https://github.com/heroku/heroku-buildpack-nodejs.git"
+  assert_output "heroku/nodejs"
 }
 
 @test "(buildpacks) buildpacks:set-property forwards stack to the detected builder" {
@@ -317,7 +317,7 @@ teardown() {
   run /bin/bash -c "dokku --quiet buildpacks:list $TEST_APP | xargs"
   echo "output: $output"
   echo "status: $status"
-  assert_output "https://github.com/heroku/heroku-buildpack-nodejs.git https://github.com/heroku/heroku-buildpack-ruby.git"
+  assert_output "heroku/nodejs heroku/ruby"
 
   run /bin/bash -c "dokku buildpacks:remove $TEST_APP heroku/nodejs"
   echo "output: $output"
@@ -327,7 +327,7 @@ teardown() {
   run /bin/bash -c "dokku --quiet buildpacks:list $TEST_APP | xargs"
   echo "output: $output"
   echo "status: $status"
-  assert_output "https://github.com/heroku/heroku-buildpack-ruby.git"
+  assert_output "heroku/ruby"
 
   run /bin/bash -c "dokku buildpacks:remove $TEST_APP heroku/php"
   echo "output: $output"
@@ -410,6 +410,45 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_output_not_exists
+}
+
+@test "(buildpacks) [pack] buildpack names are kept" {
+  local TMP=$(mktemp -d "/tmp/${DOKKU_DOMAIN}.XXXXX")
+  chown -R dokku:dokku "$TMP"
+
+  run /bin/bash -c "dokku buildpacks:add $TEST_APP heroku/nodejs"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run_plugn_trigger post-extract "$TEST_APP" "$TMP" HEAD
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "cat $TMP/.buildpacks"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "https://github.com/heroku/heroku-buildpack-nodejs.git"
+
+  run /bin/bash -c "dokku builder:set $TEST_APP selected pack"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run_plugn_trigger post-extract "$TEST_APP" "$TMP" HEAD
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "cat $TMP/.buildpacks"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "heroku/nodejs"
+
+  rm -rf "$TMP"
 }
 
 @test "(buildpacks) buildpacks deploy" {

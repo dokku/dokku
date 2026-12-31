@@ -383,6 +383,42 @@ EOF
   assert_output "--label com.example.owner=team"
 }
 
+@test "(docker-options:add) refuses control characters" {
+  for option in $'--label a=\'b\nc\'' $'--label a=\'b\tc\'' $'--label a=\'b\rc\''; do
+    run dokku docker-options:add "$TEST_APP" deploy "$option"
+    echo "output: $output"
+    echo "status: $status"
+    assert_failure
+    assert_output_contains "docker options must not contain control characters"
+  done
+
+  run /bin/bash -c "dokku docker-options:list $TEST_APP --phase deploy"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output ""
+}
+
+@test "(docker-options) [install] warns about options to change" {
+  run /bin/bash -c "dokku docker-options:add $TEST_APP deploy '--memory 1g'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "echo \"--label 'example\" >>$DOKKU_LIB_ROOT/config/docker-options/$TEST_APP/_default_.deploy"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run env $(dokku_env) "$PLUGIN_ENABLED_PATH/docker-options/install"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "Unable to parse a deploy docker option of $TEST_APP: --label"
+  assert_output_contains "dokku docker-options:clear $TEST_APP deploy"
+  assert_output_contains "example" 0
+}
+
 @test "(docker-options:add) host options as non-root" {
   for option in "-v /:/h" "--privileged" "--use-api-socket" "--network host" "--network name=host"; do
     run /bin/bash -c "sudo -u dokku -H dokku docker-options:add $TEST_APP deploy '$option'"

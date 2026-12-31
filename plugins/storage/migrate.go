@@ -59,7 +59,8 @@ func MigrateApp(appName string) error {
 // MigrateLegacyMounts walks every app and converts its legacy `-v`
 // and `--volume` docker-options entries into named storage entries plus attachments.
 // Idempotent: the per-app legacy-mounts-migrated property short-circuits
-// re-runs.
+// re-runs. An app that cannot be migrated is not marked as migrated and only
+// gets a warning, so that the other apps and the install are not affected.
 func MigrateLegacyMounts() error {
 	apps, err := common.DokkuApps()
 	if err != nil {
@@ -70,14 +71,19 @@ func MigrateLegacyMounts() error {
 	}
 
 	for _, app := range apps {
-		if err := convertLegacyMigrationFlag(app); err != nil {
-			return err
-		}
-		if err := migrateApp(app, false); err != nil {
-			return fmt.Errorf("storage migration failed for app %q: %w", app, err)
+		if err := migrateLegacyMountsForApp(app); err != nil {
+			common.LogWarn(fmt.Sprintf("Unable to migrate the volume docker options of %s: %s", app, err.Error()))
 		}
 	}
 	return nil
+}
+
+// migrateLegacyMountsForApp runs the install-time migration of one app
+func migrateLegacyMountsForApp(appName string) error {
+	if err := convertLegacyMigrationFlag(appName); err != nil {
+		return err
+	}
+	return migrateApp(appName, false)
 }
 
 // convertLegacyMigrationFlag drains the legacy filesystem flag file
@@ -104,11 +110,14 @@ func convertLegacyMigrationFlag(appName string) error {
 // migrateApp performs the per-app migration across every process-type scope
 // docker-options holds options for. The default scope is migrated first: the
 // per-scope drain skips a named-scope mount that the default scope already
-// covers, which only works once the default scope's attachments exist.
+// covers, which only works once the default scope's attachments exist. The other
+// scopes are therefore left in place too when the default scope is left in place
+// because one of its options cannot be parsed.
 //
 // force bypasses the version gate, which is what `dokku storage:migrate <app>`
 // wants - it exists so an operator can rescan an app whose docker-options
-// state changed after the bulk install-time pass.
+// state changed after the bulk install-time pass. It also applies the host path
+// rule of `storage:mount` to the caller, which the install-time pass does not.
 func migrateApp(appName string, force bool) error {
 	migrated := common.PropertyGet(PluginName, appName, MigratedProperty)
 	if !force && migrated == MigratedPropertyVersion {
@@ -124,11 +133,14 @@ func migrateApp(appName string, force bool) error {
 
 	examined := false
 	for _, processType := range processTypes {
-		scopeExamined, err := migrateProcessScope(appName, processType)
+		scopeExamined, unreadable, err := migrateProcessScope(appName, processType, force)
 		if err != nil {
 			return err
 		}
 		examined = examined || scopeExamined
+		if processType == DefaultProcessType && scopeExamined && unreadable {
+			break
+		}
 	}
 
 	// An app that never had legacy state keeps no marker at all, so
@@ -169,15 +181,22 @@ func (m *legacyMount) phases() []string {
 }
 
 // migrateProcessScope converts one process-type scope's mount options into
-// attachments. Mounts that cannot be converted are left in docker options.
-// Reports whether the scope held any mount option.
-func migrateProcessScope(appName string, processType string) (bool, error) {
+// attachments. Mounts that cannot be converted are left in docker options, and
+// so is the whole scope when one of its options cannot be parsed. Reports
+// whether the scope held any mount option, and whether it has an option that
+// cannot be parsed. Mounts of host paths that the caller may not use are left in
+// place when checkHostPath is set.
+func migrateProcessScope(appName string, processType string, checkHostPath bool) (examined bool, unreadable bool, err error) {
 	mounts := map[StorageListEntry]*legacyMount{}
-	examined := false
+	var parseError error
 	for _, phase := range []string{PhaseDeploy, PhaseRun} {
 		options, err := dockeroptions.GetDockerOptionsForProcessPhase(appName, processType, phase)
 		if err != nil {
-			return false, err
+			return false, false, err
+		}
+
+		if err := dockeroptions.ValidateStoredOptions(appName, processType, phase, options); err != nil && parseError == nil {
+			parseError = err
 		}
 
 		for _, option := range options {
@@ -199,13 +218,20 @@ func migrateProcessScope(appName string, processType string) (bool, error) {
 		}
 	}
 
+	if parseError != nil {
+		if examined {
+			common.LogWarn(fmt.Sprintf("Leaving the volume docker options of %s in place: %s. Then run 'dokku storage:migrate %s'", appName, parseError.Error(), appName))
+		}
+		return examined, true, nil
+	}
+
 	if len(mounts) == 0 {
-		return examined, nil
+		return examined, false, nil
 	}
 
 	if scheduler := appSchedulerFor(appName); scheduler != SchedulerDockerLocal {
 		common.LogWarn(fmt.Sprintf("Leaving the volume docker options of %s in place, as storage entries for the %s scheduler cannot be created from them", appName, scheduler))
-		return examined, nil
+		return examined, false, nil
 	}
 
 	sorted := make([]*legacyMount, 0, len(mounts))
@@ -217,12 +243,12 @@ func migrateProcessScope(appName string, processType string) (bool, error) {
 	})
 
 	for _, mount := range sorted {
-		if err := migrateMount(appName, processType, mount); err != nil {
-			return false, err
+		if err := migrateMount(appName, processType, mount, checkHostPath); err != nil {
+			return false, false, err
 		}
 	}
 
-	return examined, nil
+	return examined, false, nil
 }
 
 // mountSortKey returns a key that orders mounts by host and container path
@@ -232,11 +258,11 @@ func mountSortKey(mount StorageListEntry) string {
 
 // mountOptionValue returns the unquoted value of a stored `-v` or `--volume`
 // docker option. An option that cannot be split into shell words is matched as
-// is.
+// is, without the quotes it starts with.
 func mountOptionValue(option string) (string, bool) {
 	words, err := shellwords.Split(option)
 	if err != nil {
-		words = strings.Fields(option)
+		words = strings.Fields(strings.TrimLeft(option, `'"`))
 	}
 	if len(words) == 0 {
 		return "", false
@@ -259,8 +285,10 @@ func mountOptionValue(option string) (string, bool) {
 // migrateMount converts one mount into a storage entry and an attachment, and
 // removes the docker options that declared it. The options are left in place,
 // with a warning, when the mount is not valid for a storage entry, would mount a
-// different host path, or conflicts with another mount of the app.
-func migrateMount(appName string, processType string, mount *legacyMount) error {
+// different host path, or conflicts with another mount of the app. With
+// checkHostPath, they are also left in place when the caller may not use the
+// host path of the storage entry.
+func migrateMount(appName string, processType string, mount *legacyMount, checkHostPath bool) error {
 	entryPath, ok := entryPathForDockerPath(mount.parsed.HostPath)
 	if !ok {
 		warnMountLeftInPlace(appName, mount, fmt.Errorf("a storage entry would mount %s instead", HostPathForDocker(mount.parsed.HostPath)))
@@ -284,6 +312,12 @@ func migrateMount(appName string, processType string, mount *legacyMount) error 
 	if err := attachment.ValidateForDockerLocal(); err != nil {
 		warnMountLeftInPlace(appName, mount, err)
 		return nil
+	}
+	if checkHostPath {
+		if err := ValidateHostPathForCaller(entry.HostPath); err != nil {
+			warnMountLeftInPlace(appName, mount, err)
+			return nil
+		}
 	}
 
 	entryExists := EntryExists(entry.Name)

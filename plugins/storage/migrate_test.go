@@ -711,6 +711,7 @@ func TestMigrateAppMountForms(t *testing.T) {
 
 func TestMigrateAppRerunAddsMissingPhase(t *testing.T) {
 	_, dokkuRoot := setupMigrationEnv(t)
+	t.Setenv("SSH_USER", "root")
 	stageApp(t, dokkuRoot, "alpha", map[string][]string{"deploy": {"-v /a:/b"}})
 	if err := migrateApp("alpha", false); err != nil {
 		t.Fatalf("migrateApp: %v", err)
@@ -731,6 +732,7 @@ func TestMigrateAppRerunAddsMissingPhase(t *testing.T) {
 
 func TestMigrateAppRerunKeepsOverlappingPhase(t *testing.T) {
 	_, dokkuRoot := setupMigrationEnv(t)
+	t.Setenv("SSH_USER", "root")
 	stageApp(t, dokkuRoot, "alpha", map[string][]string{"run": {"-v /c:/b"}})
 	stageProcessOptions(t, "alpha", "worker", "deploy", []string{"-v /a:/b"})
 	if err := migrateApp("alpha", false); err != nil {
@@ -911,5 +913,296 @@ func TestMigrateAppRescansOlderMarkers(t *testing.T) {
 				t.Errorf("marker = %q, want %q", got, MigratedPropertyVersion)
 			}
 		})
+	}
+}
+
+func TestMigrateLeavesScopeWithUnreadableOption(t *testing.T) {
+	cases := []struct {
+		name        string
+		options     []string
+		wantWarning bool
+	}{
+		{name: "with a mount", options: []string{"--label 'a", "-v /a:/b"}, wantWarning: true},
+		{name: "without a mount", options: []string{"--label 'a"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, dokkuRoot := setupMigrationEnv(t)
+			stageApp(t, dokkuRoot, "alpha", map[string][]string{"deploy": tc.options})
+
+			warnings := captureStderr(t, func() {
+				if err := MigrateLegacyMounts(); err != nil {
+					t.Fatalf("MigrateLegacyMounts: %v", err)
+				}
+			})
+
+			if got := attachmentSummaries(t, "alpha"); len(got) != 0 {
+				t.Errorf("attachments = %v, want none", got)
+			}
+			if got := phaseOptions(t, "alpha", "deploy"); !equalSorted(got, tc.options) {
+				t.Errorf("options = %v, want %v", got, tc.options)
+			}
+			if got := strings.Contains(warnings, "storage:migrate alpha"); got != tc.wantWarning {
+				t.Errorf("warnings = %q, want a warning: %t", warnings, tc.wantWarning)
+			}
+			if !tc.wantWarning && warnings != "" {
+				t.Errorf("warnings = %q, want none", warnings)
+			}
+			if got := common.PropertyExists(PluginName, "alpha", MigratedProperty); got != tc.wantWarning {
+				t.Errorf("marker exists = %t, want %t", got, tc.wantWarning)
+			}
+		})
+	}
+}
+
+func TestMigrateStopsAtUnreadableDefaultScope(t *testing.T) {
+	cases := []struct {
+		name            string
+		defaultOptions  []string
+		workerOptions   []string
+		laterOptions    []string
+		wantAttachments []string
+		wantWorker      []string
+		repaired        map[string][]string
+		wantRepaired    []string
+	}{
+		{
+			name:            "default scope with a quoted mount",
+			defaultOptions:  []string{"'-v /a:/b"},
+			workerOptions:   []string{"-v /a:/b", "-v /c:/d"},
+			wantAttachments: []string{},
+			wantWorker:      []string{"-v /a:/b", "-v /c:/d"},
+			repaired:        map[string][]string{"_default_.deploy": {"-v /a:/b"}},
+			wantRepaired:    []string{"/a:/b:_default_:deploy", "/c:/d:worker:deploy"},
+		},
+		{
+			name:            "default scope with a quoted long mount",
+			defaultOptions:  []string{"'--volume=/a:/b"},
+			workerOptions:   []string{"-v /a:/b", "-v /c:/d"},
+			wantAttachments: []string{},
+			wantWorker:      []string{"-v /a:/b", "-v /c:/d"},
+			repaired:        map[string][]string{"_default_.deploy": {"-v /a:/b"}},
+			wantRepaired:    []string{"/a:/b:_default_:deploy", "/c:/d:worker:deploy"},
+		},
+		{
+			name:            "default scope with a double quoted mount",
+			defaultOptions:  []string{"\"--volume /a:/b"},
+			workerOptions:   []string{"-v /a:/b", "-v /c:/d"},
+			wantAttachments: []string{},
+			wantWorker:      []string{"-v /a:/b", "-v /c:/d"},
+			repaired:        map[string][]string{"_default_.deploy": {"-v /a:/b"}},
+			wantRepaired:    []string{"/a:/b:_default_:deploy", "/c:/d:worker:deploy"},
+		},
+		{
+			name:            "default scope with a mount",
+			defaultOptions:  []string{"--label 'a", "-v /a:/b"},
+			workerOptions:   []string{"-v /a:/b", "-v /c:/d"},
+			wantAttachments: []string{},
+			wantWorker:      []string{"-v /a:/b", "-v /c:/d"},
+			repaired:        map[string][]string{"_default_.deploy": {"-v /a:/b"}},
+			wantRepaired:    []string{"/a:/b:_default_:deploy", "/c:/d:worker:deploy"},
+		},
+		{
+			name:            "default scope without a mount",
+			defaultOptions:  []string{"--label 'a"},
+			workerOptions:   []string{"-v /a:/b"},
+			wantAttachments: []string{"/a:/b:worker:deploy"},
+			wantWorker:      []string{},
+			repaired:        map[string][]string{"_default_.deploy": {}},
+			wantRepaired:    []string{"/a:/b:worker:deploy"},
+		},
+		{
+			name:            "only the process scope",
+			defaultOptions:  []string{"-v /a:/b"},
+			workerOptions:   []string{"--label 'a", "-v /a:/b"},
+			laterOptions:    []string{"-v /e:/f"},
+			wantAttachments: []string{"/a:/b:_default_:deploy", "/e:/f:worker2:deploy"},
+			wantWorker:      []string{"--label 'a", "-v /a:/b"},
+			repaired:        map[string][]string{"worker.deploy": {"-v /a:/b"}},
+			wantRepaired:    []string{"/a:/b:_default_:deploy", "/e:/f:worker2:deploy"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, dokkuRoot := setupMigrationEnv(t)
+			t.Setenv("SSH_USER", "root")
+			stageApp(t, dokkuRoot, "alpha", map[string][]string{"deploy": tc.defaultOptions})
+			for property, options := range map[string][]string{"worker.deploy": tc.workerOptions, "worker2.deploy": tc.laterOptions} {
+				if err := common.PropertyListWrite("docker-options", "alpha", property, options); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			captureStderr(t, func() {
+				if err := MigrateLegacyMounts(); err != nil {
+					t.Fatal(err)
+				}
+			})
+			if got := attachmentSummaries(t, "alpha"); !equalSorted(got, tc.wantAttachments) {
+				t.Errorf("attachments = %v, want %v", got, tc.wantAttachments)
+			}
+			worker, err := dockeroptions.GetDockerOptionsForProcessPhase("alpha", "worker", "deploy")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !equalSorted(worker, tc.wantWorker) {
+				t.Errorf("worker options = %v, want %v", worker, tc.wantWorker)
+			}
+			if got := common.PropertyGet(PluginName, "alpha", MigratedProperty); got != MigratedPropertyVersion {
+				t.Errorf("marker = %q, want %q", got, MigratedPropertyVersion)
+			}
+
+			for property, options := range tc.repaired {
+				if err := common.PropertyListWrite("docker-options", "alpha", property, options); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for i := 0; i < 2; i++ {
+				warnings := captureStderr(t, func() {
+					if err := MigrateApp("alpha"); err != nil {
+						t.Fatal(err)
+					}
+				})
+				if warnings != "" {
+					t.Errorf("warnings after the repair = %q, want none", warnings)
+				}
+			}
+			if got := attachmentSummaries(t, "alpha"); !equalSorted(got, tc.wantRepaired) {
+				t.Errorf("attachments after the repair = %v, want %v", got, tc.wantRepaired)
+			}
+			for _, processType := range []string{DefaultProcessType, "worker"} {
+				options, err := dockeroptions.GetDockerOptionsForProcessPhase("alpha", processType, "deploy")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(options) != 0 {
+					t.Errorf("%s options after the repair = %v, want none", processType, options)
+				}
+			}
+		})
+	}
+}
+
+func TestMigrateLegacyMountsContinuesAfterFailedApp(t *testing.T) {
+	libRoot, dokkuRoot := setupMigrationEnv(t)
+	stageApp(t, dokkuRoot, "alpha", map[string][]string{"run": {"-v /a:/b"}})
+	stageApp(t, dokkuRoot, "beta", map[string][]string{"deploy": {"-v /c:/d"}})
+	unreadable := filepath.Join(libRoot, "config", "docker-options", "alpha", "_default_.deploy")
+	if err := os.Mkdir(unreadable, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	migrate := func() string {
+		return captureStderr(t, func() {
+			if err := MigrateLegacyMounts(); err != nil {
+				t.Fatalf("MigrateLegacyMounts: %v", err)
+			}
+		})
+	}
+
+	if warnings := migrate(); !strings.Contains(warnings, "Unable to migrate the volume docker options of alpha: ") {
+		t.Errorf("warnings = %q, want them to name alpha", warnings)
+	}
+	if got := attachmentSummaries(t, "beta"); !equalSorted(got, []string{"/c:/d:_default_:deploy"}) {
+		t.Errorf("beta attachments = %v, want the mount", got)
+	}
+	if common.PropertyExists(PluginName, "alpha", MigratedProperty) {
+		t.Error("alpha is marked as migrated, want no marker")
+	}
+
+	if err := os.Remove(unreadable); err != nil {
+		t.Fatal(err)
+	}
+	if warnings := migrate(); warnings != "" {
+		t.Errorf("warnings after the repair = %q, want none", warnings)
+	}
+	if got := attachmentSummaries(t, "alpha"); !equalSorted(got, []string{"/a:/b:_default_:run"}) {
+		t.Errorf("alpha attachments after the repair = %v, want the mount", got)
+	}
+}
+
+func TestMigrateLegacyMountsKeepsLongOption(t *testing.T) {
+	_, dokkuRoot := setupMigrationEnv(t)
+	long := "--label a=" + strings.Repeat("b", 100000)
+	stageApp(t, dokkuRoot, "alpha", map[string][]string{"deploy": {long, "-v /a:/b"}})
+
+	warnings := captureStderr(t, func() {
+		if err := MigrateLegacyMounts(); err != nil {
+			t.Fatalf("MigrateLegacyMounts: %v", err)
+		}
+	})
+	if warnings != "" {
+		t.Errorf("warnings = %.200q, want none", warnings)
+	}
+	if got := attachmentSummaries(t, "alpha"); !equalSorted(got, []string{"/a:/b:_default_:deploy"}) {
+		t.Errorf("attachments = %v, want the mount", got)
+	}
+	if got := phaseOptions(t, "alpha", "deploy"); !equalSorted(got, []string{long}) {
+		t.Errorf("got %d options, want only the long one unchanged", len(got))
+	}
+}
+
+func TestMigrateAppHostPathForCaller(t *testing.T) {
+	cases := []struct {
+		name     string
+		caller   string
+		migrate  func() error
+		migrated bool
+	}{
+		{name: "command as another user", caller: "dokku", migrate: func() error { return migrateApp("alpha", true) }},
+		{name: "command as root", caller: "root", migrate: func() error { return migrateApp("alpha", true) }, migrated: true},
+		{name: "install", caller: "dokku", migrate: MigrateLegacyMounts, migrated: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, dokkuRoot := setupMigrationEnv(t)
+			t.Setenv("SSH_USER", tc.caller)
+			stageApp(t, dokkuRoot, "alpha", map[string][]string{"deploy": {"-v /a:/b"}})
+
+			warnings := captureStderr(t, func() {
+				if err := tc.migrate(); err != nil {
+					t.Fatal(err)
+				}
+			})
+
+			wantAttachments, wantOptions := []string{}, []string{"-v /a:/b"}
+			if tc.migrated {
+				wantAttachments, wantOptions = []string{"/a:/b:_default_:deploy"}, []string{}
+			}
+			if got := attachmentSummaries(t, "alpha"); !equalSorted(got, wantAttachments) {
+				t.Errorf("attachments = %v, want %v", got, wantAttachments)
+			}
+			if got := phaseOptions(t, "alpha", "deploy"); !equalSorted(got, wantOptions) {
+				t.Errorf("options = %v, want %v", got, wantOptions)
+			}
+			if got := strings.Contains(warnings, "Host paths must be a directory in"); got == tc.migrated {
+				t.Errorf("warnings = %q, want a warning: %t", warnings, !tc.migrated)
+			}
+		})
+	}
+}
+
+// TestMigrateAppChecksDokkuHostPath covers installs where the Docker daemon
+// sees the storage directory at another path. The host path rule applies to the
+// path as Dokku sees it.
+func TestMigrateAppChecksDokkuHostPath(t *testing.T) {
+	libRoot, dokkuRoot := setupMigrationEnv(t)
+	t.Setenv("DOKKU_LIB_HOST_ROOT", "/srv/dokku-lib")
+	t.Setenv("SSH_USER", "dokku")
+	stageApp(t, dokkuRoot, "alpha", map[string][]string{"deploy": {"-v /srv/dokku-lib/data/storage/x:/x"}})
+
+	if err := migrateApp("alpha", true); err != nil {
+		t.Fatalf("migrateApp: %v", err)
+	}
+
+	want := []string{libRoot + "/data/storage/x:/x:_default_:deploy"}
+	if got := attachmentSummaries(t, "alpha"); !equalSorted(got, want) {
+		t.Errorf("attachments = %v, want %v", got, want)
+	}
+	if got := phaseOptions(t, "alpha", "deploy"); len(got) != 0 {
+		t.Errorf("options = %v, want none", got)
 	}
 }

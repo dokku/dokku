@@ -39,6 +39,18 @@ dokku buildpacks:list node-js-app
        https://github.com/heroku/heroku-buildpack-nodejs.git
 ```
 
+Buildpacks are listed as they were added, so a buildpack added by name is listed by that name:
+
+```shell
+# running for an app with a buildpack added as heroku/nodejs
+dokku buildpacks:list node-js-app
+```
+
+```
+-----> test buildpack urls
+       heroku/nodejs
+```
+
 ### Adding custom buildpacks
 
 > Please check the documentation for your particular buildpack as you may need to include configuration files (such as a Procfile) in your project root.
@@ -48,6 +60,22 @@ To add a custom buildpack, use the `buildpacks:add` command:
 ```shell
 dokku buildpacks:add node-js-app https://github.com/heroku/heroku-buildpack-nodejs.git
 ```
+
+A buildpack may also be specified by name in the form `organization/buildpack-name`:
+
+```shell
+dokku buildpacks:add node-js-app heroku/nodejs
+```
+
+Names are stored as typed. When the app is built, a name is expanded to a git url, such as `https://github.com/heroku/heroku-buildpack-nodejs.git`, for every builder except `pack`, which uses the name itself. The following forms are only accepted by the `pack` builder, and a deploy fails with `Invalid buildpack specified` when the app uses another builder:
+
+- `heroku/nodejs@1.2.3`: a name with a version.
+- `docker://example/buildpack:1`: an image.
+- `urn:cnb:builder:heroku/nodejs` and `urn:cnb:registry:heroku/nodejs`: a buildpack of the builder or of the buildpack registry.
+- `from=builder`: the buildpacks of the builder.
+- `https://example.com/buildpack.tgz`: the url of an archive with a single path segment.
+
+The `pack` builder cannot use git urls. See [Specifying buildpacks](/docs/deployment/builders/cloud-native-buildpacks.md#specifying-buildpacks) for more information.
 
 Buildpack urls may only contain letters, numbers, and the characters `.`, `_`, `~`, `?`, `#`, `@`, `+`, `,`, `=`, `%`, `:`, `/` and `-`. A deploy fails if the app has an invalid buildpack.
 
@@ -118,6 +146,8 @@ A single buildpack can be removed by name via the `buildpacks:remove` command.
 dokku buildpacks:remove node-js-app https://github.com/heroku/heroku-buildpack-ruby.git
 ```
 
+Either form of a buildpack can be given, so `heroku/ruby` also removes `https://github.com/heroku/heroku-buildpack-ruby.git`, and the url also removes the name.
+
 Buildpacks can also be removed by index via the `--index` flag. This flag is specified starting at a 1-index value.
 
 ```shell
@@ -168,7 +198,7 @@ Buildpacks can also be specified in the `app.json` file at the root of your repo
 
 Buildpacks configured via `buildpacks:add` or `buildpacks:set` commands take precedence over those specified in `app.json`. If no buildpacks are configured via commands and `app.json` contains a `buildpacks` entry, those buildpacks will be used.
 
-Shorthand buildpack references (e.g., `heroku/python`) are expanded to full GitHub URLs automatically.
+Shorthand buildpack references (e.g., `heroku/python`) are expanded to full GitHub URLs when the app is built, for every builder except `pack`, which uses the name.
 
 ### Displaying buildpack reports for an app
 

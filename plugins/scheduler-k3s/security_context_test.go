@@ -93,6 +93,18 @@ func TestGetSecurityContextMergesScopes(t *testing.T) {
 	}
 }
 
+func TestGetSecurityContextFailsOnOptionsThatCannotBeParsed(t *testing.T) {
+	setupDockerOptions(t, "test-app", map[string][]string{"_default_.deploy": {"--cap-add=NET_ADMIN", "--label 'a"}})
+
+	got, err := getSecurityContext("test-app", "web", "deploy")
+	if err == nil || !strings.Contains(err.Error(), "docker-options:clear test-app deploy") {
+		t.Errorf("error = %v, want it to contain the clear command", err)
+	}
+	if !reflect.DeepEqual(got, SecurityContext{}) {
+		t.Errorf("got %#v, want an empty context", got)
+	}
+}
+
 func TestProcessSecurityContext(t *testing.T) {
 	setupDockerOptions(t, "test-app", map[string][]string{
 		"_default_.deploy": {"--privileged", "--cap-add=NET_ADMIN"},

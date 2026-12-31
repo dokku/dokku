@@ -28,6 +28,8 @@ func TriggerInstall() error {
 		return fmt.Errorf("Unable to rewrite docker-options into canonical form: %v", err)
 	}
 
+	warnUnusableOptions()
+
 	return nil
 }
 
@@ -74,7 +76,11 @@ func TriggerDockerArgs(phase, appName, imageSourceType string) error {
 		return err
 	}
 
-	return emitFilteredOptions(appName, phase, imageSourceType, options)
+	if err := ValidateStoredOptions(appName, DefaultProcessType, phase, options); err != nil {
+		return err
+	}
+
+	return emitFilteredOptions(appName, DefaultProcessType, phase, imageSourceType, options)
 }
 
 // TriggerDockerArgsProcessDeploy implements docker-args-process-deploy. It
@@ -101,14 +107,18 @@ func TriggerDockerArgsProcessDeploy(appName, processType string) error {
 		return err
 	}
 
-	return emitFilteredOptions(appName, "deploy", "", options)
+	if err := ValidateStoredOptions(appName, processType, "deploy", options); err != nil {
+		return err
+	}
+
+	return emitFilteredOptions(appName, processType, "deploy", "", options)
 }
 
 // emitFilteredOptions writes filtered docker options to stdout, prefixed with
 // a single space so concatenation with prior output stays well-formed. Options
 // a builder does not support are only dropped in the build phase, as the
 // containers created in other phases support every docker option.
-func emitFilteredOptions(appName, phase, imageSourceType string, options []string) error {
+func emitFilteredOptions(appName, processType, phase, imageSourceType string, options []string) error {
 	for _, option := range options {
 		option = strings.TrimSpace(option)
 		if option == "" || strings.HasPrefix(option, "#") {
@@ -116,10 +126,10 @@ func emitFilteredOptions(appName, phase, imageSourceType string, options []strin
 		}
 
 		if err := validateOptionLabels(option); err != nil {
-			return fmt.Errorf("%w, remove the option with docker-options:remove %s %s", err, appName, phase)
+			return fmt.Errorf("%w. %s", err, removalInstructions(appName, processType, phase, []string{option}))
 		}
 
-		if strings.HasPrefix(option, "--restart") {
+		if isStoredOption(option, "--restart") {
 			if phase == "deploy" {
 				fmt.Printf(" %s", option)
 			}
@@ -141,19 +151,16 @@ func emitFilteredOptions(appName, phase, imageSourceType string, options []strin
 func isUnsupportedBuildOption(imageSourceType string, option string) bool {
 	switch imageSourceType {
 	case "dockerfile", "nixpacks", "railpack":
-		return hasAnyPrefix(option, "--link", "-v", "--volume")
+		return isStoredOption(option, "--link", "-v", "--volume")
 	case "herokuish":
-		return hasAnyPrefix(option, "--file", "--build-arg")
+		return isStoredOption(option, "--file", "--build-arg")
 	}
 
 	return false
 }
 
-func hasAnyPrefix(s string, prefixes ...string) bool {
-	for _, prefix := range prefixes {
-		if s == prefix || strings.HasPrefix(s, prefix+"=") || strings.HasPrefix(s, prefix+" ") {
-			return true
-		}
-	}
-	return false
+// isStoredOption reports whether a stored option sets one of the named options
+func isStoredOption(option string, names ...string) bool {
+	name, _, _ := ParseStoredOption(option, names)
+	return name != ""
 }

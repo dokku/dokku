@@ -85,7 +85,9 @@ func TriggerPostDelete(appName string) error {
 	return common.PropertyDestroy("buildpacks", appName)
 }
 
-// TriggerPostExtract writes a .buildpacks file into the app
+// TriggerPostExtract writes a .buildpacks file into the app. The list is written
+// before the builder is detected, as detection looks for the file, and is then
+// replaced with git urls unless the builder is pack.
 func TriggerPostExtract(appName string, sourceWorkDir string) error {
 	buildpacks, err := getBuildpacks(appName)
 	if err != nil {
@@ -93,14 +95,21 @@ func TriggerPostExtract(appName string, sourceWorkDir string) error {
 	}
 
 	if len(buildpacks) == 0 {
-		return rewriteBuildpacksFile(sourceWorkDir)
+		return rewriteBuildpacksFile(appName, sourceWorkDir)
 	}
 
-	for i, buildpack := range buildpacks {
-		buildpacks[i], err = validBuildpackURL(buildpack)
-		if err != nil {
-			return err
-		}
+	if err := writeBuildpacksFile(sourceWorkDir, buildpacks); err != nil {
+		return err
+	}
+
+	builder := detectBuilder(appName, sourceWorkDir)
+	if builder == "pack" {
+		return nil
+	}
+
+	buildpacks, err = buildpacksForBuilder(builder, buildpacks)
+	if err != nil {
+		return err
 	}
 
 	return writeBuildpacksFile(sourceWorkDir, buildpacks)

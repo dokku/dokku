@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
+source "$PLUGIN_CORE_AVAILABLE_PATH/common/functions"
 source "$PLUGIN_CORE_AVAILABLE_PATH/common/property-functions"
+source "$PLUGIN_AVAILABLE_PATH/builder-pack/internal-functions"
+source "$PLUGIN_AVAILABLE_PATH/config/functions"
 set -eo pipefail
 [[ $DOKKU_TRACE ]] && set -x
 
@@ -8,6 +11,8 @@ trigger-builder-pack-install() {
   declare trigger="install"
 
   fn-plugin-property-setup "builder-pack"
+
+  fn-builder-pack-warn-buildpack-url || dokku_log_warn "Unable to check BUILDPACK_URL of the apps that use pack"
 }
 
 trigger-builder-pack-install "$@"

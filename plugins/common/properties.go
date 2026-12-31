@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -250,7 +251,7 @@ func PropertyListWrite(pluginName string, appName string, property string, value
 	})
 }
 
-// PropertyListGet returns a property list
+// PropertyListGet returns a property list. Entries may have any length.
 func PropertyListGet(pluginName string, appName string, property string) (lines []string, err error) {
 	if !PropertyExists(pluginName, appName, property) {
 		return lines, nil
@@ -268,6 +269,7 @@ func PropertyListGet(pluginName string, appName string, property string) (lines 
 	defer file.Close()
 
 	scanner := bufio.NewScanner(file)
+	scanner.Buffer(nil, math.MaxInt)
 	for scanner.Scan() {
 		lines = append(lines, scanner.Text())
 	}
@@ -281,33 +283,12 @@ func PropertyListGet(pluginName string, appName string, property string) (lines 
 
 // PropertyListLength returns the length of a property list
 func PropertyListLength(pluginName string, appName string, property string) (length int, err error) {
-	if !PropertyExists(pluginName, appName, property) {
-		return length, nil
-	}
-
-	propertyPath, err := getPropertyPath(pluginName, appName, property)
+	lines, err := PropertyListGet(pluginName, appName, property)
 	if err != nil {
-		return length, err
+		return 0, err
 	}
 
-	file, err := os.Open(propertyPath)
-	if err != nil {
-		return length, err
-	}
-	defer file.Close()
-
-	var lines []string
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		lines = append(lines, scanner.Text())
-	}
-
-	if err = scanner.Err(); err != nil {
-		return length, fmt.Errorf("Unable to read %s config value for %s.%s: %s", pluginName, appName, property, err.Error())
-	}
-
-	length = len(lines)
-	return length, nil
+	return len(lines), nil
 }
 
 // PropertyListGetByIndex returns an entry within property list by index
@@ -436,8 +417,15 @@ func (p *LockedProperties) Delete(property string) error {
 	return PropertyDelete(p.pluginName, p.appName, property)
 }
 
-// ListWrite completely rewrites a list property
+// ListWrite completely rewrites a list property. Entries are stored one per
+// line, so a value that contains a line break is refused.
 func (p *LockedProperties) ListWrite(property string, values []string) error {
+	for _, line := range values {
+		if strings.Contains(line, "\n") {
+			return fmt.Errorf("Unable to write %s config value %s.%s: list values must not contain line breaks", p.pluginName, p.appName, property)
+		}
+	}
+
 	var b strings.Builder
 	for _, line := range values {
 		b.WriteString(line)
@@ -790,8 +778,7 @@ func migrateConfigEntry(pluginName string, appName string, configVar string, ent
 	}
 
 	if entry.ListProperty {
-		values := strings.Split(value, " ")
-		if err := PropertyListWrite(pluginName, appName, entry.Property, values); err != nil {
+		if err := PropertyListWrite(pluginName, appName, entry.Property, splitConfigList(value)); err != nil {
 			return err
 		}
 	} else {
@@ -818,6 +805,12 @@ func migrateConfigEntry(pluginName string, appName string, configVar string, ent
 	}
 
 	return nil
+}
+
+// splitConfigList splits the value of a config variable that holds a list into
+// its entries, which may be separated by any whitespace
+func splitConfigList(value string) []string {
+	return strings.Fields(value)
 }
 
 // getPropertyPath returns the path of a property file. Property names are

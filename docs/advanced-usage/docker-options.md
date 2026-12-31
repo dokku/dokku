@@ -73,11 +73,29 @@ The following options are refused for some values:
 - `--security-opt`: any value other than `no-new-privileges`, `no-new-privileges:true` or `no-new-privileges=true`.
 - `--cache-to` and `--cache-from`: `type=local`.
 - the `pack` option `--cache`: `format=bind`, or `format=volume` with a `name`.
-- `--buildpack`, `-b`, `--pre-buildpack`, `--post-buildpack` and `--extension`: a value starting with `/`, `~` or `file:`, or with a `..` path segment. The `nixpacks` builder reads `-b` as `--build-cmd`, so a build command starting with an absolute path must use `--build-cmd` or be added by `root`.
+- `--buildpack`, `-b`, `--pre-buildpack`, `--post-buildpack` and `--extension`: a value starting with `/`, `~` or `file:`, or with a `..` path segment. Every value of a comma-separated `--buildpack`, `-b` or `--extension` list is checked. The values are also checked after percent-decoding, where a percent sign that does not start a valid encoding is kept as it is. The `nixpacks` builder reads `-b` as `--build-cmd`, so a build command starting with an absolute path must use `--build-cmd` or be added by `root`.
 
 An option that is checked by value is also refused when its value is not part of the same option, such as `docker-options:add node-js-app deploy "--network"`, and a value that cannot be parsed is refused.
 
 Options added before this check was added keep working. Review them with `docker-options:report <app>`, and remove them with `docker-options:remove`.
+
+#### Stored options that cannot be parsed
+
+Commands that use docker options, such as a deploy, fail when a stored option cannot be parsed, for example because it has an unbalanced quote. The error names the app, the phase and the process type. Installing or upgrading Dokku, or installing a plugin, also shows a warning for each stored option that cannot be parsed or that sets a [reserved label](#add-docker-options), until it is repaired. The warnings only show the name of an option, not its value. An option that cannot be parsed cannot be matched by `docker-options:remove`. Note the valid options, clear the phase, and then add the valid options again:
+
+```shell
+dokku docker-options:list node-js-app --phase deploy
+dokku docker-options:clear node-js-app deploy
+dokku docker-options:add node-js-app deploy "--ulimit nofile=12"
+```
+
+For options scoped to a process type, use the `--process` flag:
+
+```shell
+dokku docker-options:list node-js-app --process worker --phase deploy
+dokku docker-options:clear --process worker node-js-app deploy
+dokku docker-options:add --process worker node-js-app deploy "--ulimit nofile=12"
+```
 
 ### Commands
 
@@ -103,7 +121,9 @@ dokku docker-options:add node-js-app deploy "--ulimit nofile=12" "--shm-size 256
 
 Every word that starts with `-` begins a new stored option, and the words after it up to the next such word are kept as that option's value. A value that itself starts with `-` must therefore be joined to its flag with `=`, such as `--label=-x` rather than `--label -x`. Stored options are kept sorted, so the order in which they are added is not preserved. Tooling that inspects or restricts `docker-options:add` calls should read the options the way Dokku groups them, from `docker-options:list` or `docker-options:report`, rather than from the raw command line.
 
-Labels with keys that start with `com.dokku.` or `org.label-schema.`, along with the `dokku` label, are set by Dokku on its own containers and images and cannot be added with `docker-options:add`. Options already stored with such a label cause the deploy to fail until they are removed with `docker-options:remove`. Labels read from a file with `--label-file` are not checked, but Dokku's own labels are applied after any option, so they always take precedence.
+An option may not contain control characters such as line breaks or tabs. Line breaks between options are allowed. An option may not start or end with Unicode whitespace such as a no-break space. Quotes only allow it at the end of a value that also contains a character that needs quoting, such as a plain space. A quoted plain space is allowed.
+
+Labels with keys that start with `com.dokku.` or `org.label-schema.`, along with the `dokku` label, are set by Dokku on its own containers and images and cannot be added with `docker-options:add`. Options already stored with such a label cause the deploy to fail until they are removed. The error and the warning on install show the command to run: `docker-options:remove`, or `docker-options:clear` when the label is stored on one line with other options. Clearing removes every option of that phase and process type, so note the valid options and add them again. Labels read from a file with `--label-file` are not checked, but Dokku's own labels are applied after any option, so they always take precedence.
 
 Option values are stored and passed to the container verbatim. Quoting only controls how a value is split into words - no shell expansion is performed, so `$(...)`, backticks, `$VAR`, and globs are treated literally rather than being interpreted by the shell. This is what lets values such as a Traefik router rule be applied as-is:
 
