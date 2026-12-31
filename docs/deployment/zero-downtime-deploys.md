@@ -81,6 +81,13 @@ dokku checks:disable node-js-app worker
 -----> Disabling zero downtime for app's (node-js-app) proctypes (worker)
 ```
 
+While checks are disabled or skipped for all processes of an app, changing them for single process types fails. Run `checks:enable` for the app first:
+
+```shell
+dokku checks:enable node-js-app
+dokku checks:disable node-js-app worker
+```
+
 ### Displaying checks reports for an app
 
 > [!IMPORTANT]

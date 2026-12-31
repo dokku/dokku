@@ -103,3 +103,57 @@ teardown() {
   assert_success
   assert_output "2"
 }
+
+@test "(core) [global-flags] flags after the command name belong to the command" {
+  run /bin/bash -c "dokku enter $TEST_APP web --app missing-app"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_not_contains "missing-app"
+
+  run /bin/bash -c "dokku storage:exec missing-entry -- ls --app missing-app"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains 'storage entry "missing-entry" does not exist'
+
+  run /bin/bash -c "dokku run --app $TEST_APP true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Unknown flag --app"
+}
+
+@test "(core) [global-flags] flags within quoted values are kept over ssh" {
+  run ssh "dokku@$DOKKU_DOMAIN" config:set --no-restart "$TEST_APP" "\"MSG=use --app missing-app now\""
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku config:get $TEST_APP MSG"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "use --app missing-app now"
+
+  run /bin/bash -c "ssh dokku@$DOKKU_DOMAIN -- --app $TEST_APP config:get MSG 2>/dev/null"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "use --app missing-app now"
+}
+
+@test "(core) [global-flags] --quiet and --trace apply over ssh" {
+  run ssh "dokku@$DOKKU_DOMAIN" -- --quiet apps:list
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_not_contains "My Apps"
+  assert_output_contains "$TEST_APP"
+
+  run /bin/bash -c "ssh dokku@$DOKKU_DOMAIN -- --trace apps:list 2>&1 >/dev/null"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "execute_dokku_cmd apps:list" -1
+}

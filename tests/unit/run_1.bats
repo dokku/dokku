@@ -171,6 +171,19 @@ teardown() {
   assert_success
   assert_output "sleeping for 60 seconds"
 
+  run /bin/bash -c "dokku run:logs $TEST_APP --num=1 -q"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "sleeping for 60 seconds"
+
+  run /bin/bash -c "dokku run:list $TEST_APP --format ''"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "$TEST_APP run containers"
+  assert_output_contains "NAMES"
+
   run /bin/bash -c "dokku run:logs --container $RUN_CONTAINER -q"
   echo "output: $output"
   echo "status: $status"
@@ -203,6 +216,258 @@ teardown() {
   assert_output_contains "Specified container does not exist"
 }
 
+@test "(run:logs) [flags] accepts --num=value and refuses -n without a value" {
+  run /bin/bash -c "dokku run:logs --num=abc $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid value for num: must be an integer"
+
+  run /bin/bash -c "dokku run:logs $TEST_APP -n"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "expected -n to have an argument"
+
+  run /bin/bash -c "dokku run:logs --app $TEST_APP --num=abc --force"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid value for num: must be an integer"
+
+  run /bin/bash -c "dokku run:logs $TEST_APP --container"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "expected --container to have an argument"
+
+  run /bin/bash -c "dokku run:logs $TEST_APP --app"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "expected --app to have an argument"
+}
+
+@test "(run:list) [flags] accepts trailing global flags and refuses --app without a value" {
+  run /bin/bash -c "dokku run:list --app $TEST_APP --format json --force"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku run:list $TEST_APP --app"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "expected --app to have an argument"
+
+  run /bin/bash -c "dokku run:list $TEST_APP --format"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "expected --format to have an argument"
+}
+
+@test "(run:stop) [flags] refuses --container without a value" {
+  run /bin/bash -c "dokku run:stop $TEST_APP --container"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "expected --container to have an argument"
+
+  run /bin/bash -c "dokku run:stop $TEST_APP --container ''"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "expected --container to have an argument"
+
+  run /bin/bash -c "dokku run:stop $TEST_APP --container="
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "expected --container to have an argument"
+
+  run /bin/bash -c "dokku run:stop --app $TEST_APP --container other-app.run.1 --force"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Specified app does not match app in container name"
+
+  run /bin/bash -c "dokku run:stop $TEST_APP --app"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "expected --app to have an argument"
+}
+
+@test "(run) [flags] run:list, run:logs and run:stop refuse unknown flags" {
+  run /bin/bash -c "dokku run:list --unknown $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Unknown flag --unknown"
+
+  run /bin/bash -c "dokku run:logs --unknown $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Unknown flag --unknown"
+
+  run /bin/bash -c "dokku run:stop --unknown $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Unknown flag --unknown"
+
+  run /bin/bash -c "dokku run:list $TEST_APP -x"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Unknown flag -x"
+
+  run /bin/bash -c "dokku run:logs $TEST_APP -x"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Unknown flag -x"
+
+  run /bin/bash -c "dokku run:stop $TEST_APP -x"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Unknown flag -x"
+}
+
+@test "(run:list) [flags] refuses two different app names" {
+  run /bin/bash -c "dokku run:list $TEST_APP --app other-app"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Only one app can be specified"
+
+  run /bin/bash -c "dokku --app other-app run:list $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Only one app can be specified"
+
+  run /bin/bash -c "dokku run:list --app other-app $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Only one app can be specified"
+
+  run /bin/bash -c "dokku run:list $TEST_APP other-app"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Only one app can be specified"
+
+  run /bin/bash -c "dokku run:list $TEST_APP ''"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Only one app can be specified"
+}
+
+@test "(run:logs) [flags] refuses two different app names" {
+  run /bin/bash -c "dokku run:logs $TEST_APP --app other-app"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Only one app can be specified"
+
+  run /bin/bash -c "dokku --app other-app run:logs $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Only one app can be specified"
+
+  run /bin/bash -c "dokku run:logs --app other-app $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Only one app can be specified"
+
+  run /bin/bash -c "dokku run:logs $TEST_APP other-app"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Only one app can be specified"
+
+  run /bin/bash -c "dokku run:logs $TEST_APP ''"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Only one app can be specified"
+}
+
+@test "(run:stop) [flags] refuses two different app names" {
+  run /bin/bash -c "dokku run:stop $TEST_APP --app other-app"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Only one app can be specified"
+
+  run /bin/bash -c "dokku --app other-app run:stop $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Only one app can be specified"
+
+  run /bin/bash -c "dokku run:stop --app other-app $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Only one app can be specified"
+
+  run /bin/bash -c "dokku run:stop $TEST_APP other-app"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Only one app can be specified"
+
+  run /bin/bash -c "dokku run:stop $TEST_APP ''"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Only one app can be specified"
+}
+
+@test "(run) [flags] run:list, run:logs and run:stop accept the same app name twice" {
+  run /bin/bash -c "dokku run:list $TEST_APP --app $TEST_APP --format json"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku --app $TEST_APP run:list $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku run:list '' $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku --app $TEST_APP run:logs $TEST_APP -n abc"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid value for num: must be an integer"
+
+  run /bin/bash -c "dokku --app $TEST_APP run:stop $TEST_APP --container other-app.run.1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Specified app does not match app in container name"
+
+  run /bin/bash -c "dokku run:list '' $TEST_APP other-app"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Only one app can be specified"
+}
+
 @test "(run) [flags] refuses unknown flags" {
   run /bin/bash -c "dokku run --cron-id abc123 $TEST_APP true"
   echo "output: $output"
@@ -217,6 +482,58 @@ teardown() {
   assert_output_contains "Unknown flag --concurrency-policy"
 }
 
+@test "(run) [flags] flags of run are read after a leading --app" {
+  run /bin/bash -c "dokku --app $TEST_APP run --unknown true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Unknown flag --unknown"
+
+  run /bin/bash -c "dokku run $TEST_APP --unknown"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_not_contains "Unknown flag"
+
+  run /bin/bash -c "dokku --app $TEST_APP run -- --unknown"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_not_contains "Unknown flag"
+
+  run /bin/bash -c "dokku --app $TEST_APP run --ttl-seconds abc true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "--ttl-seconds must be a positive integer"
+
+  run /bin/bash -c "dokku --app $TEST_APP run:detached --ttl-seconds abc true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "--ttl-seconds must be a positive integer"
+
+  run /bin/bash -c "dokku run -- $TEST_APP true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Unknown flag --"
+}
+
+@test "(run) [flags] refuses flags without a value" {
+  run /bin/bash -c "dokku --app $TEST_APP run --ttl-seconds"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "expected --ttl-seconds to have an argument"
+
+  run /bin/bash -c "dokku --app $TEST_APP run -e '' true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "expected -e to have an argument"
+}
+
 @test "(run) [args] env values and labels are passed as single arguments" {
   run deploy_app
   echo "output: $output"
@@ -224,6 +541,12 @@ teardown() {
   assert_success
 
   run /bin/bash -c "dokku run -e 'SPACED=a --label=com.example.audit=1' $TEST_APP env | grep -cx -- 'SPACED=a --label=com.example.audit=1'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "1"
+
+  run /bin/bash -c "dokku --app $TEST_APP run --no-tty -e A=B env | grep -cx A=B"
   echo "output: $output"
   echo "status: $status"
   assert_success

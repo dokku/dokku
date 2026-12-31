@@ -650,6 +650,28 @@ fn-sudo-preserve-env-flag() {
   echo "--preserve-env=${joined%,}"
 }
 
+fn-cli-takes-raw-arguments() {
+  declare desc="returns 0 if arguments after the command name belong to the command instead of to dokku"
+  declare COMMAND="$1"
+
+  case "$COMMAND" in
+    run | run:detached | enter | storage:exec | backup:export | backup:import)
+      return 0
+      ;;
+  esac
+
+  return 1
+}
+
+fn-require-flag-value() {
+  declare desc="fails if no argument follows a flag, given the number of arguments remaining after it"
+  declare FLAG="$1" REMAINING_COUNT="$2"
+
+  if [[ "$REMAINING_COUNT" -lt 1 ]]; then
+    dokku_log_fail "expected $FLAG to have an argument"
+  fi
+}
+
 parse_args() {
   declare desc="top-level cli arg parser"
   local next_index=1
@@ -665,7 +687,10 @@ parse_args() {
       continue
     fi
 
-    [[ "$arg" =~ ^--.* ]] || leading=false
+    if [[ "$leading" == "true" ]] && [[ ! "$arg" =~ ^--.* ]]; then
+      leading=false
+      fn-cli-takes-raw-arguments "$arg" && break
+    fi
 
     case "$arg" in
       --quiet)
@@ -1154,11 +1179,23 @@ fn-in-array() {
 remove_val_from_list() {
   declare desc="remove value ($1) from list ($2) separated by delimiter ($3) (delimiter defaults to comma) and return list"
   local value="$1" list="$2" delimiter="${3:-,}"
-  list="${list//$value/}"
-  list="${list//$delimiter$delimiter/$delimiter}"
-  list="${list/#$delimiter/}"
-  list="${list/%$delimiter/}"
-  echo "$list"
+  local LC_ALL=C separator="$delimiter" item result
+  local -a items=() kept=()
+
+  # mapfile splits on a single byte only
+  if [[ "${#delimiter}" -gt 1 ]]; then
+    separator=$'\x1f'
+    list="${list//"$delimiter"/$separator}"
+  fi
+
+  mapfile -t -d "$separator" items < <(printf '%s' "$list")
+  for item in "${items[@]}"; do
+    [[ -z "$item" || "$item" == "$value" ]] && continue
+    kept+=("$delimiter$item")
+  done
+
+  printf -v result '%s' "${kept[@]}"
+  echo "${result#"$delimiter"}"
 }
 
 add_val_to_list() {

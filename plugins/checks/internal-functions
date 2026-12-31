@@ -43,6 +43,19 @@ fn-checks-global-wait-to-retire() {
   fn-plugin-property-get-default "checks" "--global" "wait-to-retire" ""
 }
 
+fn-checks-verify-not-all() {
+  declare desc="fails if checks are disabled or skipped for all processes of an app"
+  declare APP="$1" DISABLED="$2" SKIPPED="$3"
+
+  if [[ "$(is_val_in_list "_all_" "$DISABLED")" == "true" ]]; then
+    dokku_log_fail "Zero downtime is disabled for all processes of $APP, run 'dokku checks:enable $APP' before changing single processes"
+  fi
+
+  if [[ "$(is_val_in_list "_all_" "$SKIPPED")" == "true" ]]; then
+    dokku_log_fail "Zero downtime checks are skipped for all processes of $APP, run 'dokku checks:enable $APP' before changing single processes"
+  fi
+}
+
 fn-checks-wait-to-retire() {
   declare APP="$1"
 

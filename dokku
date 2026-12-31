@@ -71,15 +71,16 @@ source "$PLUGIN_CORE_AVAILABLE_PATH/common/functions"
 
 # the original argv is kept so the re-exec as the dokku user can replay it verbatim
 # and let the child re-parse the global flags for itself. parse_args and the
-# flag-stripping loop below must therefore stay pure functions of argv.
-parse_args "$@"
+# flag-stripping loop below must therefore stay pure functions of argv. over ssh, argv
+# is split without regard to quotes, so parsing is left to the inner call further down.
+[[ -n "$SSH_ORIGINAL_COMMAND" ]] || parse_args "$@"
 args=("$@")
 skip_arg=false
 if [[ "${args[0]}" =~ ^--.* ]]; then
   for arg in "$@"; do
     $skip_arg && skip_arg=false && continue
     if [[ "$arg" == "--version" ]]; then
-      continue
+      break
     fi
     if [[ "$arg" == "--app" ]]; then
       shift 2 && skip_arg=true
@@ -128,6 +129,10 @@ if [[ -n "$SSH_ORIGINAL_COMMAND" ]]; then
   fi
   exit $exit_code
 fi
+
+# --trace is only known after parsing, so the check at the top misses it when no parent
+# process exported DOKKU_TRACE
+[[ $DOKKU_TRACE ]] && set -x
 
 if ! dokku_auth "$@"; then
   dokku_log_fail "Access denied"

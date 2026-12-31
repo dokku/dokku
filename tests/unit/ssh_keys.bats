@@ -456,3 +456,174 @@ teardown() {
   assert_success
   assert_output "[]"
 }
+
+@test "(ssh-keys:list) [flags] accepts both flag forms in any position" {
+  run /bin/bash -c "dokku ssh-keys:add new-user /tmp/testkey.pub"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku ssh-keys:list --format=json new-user | jq length"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "1"
+
+  run /bin/bash -c "dokku ssh-keys:list new-user --format json | jq length"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "1"
+
+  run /bin/bash -c "dokku ssh-keys:list new-user --quiet --format json | jq length"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "1"
+
+  run /bin/bash -c "dokku ssh-keys:list new-user --format"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "expected --format to have an argument"
+}
+
+@test "(ssh-keys:remove) [flags] accepts --fingerprint=value" {
+  run /bin/bash -c "dokku ssh-keys:add new-user /tmp/testkey.pub"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku ssh-keys:list new-user | cut -d' ' -f1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_exists
+  local fingerprint="$output"
+
+  run /bin/bash -c "dokku ssh-keys:remove --fingerprint=$fingerprint --force"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku ssh-keys:list new-user | wc -l"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "0"
+}
+
+@test "(ssh-keys:remove) refuses a name together with a fingerprint" {
+  run /bin/bash -c "dokku ssh-keys:add new-user /tmp/testkey.pub"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku ssh-keys:list new-user | cut -d' ' -f1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_exists
+  local fingerprint="$output"
+
+  run /bin/bash -c "dokku ssh-keys:remove new-user --fingerprint $fingerprint"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Specify either a name or a fingerprint to remove a key, not both"
+
+  run /bin/bash -c "dokku ssh-keys:list new-user | wc -l"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "1"
+}
+
+@test "(ssh-keys:remove) refuses more than one fingerprint" {
+  run /bin/bash -c "dokku ssh-keys:add new-user /tmp/testkey.pub"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku ssh-keys:add another-user /tmp/testkey-no-newline.pub"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku ssh-keys:list new-user | cut -d' ' -f1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_exists
+  local fingerprint="$output"
+
+  run /bin/bash -c "dokku ssh-keys:list another-user | cut -d' ' -f1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_exists
+  local other_fingerprint="$output"
+
+  run /bin/bash -c "dokku ssh-keys:remove --fingerprint $fingerprint --fingerprint $other_fingerprint"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Only one fingerprint can be specified"
+
+  run /bin/bash -c "dokku ssh-keys:remove --fingerprint=$fingerprint --fingerprint=$other_fingerprint"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Only one fingerprint can be specified"
+
+  run /bin/bash -c "dokku ssh-keys:list new-user | wc -l"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "1"
+
+  run /bin/bash -c "dokku ssh-keys:list another-user | wc -l"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "1"
+}
+
+@test "(ssh-keys:remove) removes only the first name" {
+  run /bin/bash -c "dokku ssh-keys:add new-user /tmp/testkey.pub"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku ssh-keys:add another-user /tmp/testkey-no-newline.pub"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku ssh-keys:remove new-user another-user"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku ssh-keys:list new-user | wc -l"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "0"
+
+  run /bin/bash -c "dokku ssh-keys:list another-user | wc -l"
+  echo "output: $output"
+  echo "status: $status"
+  assert_output "1"
+}
+
+@test "(ssh-keys) [flags] list and remove refuse unknown flags" {
+  run /bin/bash -c "dokku ssh-keys:list --unknown"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Unknown flag --unknown"
+
+  run /bin/bash -c "dokku ssh-keys:remove --unknown"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Unknown flag --unknown"
+}

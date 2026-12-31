@@ -9,6 +9,8 @@ ssh-keys:list [--format text|json] [<name>]        # List of all authorized Dokk
 ssh-keys:remove [--fingerprint fingerprint|<name>] # Remove SSH public key by name
 ```
 
+The `--format` and `--fingerprint` flags can be given as `--flag value` or `--flag=value`. The `ssh-keys:list` and `ssh-keys:remove` commands refuse unknown flags and flags without a value.
+
 When pushing to Dokku, SSH key-based authorization is the preferred authentication method, for ease of use and increased security.
 
 Users in Dokku are managed via the `~/dokku/.ssh/authorized_keys` file. It is *highly* recommended that you follow the steps below to manage users on a Dokku server.
@@ -118,6 +120,8 @@ An SSH Key can also be removed by fingerprint.
 ```shell
 dokku ssh-keys:remove --fingerprint FINGERPRINT
 ```
+
+A name and a fingerprint cannot be combined.
 
 ## Scoping commands to specific users
 
