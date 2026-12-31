@@ -73,6 +73,8 @@ Buildpacks can also be specified in the [`app.json`](/docs/appendices/file-forma
 
 The specified buildpacks replace the list of buildpacks in `project.toml` and the order defined by the builder. An app that relies on its `Procfile` must therefore also list `heroku/procfile`.
 
+Buildpacks listed in `project.toml`, and the dependencies in a buildpack's `package.toml` file, must be names, images, `http` or `https` urls, or paths within the app source. See [Buildpack locations](/docs/appendices/file-formats/project-toml.md#buildpack-locations).
+
 A buildpack can be specified as follows:
 
 - `heroku/nodejs` or `heroku/nodejs@1.2.3`: a buildpack of the builder or of the buildpack registry.

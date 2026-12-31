@@ -509,6 +509,21 @@ set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 # TODO
 ```
 
+### `builder-pack-validate-buildpacks`
+
+- Description: Fails if a buildpack that `pack build` would read from the `project.toml` file or a `package.toml` file in the app source refers to a path outside of the app source, or to a url other than an image or an `http` or `https` url. The pack arguments are `--option=value` fields, and the `--buildpack`, `--pre-buildpack`, `--post-buildpack` and `--extension` values are checked for a `package.toml` file in the app source.
+- Invoked by: `dokku deploy`
+- Arguments: `$SOURCECODE_WORK_DIR` `$PACK_ARGS...`
+- Example:
+
+```shell
+#!/usr/bin/env bash
+
+set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
+
+# TODO
+```
+
 ### `builder-release`
 
 - Description: Triggers the artifact release process
