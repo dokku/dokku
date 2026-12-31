@@ -259,7 +259,12 @@ func writeCronTab() error {
 		return deleteCrontab()
 	}
 
-	data := cronTemplateData(withValidMailto(tasks), crontabMailValue("mailfrom"), crontabMailValue("mailto"))
+	tasks, warnings := withValidMailto(tasks)
+	if len(warnings) > 0 {
+		common.LogWarn(fmt.Sprintf("Leaving an invalid mailto out of the crontab for %d cron task(s). Run 'dokku cron:list --global' for details", len(warnings)))
+	}
+
+	data := cronTemplateData(tasks, crontabMailValue("mailfrom"), crontabMailValue("mailto"))
 
 	t, err := getCronTemplate()
 	if err != nil {

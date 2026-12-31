@@ -124,7 +124,15 @@ func TestWithValidMailto(t *testing.T) {
 			want := first
 			want.Mailto = tt.want
 
-			got := withValidMailto([]CronTask{first, second})
+			wantWarnings := 0
+			if tt.want != tt.mailto {
+				wantWarnings = 1
+			}
+
+			got, warnings := withValidMailto([]CronTask{first, second})
+			if len(warnings) != wantWarnings {
+				t.Errorf("withValidMailto() warnings = %q, want %d", warnings, wantWarnings)
+			}
 			if !reflect.DeepEqual(got, []CronTask{want, second}) {
 				t.Errorf("withValidMailto() = %+v, want %+v", got, []CronTask{want, second})
 			}

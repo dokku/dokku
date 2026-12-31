@@ -219,7 +219,8 @@ EOF
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output_contains "Leaving the mailto of cron task"
+  assert_output_contains "Leaving an invalid mailto out of the crontab for 1 cron task(s)"
+  assert_output_not_contains "Leaving the mailto of cron task"
 
   run /bin/bash -c "cat /var/spool/cron/crontabs/dokku"
   echo "output: $output"
@@ -229,6 +230,18 @@ EOF
   assert_output_contains "@hourly /bin/false"
   assert_output_contains "MAILTO=dev@example.com"
   assert_output_not_contains "_ops@example.com"
+
+  run /bin/bash -c "dokku cron:list --global"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "Leaving the mailto of cron task"
+
+  run /bin/bash -c "dokku cron:list --global --format json 2>/dev/null | jq -c 'map({schedule, mailto}) | sort_by(.schedule)'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output '[{"schedule":"@daily","mailto":null},{"schedule":"@hourly","mailto":"dev@example.com"}]'
 }
 
 @test "(cron) invalid [command]" {
