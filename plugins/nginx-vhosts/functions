@@ -579,10 +579,11 @@ fn-nginx-vhosts-pre-validate-custom-template() {
 
   fn-nginx-vhosts-render-validate-wrapper "$APP" "$TMP_RENDERED" "$TMP_WRAPPER"
 
-  if ! sudo "$NGINX_LOCATION" -t -c "$TMP_WRAPPER" 2>/dev/null; then
+  local TEST_OUTPUT
+  if ! TEST_OUTPUT="$(fn-nginx-vhosts-test-validate-config "$TMP_WRAPPER" "$TMP_WORK_DIR" 2>&1)"; then
     dokku_log_warn "Failed to validate custom nginx.conf.sigil. Rendered output below..."
     cat "$TMP_RENDERED"
-    sudo "$NGINX_LOCATION" -t -c "$TMP_WRAPPER" || true
+    echo "$TEST_OUTPUT"
     dokku_log_fail "Custom nginx.conf.sigil failed nginx -t validation"
   fi
 }

@@ -11,7 +11,7 @@ A custom `nginx.conf.sigil` is pre-validated at the start of every deploy, immed
 
 Pre-validation is skipped when the proxy type is not `nginx` or when `disable-custom-config` is set to `true` for the app.
 
-The wrapper declares the same `user` directive as the host's main nginx config, exposed to the wrapper template as `$.NGINX_USER`. This matters because `nginx -t` runs as `root` and chowns every directory the config registers - in particular any `proxy_cache_path` - to whichever user the config resolves to, whether or not that directory already exists. Without a matching `user`, validating a template that declares a `proxy_cache_path` would hand the running server's live cache directory to nginx's compile-time default user for the length of the build, and every request served from or stored in that cache would fail with a permission error until the deploy's own nginx reload restored the ownership.
+Dokku runs `nginx -t` as the `dokku` user, without `sudo`, on a copy of the wrapper config with every included file inlined. The copy replaces the host paths that nginx opens or creates while testing: `access_log` and `error_log` files become `/dev/null`, the directories of `proxy_cache_path`, `client_body_temp_path` and the other cache and temp path directives move into a temporary directory, `listen` ports below 1024 move up by 60000, and the `user` and `pid` directives are removed. The test therefore creates no log files and changes the owner of no directory, and the path rules below decide which log, cache and temp paths an app template may use. Files the config loads, such as certificates and included files, must be readable by the `dokku` user.
 
 ### Paths in app templates
 
@@ -68,7 +68,7 @@ http {
 }
 ```
 
-A custom wrapper that omits the `user` line still has one injected before `nginx -t` runs, so wrappers written against older Dokku releases keep working, but declaring it explicitly documents the behavior and keeps the template self-contained.
+The `user` line is optional, since the copy that nginx tests removes it.
 
 The same override also governs the standalone `dokku nginx:validate-config` command, which renders the `validate-config` template as well.
 

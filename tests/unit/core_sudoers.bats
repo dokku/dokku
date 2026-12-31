@@ -51,7 +51,7 @@ teardown() {
 
 @test "(core) [sudoers] plugin rules apply to the dokku user" {
   local nginx_bin healthchecker_bin storage_helper
-  nginx_bin="$(sed -nE 's/.*, ([^ ,]+) -t -c \*$/\1/p' /etc/sudoers.d/dokku-nginx)"
+  nginx_bin="$(sed -nE 's/.*, ([^ ,]+) -t$/\1/p' /etc/sudoers.d/dokku-nginx)"
   healthchecker_bin="$(command -v docker-container-healthchecker)"
   storage_helper="$PLUGIN_AVAILABLE_PATH/storage/bin/chmod-storage-dir"
 
@@ -79,10 +79,15 @@ teardown() {
   echo "status: $status"
   assert_failure
 
-  run /bin/bash -c "sudo -u dokku sudo -n -l $nginx_bin -t -c /tmp/dokku-sudoers-check.conf </dev/null"
+  run /bin/bash -c "sudo -u dokku sudo -n -l $nginx_bin -t </dev/null"
   echo "output: $output"
   echo "status: $status"
   assert_success
+
+  run /bin/bash -c "sudo -u dokku sudo -n -l $nginx_bin -t -c /tmp/dokku-sudoers-check.conf </dev/null"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
 
   run /bin/bash -c "sudo -u dokku sudo -n -l $storage_helper rdmtest 0755 </dev/null"
   echo "output: $output"

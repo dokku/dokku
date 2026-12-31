@@ -1205,16 +1205,25 @@ fn-nginx-vhosts-check-app-config() {
   "$PLUGIN_CORE_AVAILABLE_PATH/nginx-vhosts/app-config-check" "$APP" "$NGINX_CONF"
 }
 
+fn-nginx-vhosts-test-validate-config() {
+  declare desc="runs nginx -t without sudo on a copy of a wrapper config whose log, cache and temp paths stay inside the work directory"
+  declare WRAPPER_PATH="$1" WORK_DIR="$2"
+  local NGINX_LOCATION TEST_CONF="$WORK_DIR/test.conf"
+
+  NGINX_LOCATION="$(fn-nginx-vhosts-nginx-location)"
+  "$PLUGIN_CORE_AVAILABLE_PATH/nginx-vhosts/validation-config" "$WRAPPER_PATH" "$TEST_CONF" "$WORK_DIR" || return 1
+  "$NGINX_LOCATION" -t -q -e stderr -g "pid $WORK_DIR/nginx.pid;" -c "$TEST_CONF"
+}
+
 nginx_vhosts_is_valid_nginx_config_func() {
   declare desc="checks if an app has a valid nginx config"
   declare APP="$1"
-  local NGINX_LOCATION
-  local TMP_OUTPUT=$(mktemp "/tmp/dokku-${DOKKU_PID}-${FUNCNAME[0]}.XXXXXX")
-  trap "rm -rf '$TMP_OUTPUT' >/dev/null" RETURN INT TERM EXIT
+  local TMP_WORK_DIR
+  TMP_WORK_DIR="$(mktemp -d "/tmp/dokku-${DOKKU_PID}-${FUNCNAME[0]}.XXXXXX")"
+  trap "rm -rf '$TMP_WORK_DIR' >/dev/null" RETURN INT TERM EXIT
 
-  NGINX_LOCATION="$(fn-nginx-vhosts-nginx-location)"
-  fn-nginx-vhosts-render-validate-wrapper "$APP" "$DOKKU_ROOT/$APP/nginx.conf" "$TMP_OUTPUT"
-  sudo "$NGINX_LOCATION" -t -c "$TMP_OUTPUT" 2>/dev/null
+  fn-nginx-vhosts-render-validate-wrapper "$APP" "$DOKKU_ROOT/$APP/nginx.conf" "$TMP_WORK_DIR/wrapper.conf"
+  fn-nginx-vhosts-test-validate-config "$TMP_WORK_DIR/wrapper.conf" "$TMP_WORK_DIR" 2>/dev/null
 }
 
 nginx_vhosts_conf_clean_func() {
