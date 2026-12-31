@@ -77,6 +77,8 @@ func TestValidateBuildpackLocationsProjectToml(t *testing.T) {
 		{name: "table in two letter cases", project: "[[io.buildpacks.group]]\nuri = \"heroku/nodejs\"\n[[io.Buildpacks.group]]\nuri = \"OTHER\"\n", wantErr: "keys in a table may not differ only in letter case"},
 		{name: "table in two unicode cases", project: "[[io.buildpacks.group]]\nuri = \"heroku/nodejs\"\n[[io.\"buildpack\u017f\".group]]\nuri = \"OTHER\"\n", wantErr: "keys in a table may not differ only in letter case"},
 		{name: "letter case differs between entries", project: "[[io.buildpacks.group]]\nuri = \"heroku/nodejs\"\n[[io.buildpacks.group]]\nURI = \"heroku/python\"\n"},
+		{name: "metadata table keys in two letter cases", project: "[_]\nschema-version = \"0.2\"\n[_.metadata]\nFoo = \"a\"\nfoo = \"b\"\n"},
+		{name: "top level metadata table keys in two letter cases", project: "[metadata]\nFoo = \"a\"\nfoo = \"b\"\n"},
 		{
 			name:    "percent encoded path",
 			project: "[[io.buildpacks.group]]\nuri = \"..%2Fother\"\n",
@@ -198,6 +200,11 @@ func TestValidateBuildpackLocationsPackageToml(t *testing.T) {
 			packArgs: []string{"--buildpack=bp"},
 			files:    map[string]string{"bp/package.toml": "[buildpack]\nuri = \".\"\n[[dependencies]]\nuri = \"https://e.com/dep.tgz\"\nURI = \"OTHER\"\n"},
 			wantErr:  "keys in a table may not differ only in letter case",
+		},
+		{
+			name:     "metadata table keys in two letter cases",
+			packArgs: []string{"--buildpack=bp"},
+			files:    map[string]string{"bp/package.toml": "[buildpack]\nuri = \".\"\n[metadata]\nFoo = \"a\"\nfoo = \"b\"\n"},
 		},
 		{
 			name:     "percent encoded dependency",

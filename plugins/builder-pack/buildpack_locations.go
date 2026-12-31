@@ -383,6 +383,11 @@ func validateTableKeyCase(value any) error {
 			}
 			seen[folded] = true
 
+			// metadata tables are free-form and pack never reads them, so their keys may differ in case
+			if strings.EqualFold(key, "metadata") {
+				continue
+			}
+
 			if err := validateTableKeyCase(child); err != nil {
 				return err
 			}
