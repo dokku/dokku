@@ -226,6 +226,10 @@ func FetchGlobalCronTasks() ([]CronTask, error) {
 	for _, line := range invalid {
 		common.LogWarn(fmt.Sprintf("Invalid injected cron task: %v", line))
 	}
+	tasks, warnings := withValidMailto(tasks)
+	for _, warning := range warnings {
+		common.LogWarn(warning)
+	}
 	for i := range tasks {
 		tasks[i].Global = true
 	}
