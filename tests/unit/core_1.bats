@@ -319,6 +319,38 @@ teardown() {
   assert_output "[|1||]"
 }
 
+@test "(common) [parse-args] parse_args reads --app=NAME before the command name" {
+  run parse_args_exports --app=web config:show --quiet
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[web|1||]"
+
+  run parse_args_exports --app=web run ls --app=other
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[web|||]"
+
+  run parse_args_exports --app=web backup:export
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[web|||]"
+
+  run parse_args_exports config:show --app=web
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[|||]"
+
+  run parse_args_exports --app= config:show
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[|||]"
+}
+
 @test "(common) [lists] remove_val_from_list removes only whole values" {
   run /bin/bash -c "source '$PLUGIN_CORE_AVAILABLE_PATH/common/functions'; remove_val_from_list web web,web-admin"
   echo "output: $output"
