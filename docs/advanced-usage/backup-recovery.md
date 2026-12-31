@@ -26,6 +26,8 @@ dokku backup:export --service postgres:mydb --service redis:cache
 sudo dokku backup:export --app node-js-app --backup-dir /mnt/backups --include-storage
 ```
 
+The `--app` flag must be given after the command name. `dokku --app node-js-app backup:export` is refused. A `--service` value without a type, or without a name after the colon, is refused as well. Use `--service postgres` to select every service of a type.
+
 The full path to the created archive is the only thing written to `stdout`; all progress and warnings are written to `stderr`, so the path can be captured directly:
 
 ```shell

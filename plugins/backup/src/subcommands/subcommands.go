@@ -24,6 +24,9 @@ func main() {
 		backupDir := args.String("backup-dir", "/tmp", "--backup-dir: directory the backup archive is written to")
 		includeStorage := args.Bool("include-storage", false, "--include-storage: bundle persistent storage volume data")
 		args.Parse(os.Args[2:])
+		if err = backup.ValidateArguments("backup:export", args.Args(), 0); err != nil {
+			break
+		}
 		err = backup.CommandExport(*appNames, *serviceSpecs, *backupDir, *includeStorage)
 	case "import":
 		args := flag.NewFlagSet("backup:import", flag.ExitOnError)
@@ -32,6 +35,9 @@ func main() {
 		force := args.Bool("force", false, "--force: overwrite existing apps, services, and global configuration without asking for confirmation")
 		skipInstallPlugins := args.Bool("skip-install-plugins", false, "--skip-install-plugins: do not reinstall third-party plugins recorded in the backup; only report them")
 		args.Parse(os.Args[2:])
+		if err = backup.ValidateArguments("backup:import", args.Args(), 1); err != nil {
+			break
+		}
 		backupFile := args.Arg(0)
 		if backupFile == "" {
 			common.LogFail("Please specify a backup file to import")
