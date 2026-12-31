@@ -17,7 +17,10 @@ func TestCheckIncludeFile(t *testing.T) {
 		{"proxy to loopback", "location /api {\n  proxy_pass http://127.0.0.1:5000;\n}\n", false},
 		{"log in log dir", "access_log /var/log/nginx/app-extra.log;\nerror_log stderr;\n", false},
 		{"log with host variable", "access_log /var/log/nginx/$host.log;\n", false},
-		{"rewrite with uri", "rewrite ^/old(.*)$ /new$1 last;\n", false},
+		{"rewrite with uri", "rewrite ^/old/([a-z0-9_-]+)$ /new/$1 last;\n", false},
+		{"rewrite with a slash capture", "rewrite ^/old(.*)$ /new$1 last;\n", true},
+		{"capture that rebuilds parents", "location ~ ^/(..)x/(..)x/(.*)$ {\n  try_files /$1/$2/$3 =404;\n}\n", true},
+		{"capture with no regex", "try_files /$1 =404;\n", true},
 		{"store off", "proxy_store off;\n", false},
 		{"worker lua", "location /lua {\n  content_by_lua_block {\n    ngx.say(\"ok\")\n  }\n}\n", true},
 		{"worker lua file", "access_by_lua_file /etc/x.lua;\n", true},
@@ -45,6 +48,9 @@ func TestCheckIncludeFile(t *testing.T) {
 		{"unbalanced", "location / {\n", true},
 		{"log after a dollar brace", "default_type ${;error_log /etc/resty-auto-ssl/x.log;\n", true},
 		{"capture with spaced parens", "if ( $args ~ p=(.*) ) {\n  rewrite ^ /$1 break;\n}\n", true},
+		{"try files with parent segments", "try_files /../../../etc/passwd =404;\n", true},
+		{"rewrite with parent segments", "rewrite ^ /../../etc/passwd break;\n", true},
+		{"log path with a nul byte", "access_log /var/log/nginx/x\x00.log;\n", true},
 	}
 
 	dir := t.TempDir()
@@ -83,5 +89,25 @@ func TestCheckIncludeFileAllowScripting(t *testing.T) {
 
 	if err := CheckIncludeFile(path, true); err == nil {
 		t.Fatal("expected init_by_lua_block to be rejected even when scripting is allowed")
+	}
+}
+
+func TestCheckIncludeFileContextCaptures(t *testing.T) {
+	dir := t.TempDir()
+	setter := filepath.Join(dir, "a.conf")
+	user := filepath.Join(dir, "b.conf")
+	if err := os.WriteFile(setter, []byte("if ($uri ~ ^/(.*)$) {\n  set $x 1;\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(user, []byte("location ~ ^/s/([a-z]+)$ {\n  try_files /$1 =404;\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := CheckIncludeFile(user, false); err != nil {
+		t.Fatalf("expected a safe capture to pass on its own, got %v", err)
+	}
+
+	if err := CheckIncludeFile(user, false, setter, user); err == nil {
+		t.Fatal("expected a capture another include file sets unsafely to be rejected")
 	}
 }

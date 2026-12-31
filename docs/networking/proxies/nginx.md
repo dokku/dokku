@@ -171,7 +171,7 @@ dokku nginx:validate-config
 
 As app nginx configs are actually executed within a shared context, it is possible for an individual config to be invalid when being validated standalone but _also_ be valid within the global server context. As such, the exit code for the `nginx:validate-config` command is the exit code of `nginx -t` against the server's real nginx config.
 
-The `nginx:validate-config` command also takes an optional `--clean` flag. If specified, invalid nginx configs will be removed.
+The `nginx:validate-config` command also takes an optional `--clean` flag. If specified, invalid nginx configs will be removed. A config is left in place when the check itself cannot run, for example when the validation image cannot be pulled.
 
 > [!WARNING]
 > Invalid app nginx config's will be removed _even if_ the config is valid in the global server context.
@@ -524,7 +524,7 @@ Values are validated when they are set:
 - `proxy-http-version` takes `1.0`, `1.1` or `2`.
 - `bind-address-ipv4` and `bind-address-ipv6` take an IPv4 or IPv6 address, or a comma-separated list of them with no spaces, such as `127.0.0.1,10.0.0.2`.
 - `nginx-conf-sigil-path` takes a relative path within the app, and `nginx-service-command` takes an absolute path.
-- `validation-image` takes a docker image reference, such as `ubuntu:24.04` or `registry.example.com:5000/team/nginx:1.27`.
+- `validation-image` takes a docker image reference, such as `nginx:1.27` or `registry.example.com:5000/team/nginx:1.27`.
 - Any other value may not contain semicolons, braces, quotes, backslashes or newlines.
 
 An empty value always unsets the property. When an app uses the `k3s` scheduler, a deploy fails before the build starts if a stored value does not match its format, for example one set before these checks existed. Building an app's nginx config, and `nginx:access-logs` and `nginx:error-logs`, fail if the app's computed `access-log-path` or `error-log-path` is not allowed.

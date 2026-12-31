@@ -1158,12 +1158,21 @@ nginx_vhosts_validate_single_func() {
     return
   fi
 
-  if nginx_vhosts_is_valid_nginx_config_func "$APP"; then
+  local CHECK_OUTPUT EXIT_CODE=0
+  CHECK_OUTPUT="$(nginx_vhosts_is_valid_nginx_config_func "$APP" 2>&1)" || EXIT_CODE=$?
+  if [[ "$EXIT_CODE" -eq 0 ]]; then
+    return
+  fi
+
+  if [[ "$EXIT_CODE" -eq 2 ]]; then
+    dokku_log_warn "Unable to check the nginx config for ${APP}, leaving it in place"
+    echo "$CHECK_OUTPUT"
     return
   fi
 
   dokku_log_warn "Failed to validate nginx config for ${APP}. Contents below..."
   cat "$NGINX_CONF"
+  echo "$CHECK_OUTPUT"
 
   if [[ "$FLAG" == "--clean" ]]; then
     nginx_vhosts_conf_clean_func "$APP"
@@ -1199,11 +1208,17 @@ fn-nginx-vhosts-validation-work-dir() {
   mktemp -d "$DOKKU_ROOT/.nginx-validate-${DOKKU_PID}-${NAME}.XXXXXX"
 }
 
+fn-nginx-vhosts-runs-in-container() {
+  declare desc="returns whether dokku itself runs in a container, where DOKKU_HOST_ROOT names the host path of the dokku root"
+
+  [[ -n "$DOKKU_HOST_ROOT" ]] && [[ "$DOKKU_HOST_ROOT" != "$DOKKU_ROOT" ]]
+}
+
 fn-nginx-vhosts-validation-host-path() {
   declare desc="returns the path docker mounts for a path inside the dokku root, translating it with DOKKU_HOST_ROOT when dokku runs in a container"
   declare CONTAINER_PATH="$1"
 
-  if [[ -z "$DOKKU_HOST_ROOT" ]]; then
+  if ! fn-nginx-vhosts-runs-in-container; then
     echo "$CONTAINER_PATH"
     return
   fi
@@ -1225,19 +1240,23 @@ fn-nginx-vhosts-validation-image() {
     return
   fi
 
-  if [[ -n "$DOKKU_HOST_ROOT" ]]; then
+  if fn-nginx-vhosts-runs-in-container; then
     VERSION="$(dokku_version | awk '{print $3}')"
-    echo "dokku/dokku:${VERSION#v}"
+    VERSION="${VERSION#*:}"
+    VERSION="${VERSION#v}"
+    [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+    echo "dokku/dokku:$VERSION"
     return
   fi
 
   (
     # shellcheck disable=SC1091
-    source /etc/os-release
+    source /etc/os-release || exit 1
+    [[ "$ID" == "raspbian" ]] && ID="debian"
     if [[ "$ID" != "ubuntu" ]] && [[ "$ID" != "debian" ]]; then
-      return 1
+      exit 1
     fi
-    [[ -n "$VERSION_ID" ]] || return 1
+    [[ "$VERSION_ID" =~ ^[0-9.]+$ ]] || exit 1
     echo "$ID:$VERSION_ID"
   )
 }
@@ -1245,31 +1264,49 @@ fn-nginx-vhosts-validation-image() {
 fn-nginx-vhosts-validation-mounts-host-nginx() {
   declare desc="returns whether nginx config checks run the host's own nginx, mounting the host's /usr into the check's container"
 
-  [[ -z "$(fn-nginx-global-validation-image)" ]] && [[ -z "$DOKKU_HOST_ROOT" ]]
+  [[ -z "$(fn-nginx-global-validation-image)" ]] && ! fn-nginx-vhosts-runs-in-container
+}
+
+fn-nginx-vhosts-validation-pull-image() {
+  declare desc="makes sure the image for nginx config checks is present, pulling it when it is missing"
+  declare IMAGE="$1"
+
+  "$DOCKER_BIN" image inspect "$IMAGE" >/dev/null 2>&1 && return
+  "$DOCKER_BIN" image pull --quiet "$IMAGE" >/dev/null
 }
 
 fn-nginx-vhosts-test-validate-config() {
-  declare desc="runs nginx -t in a throwaway container that reads the config through read-only mounts and keeps everything nginx writes in memory"
+  declare desc="runs nginx -t in a throwaway container that reads the config through read-only mounts and keeps everything nginx writes in memory, returning 2 when the check itself could not run"
   declare APP="$1" WRAPPER_PATH="$2" WORK_DIR="$3"
-  local IMAGE NGINX_LOCATION="nginx" CONF_ROOT DIR HOST_PATH
+  local IMAGE NGINX_LOCATION="nginx" CONF_ROOT DIR HOST_PATH EXIT_CODE CONTAINER_NAME
+  local TMPFS_OPTIONS="mode=1777,size=16m"
+  CONTAINER_NAME="dokku-nginx-validate-${DOKKU_PID}-${RANDOM}${RANDOM}"
   local -a DOCKER_ARGS=(
-    --rm --read-only --network bridge
+    --rm --read-only --network bridge --name "$CONTAINER_NAME"
     --user "$(id -u):$(id -g)"
+    --cap-drop ALL --security-opt no-new-privileges
+    --pids-limit 64 --memory 1g
     --sysctl net.ipv4.ip_unprivileged_port_start=0
     --sysctl net.ipv4.ip_nonlocal_bind=1
   )
 
   if ! IMAGE="$(fn-nginx-vhosts-validation-image)" || [[ -z "$IMAGE" ]]; then
     echo "Unable to pick an image for the nginx config check on this host, set one with 'dokku nginx:set --global validation-image IMAGE'"
-    return 1
+    return 2
+  fi
+
+  if ! fn-nginx-vhosts-validation-pull-image "$IMAGE"; then
+    echo "Unable to pull $IMAGE for the nginx config check, pull it or set another image with 'dokku nginx:set --global validation-image IMAGE'"
+    return 2
   fi
 
   if [[ -d /proc/sys/net/ipv6 ]]; then
     DOCKER_ARGS+=(--sysctl net.ipv6.ip_nonlocal_bind=1 --sysctl net.ipv6.conf.all.disable_ipv6=0)
   fi
 
-  for DIR in /tmp /run /var/log/nginx /var/lib/nginx /var/cache/nginx /var/log/openresty /var/lib/openresty /var/cache/openresty; do
-    DOCKER_ARGS+=(--tmpfs "$DIR:mode=1777")
+  DOCKER_ARGS+=(--tmpfs "/tmp:$TMPFS_OPTIONS" --tmpfs "/run:$TMPFS_OPTIONS")
+  for DIR in /var/log/nginx /var/lib/nginx /var/cache/nginx /var/log/openresty /var/lib/openresty /var/cache/openresty; do
+    [[ -d "$DIR" ]] && DOCKER_ARGS+=(--tmpfs "$DIR:$TMPFS_OPTIONS")
   done
 
   if fn-nginx-vhosts-validation-mounts-host-nginx; then
@@ -1280,12 +1317,13 @@ fn-nginx-vhosts-test-validate-config() {
       DOCKER_ARGS+=(-v "$CONF_ROOT:$CONF_ROOT:ro")
     fi
 
-    if fn-nginx-vhosts-uses-openresty; then
-      DOCKER_ARGS+=(--tmpfs "/usr/local/openresty/nginx/logs:mode=1777")
+    if fn-nginx-vhosts-uses-openresty && [[ -d /usr/local/openresty/nginx/logs ]]; then
+      DOCKER_ARGS+=(--tmpfs "/usr/local/openresty/nginx/logs:$TMPFS_OPTIONS")
     fi
   fi
 
-  if [[ -z "$DOKKU_HOST_ROOT" ]]; then
+  if ! fn-nginx-vhosts-runs-in-container; then
+    [[ -f /etc/hosts ]] && DOCKER_ARGS+=(-v /etc/hosts:/etc/hosts:ro)
     for DIR in /etc/ssl /etc/letsencrypt; do
       [[ -d "$DIR" ]] && DOCKER_ARGS+=(-v "$DIR:$DIR:ro")
     done
@@ -1295,23 +1333,36 @@ fn-nginx-vhosts-test-validate-config() {
     [[ -d "$DIR" ]] || continue
     if ! HOST_PATH="$(fn-nginx-vhosts-validation-host-path "$DIR")"; then
       echo "Unable to mount $DIR into the nginx config check"
-      return 1
+      return 2
     fi
     DOCKER_ARGS+=(-v "$HOST_PATH:$DIR:ro")
   done
 
-  "$DOCKER_BIN" container run "${DOCKER_ARGS[@]}" "$IMAGE" "$NGINX_LOCATION" -t -q -c "$WRAPPER_PATH"
+  EXIT_CODE=0
+  timeout -s KILL 120 "$DOCKER_BIN" container run "${DOCKER_ARGS[@]}" "$IMAGE" "$NGINX_LOCATION" -t -q -c "$WRAPPER_PATH" || EXIT_CODE=$?
+  if [[ "$EXIT_CODE" -eq 124 ]] || [[ "$EXIT_CODE" -eq 137 ]]; then
+    "$DOCKER_BIN" container rm --force "$CONTAINER_NAME" >/dev/null 2>&1 || true
+    echo "The nginx config check in $IMAGE did not finish within 120 seconds or ran out of memory"
+    return 2
+  fi
+
+  if [[ "$EXIT_CODE" -ge 125 ]]; then
+    echo "Unable to run the nginx config check in $IMAGE"
+    return 2
+  fi
+
+  return "$EXIT_CODE"
 }
 
 nginx_vhosts_is_valid_nginx_config_func() {
-  declare desc="checks if an app has a valid nginx config"
+  declare desc="checks if an app has a valid nginx config, printing why not and returning 2 when the check itself could not run"
   declare APP="$1"
   local TMP_WORK_DIR
   TMP_WORK_DIR="$(fn-nginx-vhosts-validation-work-dir "is-valid")"
   trap "rm -rf '$TMP_WORK_DIR' >/dev/null" RETURN INT TERM EXIT
 
   fn-nginx-vhosts-render-validate-wrapper "$APP" "$DOKKU_ROOT/$APP/nginx.conf" "$TMP_WORK_DIR/wrapper.conf"
-  fn-nginx-vhosts-test-validate-config "$APP" "$TMP_WORK_DIR/wrapper.conf" "$TMP_WORK_DIR" 2>/dev/null
+  fn-nginx-vhosts-test-validate-config "$APP" "$TMP_WORK_DIR/wrapper.conf" "$TMP_WORK_DIR"
 }
 
 nginx_vhosts_conf_clean_func() {

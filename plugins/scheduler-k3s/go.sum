@@ -72,8 +72,8 @@ github.com/docker/go-events v0.0.0-20250808211157-605354379745 h1:yOn6Ze6IbYI/KA
 github.com/docker/go-events v0.0.0-20250808211157-605354379745/go.mod h1:Uw6UezgYA44ePAFQYUehOuCzmy5zmg/+nl2ZfMWGkpA=
 github.com/docker/go-metrics v0.1.0 h1:r76KPNpstz+IvQKSWpYegSkkyzex0V3A1ZGVx6bhGlY=
 github.com/docker/go-metrics v0.1.0/go.mod h1:PciI3sONtB051kXALN1JoIlpcu54E1FuPh+4DuqEzyw=
-github.com/dokku/nginx-config-parser v0.1.0 h1:NUMp/+ZvILptDJthG0vDD0UjqlVyEORGTqJg/2TzOXI=
-github.com/dokku/nginx-config-parser v0.1.0/go.mod h1:W3+hmErGlEeAUFCNkLjiTIdeON8y7X7keR5+4y7DOko=
+github.com/dokku/nginx-config-parser v0.1.1 h1:Wgw9vRaBxiJ7/3gS9tmFgfSAszdvNwCfIfMAdQ6Xg2M=
+github.com/dokku/nginx-config-parser v0.1.1/go.mod h1:W3+hmErGlEeAUFCNkLjiTIdeON8y7X7keR5+4y7DOko=
 github.com/dokku/qson v1.1.0 h1:jfaRVjAVH6wWCpnekwEwRLOX5TARMbfCrKK0XyCNggo=
 github.com/dokku/qson v1.1.0/go.mod h1:sKAIHaqjOS/7STcamJd1Ymov92vR/XWTBbqKE8Gp6Kg=
 github.com/dustin/go-jsonpointer v0.0.0-20160814072949-ba0abeacc3dc h1:tP7tkU+vIsEOKiK+l/NSLN4uUtkyuxc6hgYpQeCWAeI=

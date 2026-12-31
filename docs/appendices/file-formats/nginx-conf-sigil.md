@@ -11,15 +11,15 @@ A custom `nginx.conf.sigil` is pre-validated at the start of every deploy, immed
 
 Pre-validation is skipped when the proxy type is not `nginx` or when `disable-custom-config` is set to `true` for the app.
 
-Dokku runs `nginx -t` as the `dokku` user, without `sudo`, in a throwaway container with a read-only filesystem. The container sees the wrapper config, the app's directory under `/home/dokku/<app>` (which holds its `nginx.conf.d` includes and certificates), `/etc/ssl` and `/etc/letsencrypt`, all read-only, and keeps the nginx log, cache, temp and pid directories in memory, so the test creates no log files and changes the owner of no directory on the host. Files the config loads from anywhere else are not visible to the check and make it fail. The path rules below still decide which log, cache and temp paths an app template may use when the config is loaded by the real nginx.
+Dokku runs `nginx -t` as the `dokku` user, without `sudo`, in a throwaway container with a read-only filesystem. The container sees the wrapper config, the app's directory under `/home/dokku/<app>` (which holds its `nginx.conf.d` includes and certificates), and the host's `/etc/hosts`, `/etc/ssl` and `/etc/letsencrypt`, all read-only. It keeps the pid file and those of the nginx log, cache and temp directories that exist on the host in memory, so the test creates no log files and changes the owner of no directory on the host. Files the config loads from anywhere else are not visible to the check and make it fail, and files it loads must be readable by the `dokku` user, so a private key that only root can read fails the check. The path rules below still decide which log, cache and temp paths an app template may use when the config is loaded by the real nginx.
 
-By default the container runs the host's own nginx, from the host's `/usr` and nginx config directory mounted read-only, in an image of the host's Ubuntu or Debian release (for example `ubuntu:24.04`, read from `/etc/os-release`), which is pulled the first time a check runs. When Dokku itself runs in the `dokku/dokku` image, the check runs in the `dokku/dokku` image of the same version, with the nginx and nginx config that image ships. To use another image, set the global `validation-image` property. Nothing from the host's `/usr` is mounted into it, and it must provide `nginx` on its `PATH` along with any modules the app config uses:
+By default the container runs the host's own nginx, from the host's `/usr` and nginx config directory mounted read-only, in an image of the host's Ubuntu or Debian release (for example `ubuntu:24.04`, read from `/etc/os-release`), which is pulled the first time a check runs. When Dokku itself runs in the `dokku/dokku` image, the check runs in the `dokku/dokku` image of the same version, with the nginx and nginx config that image ships, and the host's `/etc/hosts`, `/etc/ssl` and `/etc/letsencrypt` are not mounted. On other distributions, and on builds whose version is not a release, Dokku cannot pick an image, and the check fails until one is set. To use another image, set the global `validation-image` property. Nothing from the host's `/usr` is mounted into it, and it must provide `nginx` on its `PATH` along with any modules the app config uses:
 
 ```shell
-dokku nginx:set --global validation-image registry.example.com/team/nginx:1.27
+dokku nginx:set --global validation-image nginx:1.27
 ```
 
-Unset it to return to the default:
+If the image cannot be pulled or cannot run `nginx`, the deploy fails with `Unable to run the nginx -t check`, and `nginx:validate-config --clean` leaves the app's nginx config in place. Unset the property to return to the default:
 
 ```shell
 dokku nginx:set --global validation-image
@@ -38,7 +38,8 @@ Before `nginx -t` runs, and again each time the app's nginx config is built, Dok
 The rules also cover paths and handlers that nginx worker processes use while serving requests:
 
 - `root`, `alias`, `proxy_store`, `fastcgi_store`, `uwsgi_store` and `scgi_store` may only use the shared error page directory (`/var/lib/dokku/data/nginx-vhosts/dokku-errors`), the app's nginx data directory (`/var/lib/dokku/data/nginx-vhosts/app-<app>`) and the host directories of the app's own [storage mounts](/docs/advanced-usage/persistent-storage.md), after following symlinks. Relative paths are not allowed.
-- Variables in those paths, in `rewrite` replacements, `try_files`, `index` and `error_page` targets, and in log paths may only be `$host`, `$server_name`, `$uri`, `$document_uri` and the regex captures `$1` to `$9`, since nginx does not remove `..` from other variables or from a rewritten uri. Captures are refused when an `if` condition matches a regex against any other variable. `rewrite` and `error_page` targets that redirect to an `http://`, `https://` or `$scheme://` url are not checked.
+- Variables in those paths, in `rewrite` replacements, `try_files`, `index` and `error_page` targets, and in log paths may only be `$host`, `$server_name`, `$uri`, `$document_uri` and the regex captures `$1` to `$9`, since nginx does not remove `..` from other variables or from a rewritten uri. Those paths and targets may not have a `.` or `..` segment, also when written as `%2e`. `rewrite` and `error_page` targets that redirect to an `http://`, `https://` or `$scheme://` url are not checked.
+- A capture such as `$1` may only be used when every `location`, `if`, `rewrite` and `server_name` regex in the config that sets that group captures text that can contain no `/` and is never only `.` or `..`, for example `([a-z0-9_-]+)` or `([a-z0-9_-]+\.png)`, since nginx sets captures from whichever regex matched last. Groups such as `(.*)` or `([^/]+)` are refused, as are `$0`, named groups, and every capture when a regex uses syntax Go's regexp package cannot read, such as lookarounds or backreferences. Captures are also refused when an `if` condition matches a regex against any variable other than those listed above.
 - Directives that run Lua or njs code in worker processes, such as `content_by_lua_block`, `access_by_lua_file` and `js_content`, are not allowed unless the `allow-scripting` property is `true`. See [Allowing scripting](/docs/networking/proxies/nginx.md#allowing-scripting).
 - `proxy_pass`, `fastcgi_pass`, `uwsgi_pass`, `scgi_pass`, `grpc_pass`, `memcached_pass` and `server` entries in `upstream` blocks may not use a `unix:` socket. Addresses on the host's loopback interface are still allowed, so a template can reach services that listen on `127.0.0.1`.
 
@@ -80,7 +81,7 @@ http {
 }
 ```
 
-The `user` line is optional, since the copy that nginx tests removes it.
+The `user` line is optional. The check runs nginx as the `dokku` user, so nginx only prints a warning about it.
 
 The same override also governs the standalone `dokku nginx:validate-config` command, which renders the `validate-config` template as well.
 

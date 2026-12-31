@@ -310,15 +310,21 @@ fn-openresty-validate-properties() {
 }
 
 fn-openresty-check-include-file() {
-  declare desc="fails if an app-supplied include file uses a directive that is not allowed"
+  declare desc="fails if an app-supplied include file uses a directive that is not allowed, reading regex captures from the other include files in its directory"
   declare APP="$1" FILE="$2"
-  local allow_scripting="false"
+  local allow_scripting="false" context_file
+  local -a context_args=()
 
   if [[ "$(fn-openresty-computed-allow-scripting "$APP")" == "true" ]]; then
     allow_scripting="true"
   fi
 
-  if ! "$PLUGIN_AVAILABLE_PATH/openresty-vhosts/include-check" "--allow-scripting=$allow_scripting" -- "$FILE"; then
+  for context_file in "$(dirname "$FILE")"/*.conf; do
+    [[ -f "$context_file" ]] && [[ ! -L "$context_file" ]] || continue
+    context_args+=("--context=$context_file")
+  done
+
+  if ! "$PLUGIN_AVAILABLE_PATH/openresty-vhosts/include-check" "--allow-scripting=$allow_scripting" "${context_args[@]}" -- "$FILE"; then
     dokku_log_fail "Aborting deploy: include file is not allowed: $(basename "$FILE")"
   fi
 }

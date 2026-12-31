@@ -35,8 +35,8 @@ type appConfigPolicy struct {
 	// AllowScripting allows directives that run Lua or njs code in nginx worker processes
 	AllowScripting bool
 
-	// unsafeCaptures is set when an if condition captures from a variable that may hold parent path segments
-	unsafeCaptures bool
+	// captures records which numbered regex captures the config may use in file paths and uris
+	captures common.NginxCaptures
 }
 
 // specialLogTargets are log targets that do not refer to a file in the nginx log directory
@@ -133,9 +133,7 @@ func (p appConfigPolicy) checkFile(configPath string, seen map[string]bool, dept
 		return fmt.Errorf("unable to parse %s: %w", configPath, err)
 	}
 
-	if hasUnsafeCaptures(statements) {
-		p.unsafeCaptures = true
-	}
+	p.captures = p.captures.Merge(collectCaptures(statements, ""))
 
 	return p.checkDirectives(configPath, statements, "", seen, depth)
 }
@@ -188,7 +186,7 @@ func (p appConfigPolicy) checkDirective(statement *nginxconfig.Statement, parent
 	}
 
 	for _, arg := range common.NginxUriArgs(name, args) {
-		if err := common.CheckNginxUriVariables(name, arg, p.unsafeCaptures); err != nil {
+		if err := common.CheckNginxUriVariables(name, arg, p.captures); err != nil {
 			return err
 		}
 	}
@@ -293,7 +291,7 @@ func (p appConfigPolicy) checkLogPath(name string, value string) error {
 		if !isWithinAny(resolvePath(dir), []string{p.LogDir}, false) {
 			return fmt.Errorf("%s path %s is not in an allowed directory", name, value)
 		}
-		return common.CheckNginxUriVariables(name, value, p.unsafeCaptures)
+		return common.CheckNginxUriVariables(name, value, p.captures)
 	}
 
 	if !isWithinAny(resolvePath(value), []string{p.LogDir}, true) {
@@ -326,7 +324,7 @@ func (p appConfigPolicy) checkServePath(name string, value string) error {
 		return fmt.Errorf("%s path %s is not in an allowed directory", name, value)
 	}
 
-	if err := common.CheckNginxUriVariables(name, value, p.unsafeCaptures); err != nil {
+	if err := common.CheckNginxUriVariables(name, value, p.captures); err != nil {
 		return err
 	}
 
@@ -345,15 +343,22 @@ func (p appConfigPolicy) checkServePath(name string, value string) error {
 	return nil
 }
 
-// hasUnsafeCaptures returns whether an if condition sets regex captures from a variable that may hold parent path segments
-func hasUnsafeCaptures(statements []*nginxconfig.Statement) bool {
+// collectCaptures records the regex captures every directive outside a value block sets, and whether an if condition captures from a variable that may hold parent path segments
+func collectCaptures(statements []*nginxconfig.Statement, parent string) common.NginxCaptures {
+	captures := common.NginxCaptures{}
 	for _, statement := range statements {
-		if common.NginxIfSetsUnsafeCaptures(statement.Name(), statement.Args()) || hasUnsafeCaptures(statement.Block) {
-			return true
+		if nginxconfig.IsValueBlock(parent) {
+			continue
 		}
+
+		if common.NginxIfSetsUnsafeCaptures(statement.Name(), statement.Args()) {
+			captures.Unsafe = true
+		}
+		captures.AddStatement(statement.Name(), statement.Args())
+		captures = captures.Merge(collectCaptures(statement.Block, statement.Name()))
 	}
 
-	return false
+	return captures
 }
 
 // absolutePath resolves a path relative to the nginx config root, the way nginx does

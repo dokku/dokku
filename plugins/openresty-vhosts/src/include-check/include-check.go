@@ -8,13 +8,14 @@ import (
 	flag "github.com/spf13/pflag"
 )
 
-// main checks each include file given as an argument
+// main checks each include file given as an argument, reading regex captures from the context files too
 func main() {
 	allowScripting := flag.Bool("allow-scripting", false, "--allow-scripting: allow directives that run Lua or njs code")
+	contextPaths := flag.StringArray("context", []string{}, "--context: another include file that shares the location of the checked files, read for its regex captures")
 	flag.Parse()
 
 	for _, path := range flag.Args() {
-		if err := openresty_vhosts.CheckIncludeFile(path, *allowScripting); err != nil {
+		if err := openresty_vhosts.CheckIncludeFile(path, *allowScripting, *contextPaths...); err != nil {
 			fmt.Fprintln(os.Stderr, err.Error())
 			os.Exit(1)
 		}

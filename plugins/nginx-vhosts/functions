@@ -579,8 +579,14 @@ fn-nginx-vhosts-pre-validate-custom-template() {
 
   fn-nginx-vhosts-render-validate-wrapper "$APP" "$TMP_RENDERED" "$TMP_WRAPPER"
 
-  local TEST_OUTPUT
-  if ! TEST_OUTPUT="$(fn-nginx-vhosts-test-validate-config "$APP" "$TMP_WRAPPER" "$TMP_WORK_DIR" 2>&1)"; then
+  local TEST_OUTPUT EXIT_CODE=0
+  TEST_OUTPUT="$(fn-nginx-vhosts-test-validate-config "$APP" "$TMP_WRAPPER" "$TMP_WORK_DIR" 2>&1)" || EXIT_CODE=$?
+  if [[ "$EXIT_CODE" -eq 2 ]]; then
+    echo "$TEST_OUTPUT"
+    dokku_log_fail "Unable to run the nginx -t check for the custom nginx.conf.sigil"
+  fi
+
+  if [[ "$EXIT_CODE" -ne 0 ]]; then
     dokku_log_warn "Failed to validate custom nginx.conf.sigil. Rendered output below..."
     cat "$TMP_RENDERED"
     echo "$TEST_OUTPUT"

@@ -142,19 +142,39 @@ func isNginxRedirectTarget(value string) bool {
 	return false
 }
 
-// CheckNginxUriVariables returns an error if a value uses a variable that may hold parent path segments
-func CheckNginxUriVariables(name string, value string, unsafeCaptures bool) error {
+// CheckNginxUriVariables returns an error if a value has a . or .. segment, also when percent encoded or once its
+// numbered captures are removed, or uses a variable or capture that may hold parent path segments
+func CheckNginxUriVariables(name string, value string, captures NginxCaptures) error {
+	if hasNginxDotSegmentDecoded(value) {
+		return fmt.Errorf("%s may not use a . or .. path segment", name)
+	}
+
 	for _, variable := range NginxVariables(value) {
+		if IsNginxCaptureVariable(variable) {
+			if captures.Unsafe {
+				return fmt.Errorf("%s may not use the $%s variable when an if condition captures from another variable", name, variable)
+			}
+			if !captures.IsSafe(NginxCaptureGroup(variable)) {
+				return fmt.Errorf("%s may not use the $%s variable unless every regex that sets it captures inside one path segment that is never only . or .., such as ([a-z0-9_-]+)", name, variable)
+			}
+			continue
+		}
+
 		if !IsSafeNginxPathVariable(variable) {
 			return fmt.Errorf("%s may not use the $%s variable", name, variable)
 		}
+	}
 
-		if unsafeCaptures && IsNginxCaptureVariable(variable) {
-			return fmt.Errorf("%s may not use the $%s variable when an if condition captures from another variable", name, variable)
-		}
+	if hasNginxDotSegmentDecoded(WithoutNginxCaptures(value)) {
+		return fmt.Errorf("%s may not use a . or .. path segment", name)
 	}
 
 	return nil
+}
+
+// hasNginxDotSegmentDecoded returns whether a path has a . or .. segment, reading %2e as a dot
+func hasNginxDotSegmentDecoded(value string) bool {
+	return HasNginxDotSegment(strings.ReplaceAll(strings.ToLower(value), "%2e", "."))
 }
 
 // NginxIfCondition returns the condition of an if directive with its parentheses removed, as ngx_http_rewrite_if removes them:

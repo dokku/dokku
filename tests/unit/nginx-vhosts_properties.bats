@@ -8,6 +8,7 @@ setup() {
 }
 
 teardown() {
+  dokku nginx:set --global validation-image >/dev/null 2>&1 || true
   destroy_app
   global_teardown
 }
