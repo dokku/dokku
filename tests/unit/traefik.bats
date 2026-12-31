@@ -1156,7 +1156,7 @@ setup_traefik_healthcheck_invalid_scheme() {
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output "--log.level=$value"
+  assert_output "--log.level=${value^^}"
 
   run jq -r '.services.traefik | has("hostname")' "$BATS_TEST_TMPDIR/compose.json"
   echo "output: $output"

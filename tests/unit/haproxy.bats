@@ -502,7 +502,7 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output "$value"
+  assert_output "${value^^}"
 
   run jq -r '.services.haproxy | has("hostname")' "$BATS_TEST_TMPDIR/compose.json"
   echo "output: $output"

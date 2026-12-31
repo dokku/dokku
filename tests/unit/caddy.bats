@@ -874,7 +874,7 @@ setup_caddy_readiness_healthcheck_headers() {
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output "$value"
+  assert_output "${value^^}"
 
   run jq -r '.services.caddy | has("hostname")' "$BATS_TEST_TMPDIR/compose.json"
   echo "output: $output"
