@@ -191,6 +191,15 @@ func countArgPair(args []string, flag string, value string) int {
 	return count
 }
 
+// TestInitializeInstallerArgsKubeconfigMode pins that the kubeconfig of the
+// Dokku server is readable by its group, and by no other user.
+func TestInitializeInstallerArgsKubeconfigMode(t *testing.T) {
+	args := initializeInstallerArgs(InitializeInstallerArgsInput{IngressClass: "traefik", NodeName: "n"})
+	if !containsArgPair(args, "--write-kubeconfig-mode", "0640") {
+		t.Errorf("missing --write-kubeconfig-mode 0640, got %v", args)
+	}
+}
+
 func TestInstallerArgsForEveryNode(t *testing.T) {
 	cases := map[string][]string{
 		"initialize traefik": initializeInstallerArgs(InitializeInstallerArgsInput{IngressClass: "traefik", NodeName: "n"}),
@@ -279,7 +288,7 @@ func TestJoinInstallerArgs(t *testing.T) {
 		for _, pair := range [][2]string{
 			{"--server", "https://10.0.0.1:6443"},
 			{"--node-name", "ip-10-0-0-2-abc"},
-			{"--write-kubeconfig-mode", "0644"},
+			{"--write-kubeconfig-mode", "0600"},
 			{"--node-taint", "CriticalAddonsOnly=true:NoSchedule"},
 			{"--kubelet-arg", "max-pods=150"},
 		} {

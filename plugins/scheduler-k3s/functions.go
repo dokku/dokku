@@ -1820,7 +1820,7 @@ func initializeInstallerArgs(input InitializeInstallerArgsInput) []string {
 		"--cluster-init",
 	}
 	args = append(args, sharedInstallerArgs(input.NodeName)...)
-	args = append(args, serverInstallerArgs()...)
+	args = append(args, serverInstallerArgs("0640")...)
 	return append(args, nodeInstallerArgs(input.TaintScheduling, input.KubeletArgs)...)
 }
 
@@ -1849,7 +1849,7 @@ func joinInstallerArgs(input JoinInstallerArgsInput) []string {
 
 	if input.Role == "server" {
 		args = append([]string{"server"}, args...)
-		args = append(args, serverInstallerArgs()...)
+		args = append(args, serverInstallerArgs("0600")...)
 	} else {
 		args = append(args,
 			// disable etcd on workers
@@ -1910,8 +1910,11 @@ func sharedInstallerArgs(nodeName string) []string {
 	}
 }
 
-// serverInstallerArgs returns the installer arguments used by every server node
-func serverInstallerArgs() []string {
+// serverInstallerArgs returns the installer arguments used by every server node.
+// The kubeconfig of a server gives full access to the cluster. Only the dokku
+// user of the Dokku server reads it, through the group of the file, so the mode
+// is 0640 there and 0600 on servers that join later.
+func serverInstallerArgs(kubeconfigMode string) []string {
 	return []string{
 		// expose etcd metrics
 		"--etcd-expose-metrics",
@@ -1923,8 +1926,8 @@ func serverInstallerArgs() []string {
 		"--kube-scheduler-arg", "bind-address=0.0.0.0",
 		// gc terminated pods
 		"--kube-controller-manager-arg", "terminated-pod-gc-threshold=10",
-		// allow access for the dokku user
-		"--write-kubeconfig-mode", "0644",
+		// limit access to the kubeconfig
+		"--write-kubeconfig-mode", kubeconfigMode,
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -582,6 +583,10 @@ func CommandInitialize(input InitializeInput) error {
 		NodeName:        nodeName,
 		TaintScheduling: taintScheduling,
 	})
+
+	if err := createKubeconfigFolder(filepath.Dir(KubeConfigPath)); err != nil {
+		return err
+	}
 
 	common.LogInfo2Quiet(fmt.Sprintf("Running k3s installer for %s", k3sVersion))
 	err = retryExecCommand(ctx, "run k3s installer", common.ExecCommandInput{
@@ -1414,6 +1419,36 @@ export INSTALL_K3S_VERSION=%s
 // file it keeps the cluster token in before it restricts the mode of the file.
 func privateInstallerArgs(installerPath string, args []string) []string {
 	return append([]string{"-c", `umask 077; exec "$0" "$@"`, installerPath}, args...)
+}
+
+// createKubeconfigFolder creates the folder k3s writes its kubeconfig to. Files
+// created in it get the group of the folder, which lets the dokku user read the
+// kubeconfig. Not every k3s release has an option to set that group. A parent
+// folder that does not exist yet is made accessible whichever umask is set.
+func createKubeconfigFolder(folder string) error {
+	parent := filepath.Dir(folder)
+	if !common.DirectoryExists(parent) {
+		if err := os.MkdirAll(parent, 0755); err != nil {
+			return fmt.Errorf("Unable to create k3s config folder: %w", err)
+		}
+		if err := os.Chmod(parent, 0755); err != nil {
+			return fmt.Errorf("Unable to set permissions on k3s config folder: %w", err)
+		}
+	}
+	if err := os.MkdirAll(folder, 0755); err != nil {
+		return fmt.Errorf("Unable to create k3s config folder: %w", err)
+	}
+
+	err := common.SetPermissions(common.SetPermissionInput{
+		Filename: folder,
+		Mode:     os.ModeSetgid | 0755,
+		Username: "root",
+	})
+	if err != nil {
+		return fmt.Errorf("Unable to set permissions on k3s config folder: %w", err)
+	}
+
+	return nil
 }
 
 // generateClusterToken returns a new random cluster join token

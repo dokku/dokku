@@ -323,6 +323,30 @@ systemctl restart k3s
 
 Server nodes added by this release of Dokku or later are joined with `--disable traefik` and need no cleanup.
 
+#### Changing access to the kubeconfig
+
+The kubeconfig in `/etc/rancher/k3s/k3s.yaml` gives full access to the cluster. On the Dokku server, only root and the `dokku` group can read it, and on server nodes added via `scheduler-k3s:cluster:add --role server`, only root can. On server nodes set up before Dokku 0.39.0, every local user can read it. Upgrading Dokku or k3s does not change this. To change it, first run the following on the Dokku server:
+
+```shell
+chown root:dokku /etc/rancher/k3s /etc/rancher/k3s/k3s.yaml
+chmod 2755 /etc/rancher/k3s
+chmod 0640 /etc/rancher/k3s/k3s.yaml
+```
+
+On every other server node, run the following instead:
+
+```shell
+chmod 0600 /etc/rancher/k3s/k3s.yaml
+```
+
+k3s sets the mode again each time it starts. On each server node, change the `'0644'` value that follows `'--write-kubeconfig-mode'` in `/etc/systemd/system/k3s.service` to `'0640'` on the Dokku server and to `'0600'` on the others. Then reload systemd, so that the new mode is used the next time k3s starts:
+
+```shell
+systemctl daemon-reload
+```
+
+This does not undo earlier use of the file. If someone else may have read it, see [Replacing a cluster someone else had access to](#replacing-a-cluster-someone-else-had-access-to).
+
 #### Changing the cluster token
 
 Nodes join the cluster with the token stored in the `token` property. k3s reads it from `K3S_TOKEN` in `/etc/systemd/system/k3s.service.env`, which only root can read. On nodes set up before Dokku 0.39.0, the Dokku server included, the token is a `--token` argument in `/etc/systemd/system/k3s.service` instead. Upgrading Dokku or k3s does not change this, so follow the steps below on such a cluster, which also replace the token.
@@ -357,7 +381,17 @@ systemctl restart k3s
 
 A server accepts the old token until it is restarted.
 
-Changing the token stops new nodes from joining with the old one, but does not undo earlier use of it. The token gives access to the private keys of the cluster's certificate authorities, and changing it does not replace those keys. If someone else may have had the old token, move the apps to a new cluster, and replace the credentials that apps and registries use, as they are stored in the cluster. Removing an unknown node is not enough, as it can register itself again with the certificate it already has. Neither is the default procedure for [replacing the certificate authorities](https://docs.k3s.io/cli/certificate), as the cluster keeps trusting the old ones.
+Changing the token stops new nodes from joining with the old one, but does not undo earlier use of it. The token gives access to the private keys of the cluster's certificate authorities, and changing it does not replace those keys. If someone else may have had the old token, see [Replacing a cluster someone else had access to](#replacing-a-cluster-someone-else-had-access-to).
+
+#### Replacing a cluster someone else had access to
+
+The kubeconfig and the cluster token both give full access to the cluster. This includes running privileged pods on any node, which can change everything on that server. If someone you do not trust may have had either of them, do not trust any server of the cluster, the Dokku server included:
+
+1. Set up new servers, install Dokku on them, and create a new cluster with `scheduler-k3s:initialize`. It generates a new token unless the `token` property is set, so do not set it to the old one. Do not reuse the old servers without reinstalling them.
+2. Move the apps to the new cluster. Deploy them from a source you trust, set their configuration again, and check any data you copy for changes. Do not use [`backup:import`](/docs/advanced-usage/backup-recovery.md) with an archive from the old Dokku server. Even with `--app`, it also restores the old cluster token and the ssh keys that can run Dokku commands, and by default installs the plugins recorded in the archive.
+3. Replace every credential that was on the old servers or in the old cluster, such as those of apps, registries and databases, and the ssh key that Dokku uses for `scheduler-k3s:cluster:add`. Remove the old key from every server that accepts it.
+
+Changing the token or the access to the kubeconfig, or removing an unknown node, is not enough. Certificates that were issued earlier keep working, and a removed node can register itself again with the one it has. The default procedure for [replacing the certificate authorities](https://docs.k3s.io/cli/certificate) does not help either, as the cluster keeps trusting the old ones.
 
 ### Node Profiles
 
