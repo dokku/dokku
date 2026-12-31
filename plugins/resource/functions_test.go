@@ -251,6 +251,42 @@ func TestClearRefusesUnknownCronIDs(t *testing.T) {
 	}
 }
 
+func TestMostSpecificResourceValueWins(t *testing.T) {
+	setupResourceTest(t, func(string) (string, error) { return "{}", nil })
+
+	assertValue := func(processType string, cronID string, expected string) {
+		t.Helper()
+		value, err := GetResourceValue(testApp, processType, cronID, "limit", "memory")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if value != expected {
+			t.Fatalf("expected %q for %q %q, got %q", expected, processType, cronID, value)
+		}
+	}
+
+	storeResource(t, "_default_.limit.memory", "100")
+	storeResource(t, "_default_.reserve.memory", "50")
+	storeResource(t, "cron.limit.memory", "200")
+	storeResource(t, cronID68+".limit.memory", "300")
+	assertValue("cron", cronID68, "300")
+	assertValue("cron", cronID56, "200")
+	assertValue("web", "", "100")
+
+	for _, step := range []struct{ removed, expected string }{
+		{removed: cronID68 + ".limit.memory", expected: "200"},
+		{removed: "cron.limit.memory", expected: "100"},
+	} {
+		if err := common.PropertyDelete("resource", testApp, step.removed); err != nil {
+			t.Fatal(err)
+		}
+		assertValue("cron", cronID68, step.expected)
+	}
+
+	storeResource(t, cronID68+".limit.memory", "0")
+	assertValue("cron", cronID68, "0")
+}
+
 func TestProcessTypeFlagRefusesPaths(t *testing.T) {
 	setupResourceTest(t, func(string) (string, error) { return "{}", nil })
 	for _, processType := range []string{"../other/_default_", "web/../../x", "web.x", "web worker"} {

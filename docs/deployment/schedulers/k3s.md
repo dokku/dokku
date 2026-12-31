@@ -960,7 +960,7 @@ When an app is destroyed, any associated TLS secret is automatically cleaned up.
 ### Customizing Annotations and Labels
 
 > [!NOTE]
-> The cron ID is used as the process type if your app deploys any cron tasks
+> Scheduled cron tasks use the annotations and labels of the whole app, then those set for the process type `cron`, then those set for the cron ID of the task as the process type. The most specific value of each key wins. The `scheduler-k3s:annotations:report` and `scheduler-k3s:labels:report` commands show the values stored for each of them, without merging them.
 
 #### Setting Annotations
 
@@ -1914,7 +1914,7 @@ The `k3s` scheduler supports a minimal list of resource _limits_ and _reservatio
 If unspecified for any task, the default reservation will be `.1` CPU and `128Mi` RAM, with no limit set for either CPU or RAM. This is to avoid issues with overscheduling pods on a cluster. To avoid issues, set more specific values for at least resource reservations. If unbounded utilization is desired, set CPU and Memory to `0m` and `0Mi`, respectively.
 
 > [!NOTE]
-> Cron tasks retrieve resource limits based on the computed cron task ID.
+> Scheduled cron tasks use the resource limits and reservations of the whole app, then those set for the process type `cron`, then those set for the cron ID of the task. The most specific value of each resource wins. See [Settings for cron tasks](/docs/processes/scheduled-cron-tasks.md#settings-for-cron-tasks).
 
 ## Properties
 

@@ -1,9 +1,12 @@
 package scheduler_k3s
 
 import (
+	"maps"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/dokku/dokku/plugins/common"
 )
 
 func TestParseMetadataPairs(t *testing.T) {
@@ -184,5 +187,79 @@ func TestMetadataPropertyName(t *testing.T) {
 	}
 	if got := metadataPropertyName(annotationsField, GlobalProcessType, "pod"); got != "--global.pod" {
 		t.Errorf("metadataPropertyName(annotations, --global, pod) = %q, want --global.pod", got)
+	}
+}
+
+// writeCronMetadata stores pod metadata for the process type cron and for one cron task
+func writeCronMetadata(t *testing.T, field metadataField, appName string, cronID string) {
+	t.Helper()
+	for processType, values := range map[string]map[string]string{
+		common.CronProcessType: {"a": "1", "b": "1"},
+		cronID:                 {"b": "2"},
+	} {
+		if err := common.PropertyMapWrite("scheduler-k3s", appName, metadataPropertyName(field, processType, "pod"), values); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestCronMetadataMergesScopes(t *testing.T) {
+	setupReportTest(t)
+	cronID := common.EncodeCronID("node-js-app", "npm run send-email", "0 0 * * *")
+	writeCronMetadata(t, annotationsField, "node-js-app", cronID)
+	writeCronMetadata(t, labelsField, "node-js-app", cronID)
+	scopes := common.SettingScopes(common.CronProcessType, cronID)
+	want := map[string]string{"a": "1", "b": "2"}
+
+	annotations, err := getAnnotations("node-js-app", scopes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(annotations.PodAnnotations, want) {
+		t.Fatalf("PodAnnotations = %v, want %v", annotations.PodAnnotations, want)
+	}
+
+	labels, err := getLabels("node-js-app", scopes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(labels.PodLabels, want) {
+		t.Fatalf("PodLabels = %v, want %v", labels.PodLabels, want)
+	}
+}
+
+func TestMetadataOfALongCronID(t *testing.T) {
+	setupReportTest(t)
+	cronID := common.EncodeCronID("node-js-app", "node "+strings.Repeat("x", 172), "@daily")
+	if len(cronID) < 300 {
+		t.Fatalf("expected a cron ID longer than a file name, got %d characters", len(cronID))
+	}
+	scopes := common.SettingScopes(common.CronProcessType, cronID)
+
+	if _, err := getAnnotations("node-js-app", scopes); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := getLabels("node-js-app", scopes); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMetadataReportsShowOneScope(t *testing.T) {
+	setupReportTest(t)
+	cronID := common.EncodeCronID("node-js-app", "npm run send-email", "0 0 * * *")
+	writeCronMetadata(t, annotationsField, "node-js-app", cronID)
+	writeCronMetadata(t, labelsField, "node-js-app", cronID)
+
+	for name, collect := range map[string]func(string, string, string) ([]annotationsLabelsReportEntry, error){
+		"annotations": collectAnnotationsEntries,
+		"labels":      collectLabelsEntries,
+	} {
+		entries, err := collect("node-js-app", cronID, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 || entries[0].Key != "b" || entries[0].Value != "2" {
+			t.Fatalf("expected only the %s of the cron ID, got %v", name, entries)
+		}
 	}
 }

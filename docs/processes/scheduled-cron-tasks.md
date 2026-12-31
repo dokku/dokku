@@ -181,6 +181,24 @@ Once resumed, the task will execute according to its schedule again. The cron ID
 
 The `cron:resume` command also clears the suspension of a task that was removed from `app.json`. The `cron:report` command shows the IDs of all suspended tasks.
 
+#### Settings for cron tasks
+
+Scheduled cron tasks on the `k3s` scheduler use resource limits, reservations, annotations and labels from three places. The most specific value of each setting wins:
+
+1. The settings of the whole app, which are set without `--process-type`.
+2. The settings of the process type `cron`, which apply to every cron task of the app.
+3. The settings of a single task, which are set with its cron ID as the process type.
+
+```shell
+dokku resource:limit --memory 200 node-js-app
+dokku resource:limit --memory 300 --process-type cron node-js-app
+dokku resource:limit --memory 400 --process-type 5fie4j8nqejlgrwuldlylg0642xx67brzc50b8mss9letexuz6wibwqh node-js-app
+```
+
+The cron ID can be retrieved from the `cron:list` output. Limits and reservations can only be set for a task that is in the deployed `app.json`, so deploy the app before setting them. The settings apply from the next deploy or restart on.
+
+Settings of a single task belong to its exact command and schedule, so the task gets a new cron ID and loses its own settings when either changes. Use the process type `cron` for settings that should be kept.
+
 #### Executing a cron task on the fly
 
 Cron tasks can be invoked via the `cron:run` command. This command takes an `app` argument and a `cron id` (retrievable from `cron:list` output).

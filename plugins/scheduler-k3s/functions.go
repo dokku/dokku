@@ -575,100 +575,101 @@ func extractStartCommand(input StartCommandInput) (string, error) {
 	return command, nil
 }
 
-// getAnnotations retrieves annotations for a given app and process type
-func getAnnotations(appName string, processType string) (ProcessAnnotations, error) {
+// getAnnotations retrieves annotations for a given app, merged from the given
+// scopes with the last one winning
+func getAnnotations(appName string, scopes []string) (ProcessAnnotations, error) {
 	annotations := ProcessAnnotations{}
-	certificateAnnotations, err := getAnnotation(appName, processType, "certificate")
+	certificateAnnotations, err := mergedAnnotation(appName, scopes, "certificate")
 	if err != nil {
 		return annotations, err
 	}
 	annotations.CertificateAnnotations = certificateAnnotations
 
-	cronJobAnnotations, err := getAnnotation(appName, processType, "cronjob")
+	cronJobAnnotations, err := mergedAnnotation(appName, scopes, "cronjob")
 	if err != nil {
 		return annotations, err
 	}
 	annotations.CronJobAnnotations = cronJobAnnotations
 
-	deploymentAnnotations, err := getAnnotation(appName, processType, "deployment")
+	deploymentAnnotations, err := mergedAnnotation(appName, scopes, "deployment")
 	if err != nil {
 		return annotations, err
 	}
 	annotations.DeploymentAnnotations = deploymentAnnotations
 
-	ingressAnnotations, err := getIngressAnnotations(appName, processType)
+	ingressAnnotations, err := getIngressAnnotations(appName, scopes)
 	if err != nil {
 		return annotations, err
 	}
 	annotations.IngressAnnotations = ingressAnnotations
 
-	jobAnnotations, err := getAnnotation(appName, processType, "job")
+	jobAnnotations, err := mergedAnnotation(appName, scopes, "job")
 	if err != nil {
 		return annotations, err
 	}
 	annotations.JobAnnotations = jobAnnotations
 
-	kedaScalingObjectAnnotations, err := getAnnotation(appName, processType, "keda_scaled_object")
+	kedaScalingObjectAnnotations, err := mergedAnnotation(appName, scopes, "keda_scaled_object")
 	if err != nil {
 		return annotations, err
 	}
 	annotations.KedaScalingObjectAnnotations = kedaScalingObjectAnnotations
 
-	kedaSecretAnnotations, err := getAnnotation(appName, processType, "keda_secret")
+	kedaSecretAnnotations, err := mergedAnnotation(appName, scopes, "keda_secret")
 	if err != nil {
 		return annotations, err
 	}
 	annotations.KedaSecretAnnotations = kedaSecretAnnotations
 
-	kedaTriggerAuthenticationAnnotations, err := getAnnotation(appName, processType, "keda_trigger_authentication")
+	kedaTriggerAuthenticationAnnotations, err := mergedAnnotation(appName, scopes, "keda_trigger_authentication")
 	if err != nil {
 		return annotations, err
 	}
 	annotations.KedaTriggerAuthenticationAnnotations = kedaTriggerAuthenticationAnnotations
 
-	podAnnotations, err := getAnnotation(appName, processType, "pod")
+	podAnnotations, err := mergedAnnotation(appName, scopes, "pod")
 	if err != nil {
 		return annotations, err
 	}
 	annotations.PodAnnotations = podAnnotations
 
-	secretAnnotations, err := getAnnotation(appName, processType, "secret")
+	secretAnnotations, err := mergedAnnotation(appName, scopes, "secret")
 	if err != nil {
 		return annotations, err
 	}
 	annotations.SecretAnnotations = secretAnnotations
 
-	serviceAnnotations, err := getAnnotation(appName, processType, "service")
+	serviceAnnotations, err := mergedAnnotation(appName, scopes, "service")
 	if err != nil {
 		return annotations, err
 	}
 	annotations.ServiceAnnotations = serviceAnnotations
 
-	serviceAccountAnnotations, err := getAnnotation(appName, processType, "serviceaccount")
+	serviceAccountAnnotations, err := mergedAnnotation(appName, scopes, "serviceaccount")
 	if err != nil {
 		return annotations, err
 	}
 	annotations.ServiceAccountAnnotations = serviceAccountAnnotations
 
-	traefikIngressRouteAnnotations, err := getAnnotation(appName, processType, "traefik_ingressroute")
+	traefikIngressRouteAnnotations, err := mergedAnnotation(appName, scopes, "traefik_ingressroute")
 	if err != nil {
 		return annotations, err
 	}
 	annotations.TraefikIngressRouteAnnotations = traefikIngressRouteAnnotations
 
-	httpRouteAnnotations, err := getAnnotation(appName, processType, "httproute")
+	httpRouteAnnotations, err := mergedAnnotation(appName, scopes, "httproute")
 	if err != nil {
 		return annotations, err
 	}
 	annotations.HTTPRouteAnnotations = httpRouteAnnotations
 
-	listenerSetAnnotations, err := getAnnotation(appName, processType, "listenerset")
+	listenerSetAnnotations, err := mergedAnnotation(appName, scopes, "listenerset")
 	if err != nil {
 		return annotations, err
 	}
 	annotations.ListenerSetAnnotations = listenerSetAnnotations
 
-	traefikMiddlewareAnnotations, err := getAnnotation(appName, processType, "traefik_middleware")
+	traefikMiddlewareAnnotations, err := mergedAnnotation(appName, scopes, "traefik_middleware")
 	if err != nil {
 		return annotations, err
 	}
@@ -967,12 +968,20 @@ func getKedaValues(ctx context.Context, clientset KubernetesClient, appName stri
 
 // getGlobalAnnotations retrieves global annotations for a given app
 func getGlobalAnnotations(appName string) (ProcessAnnotations, error) {
-	return getAnnotations(appName, GlobalProcessType)
+	return getAnnotations(appName, []string{GlobalProcessType})
 }
 
 // getAnnotation retrieves an annotation for a given app, process type, and resource type
 func getAnnotation(appName string, processType string, resourceType string) (map[string]string, error) {
 	return common.PropertyMapGet("scheduler-k3s", appName, fmt.Sprintf("%s.%s", processType, resourceType))
+}
+
+// mergedAnnotation retrieves the annotations of a resource type for a given app,
+// merged from the given scopes with the last one winning
+func mergedAnnotation(appName string, scopes []string, resourceType string) (map[string]string, error) {
+	return common.MergeScopes(scopes, func(scope string) (map[string]string, error) {
+		return getAnnotation(appName, scope, resourceType)
+	})
 }
 
 func getDeployTimeout(appName string) string {
@@ -1314,7 +1323,7 @@ func validateIngressNginxProperties(appName string) error {
 
 // getIngressAnnotations returns the annotations generated from nginx properties for
 // an app's ingress resources, merged with the custom ingress-scoped annotations
-func getIngressAnnotations(appName string, processType string) (map[string]string, error) {
+func getIngressAnnotations(appName string, scopes []string) (map[string]string, error) {
 	locationLines := []string{}
 	serverLines := []string{}
 
@@ -1362,7 +1371,7 @@ func getIngressAnnotations(appName string, processType string) (map[string]strin
 		annotations["nginx.ingress.kubernetes.io/server-snippet"] = serverSnippet
 	}
 
-	customAnnotations, err := getAnnotation(appName, processType, "ingress")
+	customAnnotations, err := mergedAnnotation(appName, scopes, "ingress")
 	if err != nil {
 		return map[string]string{}, err
 	}
@@ -1378,82 +1387,83 @@ func getIngressAnnotations(appName string, processType string) (map[string]strin
 	return annotations, nil
 }
 
-// getLabels retrieves labels for a given app and process type
-func getLabels(appName string, processType string) (ProcessLabels, error) {
+// getLabels retrieves labels for a given app, merged from the given scopes with
+// the last one winning
+func getLabels(appName string, scopes []string) (ProcessLabels, error) {
 	labels := ProcessLabels{}
-	certificateLabels, err := getLabel(appName, processType, "certificate")
+	certificateLabels, err := mergedLabel(appName, scopes, "certificate")
 	if err != nil {
 		return labels, err
 	}
 	labels.CertificateLabels = certificateLabels
 
-	cronJobLabels, err := getLabel(appName, processType, "cronjob")
+	cronJobLabels, err := mergedLabel(appName, scopes, "cronjob")
 	if err != nil {
 		return labels, err
 	}
 	labels.CronJobLabels = cronJobLabels
 
-	deploymentLabels, err := getLabel(appName, processType, "deployment")
+	deploymentLabels, err := mergedLabel(appName, scopes, "deployment")
 	if err != nil {
 		return labels, err
 	}
 	labels.DeploymentLabels = deploymentLabels
 
-	ingressLabels, err := getLabel(appName, processType, "ingress")
+	ingressLabels, err := mergedLabel(appName, scopes, "ingress")
 	if err != nil {
 		return labels, err
 	}
 	labels.IngressLabels = ingressLabels
 
-	jobLabels, err := getLabel(appName, processType, "job")
+	jobLabels, err := mergedLabel(appName, scopes, "job")
 	if err != nil {
 		return labels, err
 	}
 	labels.JobLabels = jobLabels
 
-	podLabels, err := getLabel(appName, processType, "pod")
+	podLabels, err := mergedLabel(appName, scopes, "pod")
 	if err != nil {
 		return labels, err
 	}
 	labels.PodLabels = podLabels
 
-	secretLabels, err := getLabel(appName, processType, "secret")
+	secretLabels, err := mergedLabel(appName, scopes, "secret")
 	if err != nil {
 		return labels, err
 	}
 	labels.SecretLabels = secretLabels
 
-	serviceLabels, err := getLabel(appName, processType, "service")
+	serviceLabels, err := mergedLabel(appName, scopes, "service")
 	if err != nil {
 		return labels, err
 	}
 	labels.ServiceLabels = serviceLabels
 
-	serviceAccountLabels, err := getLabel(appName, processType, "serviceaccount")
+	serviceAccountLabels, err := mergedLabel(appName, scopes, "serviceaccount")
 	if err != nil {
 		return labels, err
 	}
 	labels.ServiceAccountLabels = serviceAccountLabels
 
-	traefikIngressRouteLabels, err := getLabel(appName, processType, "traefik_ingressroute")
+	traefikIngressRouteLabels, err := mergedLabel(appName, scopes, "traefik_ingressroute")
 	if err != nil {
 		return labels, err
 	}
 	labels.TraefikIngressRouteLabels = traefikIngressRouteLabels
 
-	httpRouteLabels, err := getLabel(appName, processType, "httproute")
+	httpRouteLabels, err := mergedLabel(appName, scopes, "httproute")
 	if err != nil {
 		return labels, err
 	}
 	labels.HTTPRouteLabels = httpRouteLabels
 
-	listenerSetLabels, err := getLabel(appName, processType, "listenerset")
+	listenerSetLabels, err := mergedLabel(appName, scopes, "listenerset")
 	if err != nil {
 		return labels, err
 	}
 	labels.ListenerSetLabels = listenerSetLabels
 
-	traefikMiddlewareLabels, err := getLabel(appName, processType, "traefik_middleware")
+	traefikMiddlewareLabels, err := mergedLabel(appName, scopes, "traefik_middleware")
 	if err != nil {
 		return labels, err
 	}
@@ -1464,12 +1474,20 @@ func getLabels(appName string, processType string) (ProcessLabels, error) {
 
 // getGlobalLabel retrieves global labels for a given app
 func getGlobalLabel(appName string) (ProcessLabels, error) {
-	return getLabels(appName, GlobalProcessType)
+	return getLabels(appName, []string{GlobalProcessType})
 }
 
 // getLabel retrieves a label for a given app, process type, and resource type
 func getLabel(appName string, processType string, resourceType string) (map[string]string, error) {
 	return common.PropertyMapGet("scheduler-k3s", appName, fmt.Sprintf("labels.%s.%s", processType, resourceType))
+}
+
+// mergedLabel retrieves the labels of a resource type for a given app, merged
+// from the given scopes with the last one winning
+func mergedLabel(appName string, scopes []string, resourceType string) (map[string]string, error) {
+	return common.MergeScopes(scopes, func(scope string) (map[string]string, error) {
+		return getLabel(appName, scope, resourceType)
+	})
 }
 
 func getCertIssuerName(appName string) string {
@@ -2230,7 +2248,9 @@ func getProcessHealtchecks(healthchecks []appjson.Healthcheck, primaryPort int32
 	return processHealthchecks
 }
 
-func getProcessResources(appName string, processType string) (ProcessResourcesMap, error) {
+// getProcessResources retrieves the resource limits and requests for a given app
+// and process type, or for a single cron task when its cron ID is given
+func getProcessResources(appName string, processType string, cronID string) (ProcessResourcesMap, error) {
 	processResources := ProcessResourcesMap{
 		Limits: ProcessResources{},
 		Requests: ProcessResources{
@@ -2246,7 +2266,7 @@ func getProcessResources(appName string, processType string) (ProcessResourcesMa
 
 	result, err := common.CallPlugnTrigger(common.PlugnTriggerInput{
 		Trigger: "resource-get-property",
-		Args:    []string{appName, processType, "limit", "cpu"},
+		Args:    []string{appName, processType, "limit", "cpu", cronID},
 	})
 	if err == nil && !emptyValues[result.StdoutContents()] {
 		quantity, err := resource.ParseQuantity(result.StdoutContents())
@@ -2261,7 +2281,7 @@ func getProcessResources(appName string, processType string) (ProcessResourcesMa
 	}
 	response, err := common.CallPlugnTrigger(common.PlugnTriggerInput{
 		Trigger: "resource-get-property",
-		Args:    []string{appName, processType, "limit", "nvidia-gpu"},
+		Args:    []string{appName, processType, "limit", "nvidia-gpu", cronID},
 	})
 	nvidiaGpuLimit := response.StdoutContents()
 	if err == nil && nvidiaGpuLimit != "" && nvidiaGpuLimit != "0" {
@@ -2273,7 +2293,7 @@ func getProcessResources(appName string, processType string) (ProcessResourcesMa
 	}
 	result, err = common.CallPlugnTrigger(common.PlugnTriggerInput{
 		Trigger: "resource-get-property",
-		Args:    []string{appName, processType, "limit", "memory"},
+		Args:    []string{appName, processType, "limit", "memory", cronID},
 	})
 	if err == nil && !emptyValues[result.StdoutContents()] {
 		quantity, err := parseMemoryQuantity(result.StdoutContents())
@@ -2289,7 +2309,7 @@ func getProcessResources(appName string, processType string) (ProcessResourcesMa
 
 	result, err = common.CallPlugnTrigger(common.PlugnTriggerInput{
 		Trigger: "resource-get-property",
-		Args:    []string{appName, processType, "reserve", "cpu"},
+		Args:    []string{appName, processType, "reserve", "cpu", cronID},
 	})
 	if err == nil && !emptyValues[result.StdoutContents()] {
 		quantity, err := resource.ParseQuantity(result.StdoutContents())
@@ -2304,7 +2324,7 @@ func getProcessResources(appName string, processType string) (ProcessResourcesMa
 	}
 	result, err = common.CallPlugnTrigger(common.PlugnTriggerInput{
 		Trigger: "resource-get-property",
-		Args:    []string{appName, processType, "reserve", "memory"},
+		Args:    []string{appName, processType, "reserve", "memory", cronID},
 	})
 	if err == nil && !emptyValues[result.StdoutContents()] {
 		quantity, err := parseMemoryQuantity(result.StdoutContents())
