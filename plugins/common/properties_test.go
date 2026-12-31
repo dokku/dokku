@@ -488,3 +488,163 @@ func TestPropertyNamesStayInsideTheAppDirectory(t *testing.T) {
 	Expect(PropertyGet(propertyTestPlugin, "test-app", "../other-app/_default_.deploy")).To(Equal(""))
 	Expect(PropertyGet(propertyTestPlugin, otherApp, "_default_.deploy")).To(Equal("--memory=1g"))
 }
+
+// longPropertyID is a cron ID sized name that no filesystem accepts as a file name
+var longPropertyID = strings.Repeat("a1", 155)
+
+// propertyFileNames returns the names of the files in an app's property directory
+func propertyFileNames(appName string) []string {
+	entries, err := os.ReadDir(getPluginAppPropertyPath(propertyTestPlugin, appName))
+	Expect(err).NotTo(HaveOccurred())
+	names := []string{}
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names
+}
+
+func TestLongPropertyNames(t *testing.T) {
+	setupPropertyMapTest(t)
+	property := longPropertyID + ".limit.cpu"
+
+	Expect(PropertyExists(propertyTestPlugin, "test-app", longPropertyID+".pod")).To(BeFalse())
+	m, err := PropertyMapGet(propertyTestPlugin, "test-app", longPropertyID+".pod")
+	Expect(err).NotTo(HaveOccurred())
+	Expect(m).To(BeEmpty())
+
+	Expect(PropertyWrite(propertyTestPlugin, "test-app", property, "1")).To(Succeed())
+	Expect(PropertyExists(propertyTestPlugin, "test-app", property)).To(BeTrue())
+	Expect(PropertyGet(propertyTestPlugin, "test-app", property)).To(Equal("1"))
+
+	all, err := PropertyGetAll(propertyTestPlugin, "test-app")
+	Expect(err).NotTo(HaveOccurred())
+	Expect(all).To(Equal(map[string]string{property: "1"}))
+
+	Expect(PropertyWrite(propertyTestPlugin, "test-app", "maintenance."+longPropertyID, "true")).To(Succeed())
+	byPrefix, err := PropertyGetAllByPrefix(propertyTestPlugin, "test-app", "maintenance.")
+	Expect(err).NotTo(HaveOccurred())
+	Expect(byPrefix).To(Equal(map[string]string{"maintenance." + longPropertyID: "true"}))
+
+	Expect(PropertyDelete(propertyTestPlugin, "test-app", property)).To(Succeed())
+	Expect(PropertyDelete(propertyTestPlugin, "test-app", "maintenance."+longPropertyID)).To(Succeed())
+	Expect(propertyFileNames("test-app")).To(BeEmpty())
+}
+
+func TestPropertyNameLimit(t *testing.T) {
+	setupPropertyMapTest(t)
+	longest := strings.Repeat("a", 255)
+	tooLong := strings.Repeat("a", 256)
+
+	Expect(PropertyWrite(propertyTestPlugin, "test-app", longest, "1")).To(Succeed())
+	Expect(propertyFileNames("test-app")).To(ConsistOf(longest))
+
+	Expect(PropertyWrite(propertyTestPlugin, "test-app", tooLong, "2")).To(Succeed())
+	Expect(propertyFileNames("test-app")).To(ConsistOf(
+		longest,
+		"@02d7160d77e18c6447be80c2e355c7ed4388545271702c50253b0914c65ce5fe",
+		"@02d7160d77e18c6447be80c2e355c7ed4388545271702c50253b0914c65ce5fe.name",
+	))
+
+	Expect(PropertyGet(propertyTestPlugin, "test-app", longest)).To(Equal("1"))
+	Expect(PropertyGet(propertyTestPlugin, "test-app", tooLong)).To(Equal("2"))
+}
+
+func TestPropertyNamesUpToTheLimitKeepTheirFile(t *testing.T) {
+	setupPropertyMapTest(t)
+	property := strings.Repeat("a", 227) + ".keda_trigger_authentication"
+	Expect(makePluginAppPropertyPath(propertyTestPlugin, "test-app")).To(Succeed())
+	file := filepath.Join(getPluginAppPropertyPath(propertyTestPlugin, "test-app"), property)
+	Expect(os.WriteFile(file, []byte(`{"key":"value"}`), 0600)).To(Succeed())
+
+	m, err := PropertyMapGet(propertyTestPlugin, "test-app", property)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(m).To(Equal(map[string]string{"key": "value"}))
+}
+
+func TestLongPropertyNamesAreClonedAndBackedUp(t *testing.T) {
+	setupPropertyMapTest(t)
+	property := longPropertyID + ".pod"
+	Expect(PropertyWrite(propertyTestPlugin, "app-a", property, "value")).To(Succeed())
+
+	Expect(PropertyClone(propertyTestPlugin, "app-a", "app-b")).To(Succeed())
+	cloned, err := PropertyGetAll(propertyTestPlugin, "app-b")
+	Expect(err).NotTo(HaveOccurred())
+	Expect(cloned).To(Equal(map[string]string{property: "value"}))
+
+	scopeDir := t.TempDir()
+	Expect(BackupPropertyExport(propertyTestPlugin, "app-a", scopeDir, "")).To(Succeed())
+	Expect(BackupPropertyImport(propertyTestPlugin, "app-c", scopeDir)).To(Succeed())
+	restored, err := PropertyGetAll(propertyTestPlugin, "app-c")
+	Expect(err).NotTo(HaveOccurred())
+	Expect(restored).To(Equal(map[string]string{property: "value"}))
+}
+
+func TestPropertyGetAllSkipsHashedValuesWithoutTheirName(t *testing.T) {
+	setupPropertyMapTest(t)
+	Expect(PropertyWrite(propertyTestPlugin, "test-app", "plain", "value")).To(Succeed())
+	Expect(PropertyWrite(propertyTestPlugin, "test-app", longPropertyID, "value")).To(Succeed())
+
+	nameFile := mustPropertyPath(propertyTestPlugin, "test-app", longPropertyID) + ".name"
+	Expect(os.WriteFile(nameFile, []byte("missing"), 0600)).To(Succeed())
+	all, err := PropertyGetAll(propertyTestPlugin, "test-app")
+	Expect(err).NotTo(HaveOccurred())
+	Expect(all).To(Equal(map[string]string{"plain": "value"}))
+
+	Expect(os.Remove(nameFile)).To(Succeed())
+	all, err = PropertyGetAll(propertyTestPlugin, "test-app")
+	Expect(err).NotTo(HaveOccurred())
+	Expect(all).To(Equal(map[string]string{"plain": "value"}))
+}
+
+func TestPropertyDeleteWaitsForTheLock(t *testing.T) {
+	setupPropertyMapTest(t)
+	Expect(PropertyWrite(propertyTestPlugin, "test-app", "plain", "value")).To(Succeed())
+
+	deleted := make(chan error, 1)
+	Expect(PropertyLock(propertyTestPlugin, "test-app", func(p *LockedProperties) error {
+		go func() {
+			deleted <- PropertyDelete(propertyTestPlugin, "test-app", "plain")
+		}()
+
+		select {
+		case <-deleted:
+			return errors.New("the property was deleted while it was locked")
+		case <-time.After(200 * time.Millisecond):
+		}
+		if !PropertyExists(propertyTestPlugin, "test-app", "plain") {
+			return errors.New("the property is gone while it was locked")
+		}
+		return nil
+	})).To(Succeed())
+
+	Expect(<-deleted).To(Succeed())
+	Expect(PropertyExists(propertyTestPlugin, "test-app", "plain")).To(BeFalse())
+}
+
+func TestLockedPropertiesDeleteDoesNotBlock(t *testing.T) {
+	setupPropertyMapTest(t)
+	Expect(PropertyWrite(propertyTestPlugin, "test-app", "plain", "value")).To(Succeed())
+
+	done := make(chan error, 1)
+	go func() {
+		done <- PropertyLock(propertyTestPlugin, "test-app", func(p *LockedProperties) error {
+			return p.Delete("plain")
+		})
+	}()
+
+	select {
+	case err := <-done:
+		Expect(err).NotTo(HaveOccurred())
+	case <-time.After(5 * time.Second):
+		t.Fatal("deleting a property while holding its lock blocked")
+	}
+	Expect(PropertyExists(propertyTestPlugin, "test-app", "plain")).To(BeFalse())
+}
+
+func TestPropertyDeleteMissingDoesNotCreateDirectory(t *testing.T) {
+	setupPropertyMapTest(t)
+
+	Expect(PropertyDelete(propertyTestPlugin, "missing-app", "plain")).To(Succeed())
+	Expect(PropertyDelete(propertyTestPlugin, "missing-app", longPropertyID)).To(Succeed())
+	Expect(DirectoryExists(getPluginAppPropertyPath(propertyTestPlugin, "missing-app"))).To(BeFalse())
+}

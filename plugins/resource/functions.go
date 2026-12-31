@@ -1,6 +1,7 @@
 package resource
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -14,6 +15,35 @@ var cpuValueRegexp = regexp.MustCompile(`^([0-9]+(\.[0-9]*)?|\.[0-9]+)m?$`)
 
 // gpuValueRegexp matches `all`, a gpu count, or a list of gpu device ids
 var gpuValueRegexp = regexp.MustCompile(`^(all|[0-9]+|device=[A-Za-z0-9:_.-]+(,[A-Za-z0-9:_.-]+)*)$`)
+
+// resourceKeys are the resources a limit or reservation can be set for
+var resourceKeys = []string{
+	"cpu",
+	"memory",
+	"memory-swap",
+	"network",
+	"network-ingress",
+	"network-egress",
+	"nvidia-gpu",
+}
+
+// appJSONFetcher returns the content of an app's deployed app.json file. It is
+// a variable so that tests can run without plugn.
+var appJSONFetcher = fetchAppJSON
+
+// fetchAppJSON fetches the content of an app's deployed app.json file via the
+// app-json-get-content trigger, which is an empty object without such a file
+func fetchAppJSON(appName string) (string, error) {
+	results, err := common.CallPlugnTrigger(common.PlugnTriggerInput{
+		Trigger: "app-json-get-content",
+		Args:    []string{appName},
+	})
+	if err != nil {
+		return "", err
+	}
+
+	return results.StdoutContents(), nil
+}
 
 // validateResourceValue returns an error if the value is not valid for the given resource key
 func validateResourceValue(key string, value string) error {
@@ -80,17 +110,78 @@ func isResourceTypeKey(key string, resourceType string) bool {
 	return parts[len(parts)-2] == resourceType
 }
 
-// validateProcessTypeFlag checks a --process-type value, which may be empty
-func validateProcessTypeFlag(processType string) error {
+// currentCronIDs returns the IDs of the cron tasks in an app's deployed app.json
+func currentCronIDs(appName string) (map[string]bool, error) {
+	content, err := appJSONFetcher(appName)
+	if err != nil {
+		return nil, err
+	}
+
+	var appJSON struct {
+		Cron []struct {
+			Command  string `json:"command"`
+			Schedule string `json:"schedule"`
+		} `json:"cron"`
+	}
+	if err := json.Unmarshal([]byte(content), &appJSON); err != nil {
+		return nil, fmt.Errorf("Unable to parse app.json: %w", err)
+	}
+
+	cronIDs := map[string]bool{}
+	for _, task := range appJSON.Cron {
+		if task.Command == "" || task.Schedule == "" {
+			continue
+		}
+		cronIDs[common.EncodeCronID(appName, task.Command, task.Schedule)] = true
+	}
+
+	return cronIDs, nil
+}
+
+// validateProcessTypeFlag checks a --process-type value, which may be empty. A
+// cron ID must belong to a cron task in the app's deployed app.json.
+func validateProcessTypeFlag(appName string, processType string) error {
 	if processType == "" {
 		return nil
 	}
 
-	return common.ValidateProcessType(processType)
+	if _, _, _, ok := common.DecodeCronID(processType); !ok {
+		return common.ValidateProcessType(processType)
+	}
+
+	cronIDs, err := currentCronIDs(appName)
+	if err != nil {
+		return fmt.Errorf("Unable to look up the cron tasks of %s, check 'dokku cron:list %s': %w", appName, appName, err)
+	}
+
+	if len(cronIDs) == 0 {
+		return fmt.Errorf("Invalid process type: %s has no deployed cron tasks. Run 'dokku cron:list %s' after deploying it", appName, appName)
+	}
+
+	if !cronIDs[processType] {
+		return fmt.Errorf("Invalid process type: %s has no cron task with the ID %s. Run 'dokku cron:list %s' to see its current tasks", appName, processType, appName)
+	}
+
+	return nil
+}
+
+// validateClearProcessTypeFlag checks a --process-type value of a command that
+// only shows or removes settings, which may be any value the app has limits or
+// reservations stored for
+func validateClearProcessTypeFlag(appName string, processType string) error {
+	for _, resourceType := range []string{"limit", "reserve"} {
+		for _, key := range resourceKeys {
+			if common.PropertyExists("resource", appName, propertyKey(processType, resourceType, key)) {
+				return nil
+			}
+		}
+	}
+
+	return validateProcessTypeFlag(appName, processType)
 }
 
 func clearByResourceType(appName string, processType string, resourceType string) error {
-	if err := validateProcessTypeFlag(processType); err != nil {
+	if err := validateClearProcessTypeFlag(appName, processType); err != nil {
 		return err
 	}
 
@@ -117,17 +208,7 @@ func clearByResourceType(appName string, processType string, resourceType string
 			common.PropertyDelete("resource", appName, key)
 		}
 	} else {
-		resources := []string{
-			"cpu",
-			"memory",
-			"memory-swap",
-			"network",
-			"network-ingress",
-			"network-egress",
-			"nvidia-gpu",
-		}
-
-		for _, key := range resources {
+		for _, key := range resourceKeys {
 			property := propertyKey(processType, resourceType, key)
 			if err := common.PropertyDelete("resource", appName, property); err != nil {
 				return err
@@ -139,14 +220,6 @@ func clearByResourceType(appName string, processType string, resourceType string
 }
 
 func setResourceType(appName string, processType string, r Resource, resourceType string) error {
-	if err := validateProcessTypeFlag(processType); err != nil {
-		return err
-	}
-
-	if len(processType) == 0 {
-		processType = "_default_"
-	}
-
 	resources := map[string]string{
 		"cpu":             r.CPU,
 		"memory":          r.Memory,
@@ -158,10 +231,26 @@ func setResourceType(appName string, processType string, r Resource, resourceTyp
 	}
 
 	hasValues := false
+	setsValues := false
 	for _, value := range resources {
 		if value != "" {
 			hasValues = true
 		}
+		if value != "" && value != "clear" {
+			setsValues = true
+		}
+	}
+
+	validate := validateClearProcessTypeFlag
+	if setsValues {
+		validate = validateProcessTypeFlag
+	}
+	if err := validate(appName, processType); err != nil {
+		return err
+	}
+
+	if len(processType) == 0 {
+		processType = "_default_"
 	}
 
 	if !hasValues {
@@ -226,17 +315,7 @@ func reportResourceType(appName string, processType string, resourceType string)
 	}
 	common.LogInfo2Quiet(message)
 
-	resources := []string{
-		"cpu",
-		"memory",
-		"memory-swap",
-		"network",
-		"network-ingress",
-		"network-egress",
-		"nvidia-gpu",
-	}
-
-	for _, key := range resources {
+	for _, key := range resourceKeys {
 		property := propertyKey(processType, resourceType, key)
 		value := common.PropertyGet("resource", appName, property)
 		common.LogVerbose(fmt.Sprintf("%v: %v", key, value))

@@ -32,7 +32,7 @@ Valid resource options include:
 
 Values for `--memory`, `--memory-swap`, `--cpu` and `--nvidia-gpu` are validated when set, and invalid values are rejected. A `--cpu` value is a decimal number of cpus, optionally followed by `m` for millicpus. A `--nvidia-gpu` value is `all`, a number of gpus, or `device=<id>[,<id>...]`. A deploy fails if a previously stored value does not match these formats.
 
-A `--process-type` value must contain only letters, numbers, dashes and underscores, and be at most 63 characters long.
+A `--process-type` value is a process type or the ID of one of the app's current cron tasks, as shown by `cron:list`. A process type must contain only letters, numbers, dashes and underscores, and be at most 63 characters long. The clear commands, the value `clear`, and showing the current values also accept the ID of a removed task that still has settings.
 
 See the [Supported Resource Management Properties](/docs/deployment/schedulers/docker-local.md#supported-resource-management-properties) section of the docker local scheduler documentation for more information on how each resource limit maps to Docker.
 

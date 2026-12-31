@@ -2,6 +2,8 @@ package common
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,9 +11,22 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 )
+
+// maxPropertyFileName is the longest name in bytes a file may have on the
+// filesystems dokku runs on
+const maxPropertyFileName = 255
+
+// hashedPropertyNameSuffix is the suffix of the file that holds the full name
+// of a property stored under a hash
+const hashedPropertyNameSuffix = ".name"
+
+// hashedPropertyPattern matches the files of a property whose name is too long
+// to be a file name
+var hashedPropertyPattern = regexp.MustCompile(`^@[0-9a-f]{64}(\.name)?$`)
 
 // CommandPropertySet is a generic function that will set a property for a given plugin/app combination
 func CommandPropertySet(pluginName, appName, property, value string, validProperties map[string]string, validGlobalProperties map[string]bool) {
@@ -57,7 +72,8 @@ func CommandPropertySet(pluginName, appName, property, value string, validProper
 	}
 }
 
-// PropertyClone clones a set of properties from one app to another
+// PropertyClone clones a set of properties from one app to another. Settings of
+// a single cron task are stored for the ID the task has in the new app.
 func PropertyClone(pluginName string, oldAppName string, newAppName string) error {
 	properties, err := PropertyGetAll(pluginName, oldAppName)
 	if err != nil {
@@ -65,7 +81,7 @@ func PropertyClone(pluginName string, oldAppName string, newAppName string) erro
 	}
 
 	for property, value := range properties {
-		if err := PropertyWrite(pluginName, newAppName, property, value); err != nil {
+		if err := PropertyWrite(pluginName, newAppName, renameCronIDs(property, oldAppName, newAppName), value); err != nil {
 			return err
 		}
 	}
@@ -73,19 +89,42 @@ func PropertyClone(pluginName string, oldAppName string, newAppName string) erro
 	return nil
 }
 
-// PropertyDelete deletes a property from the plugin properties for an app
+// PropertyDelete deletes a property from the plugin properties for an app,
+// holding the plugin/app property lock. Deleting a property that is not stored
+// does not take the lock, so it does not create the app's property directory.
 func PropertyDelete(pluginName string, appName string, property string) error {
-	propertyPath, err := getPropertyPath(pluginName, appName, property)
+	files, err := propertyFiles(pluginName, appName, property)
 	if err != nil {
 		return err
 	}
 
-	if err := os.Remove(propertyPath); err != nil {
-		if !PropertyExists(pluginName, appName, property) {
-			return nil
+	stored := false
+	for _, file := range files {
+		if _, err := os.Lstat(file); !os.IsNotExist(err) {
+			stored = true
 		}
+	}
+	if !stored {
+		return nil
+	}
 
-		return fmt.Errorf("Unable to remove %s property %s.%s", pluginName, appName, property)
+	return PropertyLock(pluginName, appName, func(p *LockedProperties) error {
+		return p.Delete(property)
+	})
+}
+
+// deletePropertyFile removes the files of a property, the value first. The
+// caller must hold the plugin/app property lock.
+func deletePropertyFile(pluginName string, appName string, property string) error {
+	files, err := propertyFiles(pluginName, appName, property)
+	if err != nil {
+		return err
+	}
+
+	for _, file := range files {
+		if err := os.Remove(file); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("Unable to remove %s property %s.%s", pluginName, appName, property)
+		}
 	}
 
 	return nil
@@ -120,32 +159,7 @@ func PropertyGet(pluginName string, appName string, property string) string {
 
 // PropertyGetAll returns a map of all properties for a given app
 func PropertyGetAll(pluginName string, appName string) (map[string]string, error) {
-	properties := make(map[string]string)
-	pluginAppConfigRoot := getPluginAppPropertyPath(pluginName, appName)
-
-	fi, err := os.Stat(pluginAppConfigRoot)
-	if err != nil {
-		return properties, nil
-	}
-
-	if !fi.IsDir() {
-		return properties, errors.New("Specified property path is not a directory")
-	}
-
-	files, err := os.ReadDir(pluginAppConfigRoot)
-	if err != nil {
-		return properties, err
-	}
-
-	for _, file := range files {
-		if file.IsDir() || strings.HasPrefix(file.Name(), ".") {
-			continue
-		}
-		property := file.Name()
-		properties[property] = PropertyGet(pluginName, appName, property)
-	}
-
-	return properties, nil
+	return PropertyGetAllByPrefix(pluginName, appName, "")
 }
 
 // PropertyGetAllByPrefix returns a map of all properties for a given app with a specified prefix
@@ -171,7 +185,10 @@ func PropertyGetAllByPrefix(pluginName string, appName string, prefix string) (m
 		if file.IsDir() || strings.HasPrefix(file.Name(), ".") {
 			continue
 		}
-		property := file.Name()
+		property, ok := storedPropertyName(pluginAppConfigRoot, file.Name())
+		if !ok {
+			continue
+		}
 		if !strings.HasPrefix(property, prefix) {
 			continue
 		}
@@ -399,9 +416,9 @@ func PropertyListSet(pluginName string, appName string, property string, value s
 	})
 }
 
-// LockedProperties writes the properties of one plugin/app pair while the
-// caller holds that pair's property lock. It is handed to the PropertyLock
-// callback and is only valid until the callback returns.
+// LockedProperties writes and deletes the properties of one plugin/app pair
+// while the caller holds that pair's property lock. It is handed to the
+// PropertyLock callback and is only valid until the callback returns.
 type LockedProperties struct {
 	pluginName string
 	appName    string
@@ -414,7 +431,7 @@ func (p *LockedProperties) Write(property string, value string) error {
 
 // Delete deletes a property
 func (p *LockedProperties) Delete(property string) error {
-	return PropertyDelete(p.pluginName, p.appName, property)
+	return deletePropertyFile(p.pluginName, p.appName, property)
 }
 
 // ListWrite completely rewrites a list property. Entries are stored one per
@@ -453,9 +470,9 @@ func (p *LockedProperties) MapWrite(property string, m map[string]string) error 
 // plugin/app pair, creating the property directory when it does not exist yet.
 // Use it to read properties and write values derived from them without a
 // concurrent writer slipping in between. Reads inside fn go through the normal
-// getters; writes must go through the LockedProperties handle, since the public
-// writers take this same lock and would block forever. Locks for other
-// plugin/app pairs may be taken inside fn.
+// getters; writes and deletes must go through the LockedProperties handle, since
+// the public functions for them take this same lock and would block forever.
+// Locks for other plugin/app pairs may be taken inside fn.
 func PropertyLock(pluginName string, appName string, fn func(p *LockedProperties) error) error {
 	if err := makePluginAppPropertyPath(pluginName, appName); err != nil {
 		return fmt.Errorf("Unable to create %s config directory for %s: %s", pluginName, appName, err.Error())
@@ -466,43 +483,56 @@ func PropertyLock(pluginName string, appName string, fn func(p *LockedProperties
 	})
 }
 
-// writePropertyFile atomically replaces a property's contents. The data is
-// written to a hidden temporary file in the property directory and renamed
-// into place, so a concurrent reader sees either the old or the new contents
-// and never a truncated file.
+// writePropertyFile atomically replaces a property's contents. A property
+// stored under a hash gets the file with its full name first, so its value is
+// never stored without it. The caller must hold the plugin/app property lock.
 func writePropertyFile(pluginName string, appName string, property string, data []byte) error {
-	propertyPath, err := getPropertyPath(pluginName, appName, property)
+	files, err := propertyFiles(pluginName, appName, property)
 	if err != nil {
 		return err
 	}
 
-	file, err := os.CreateTemp(filepath.Dir(propertyPath), fmt.Sprintf(".%s.tmp-*", property))
+	for _, nameFile := range files[1:] {
+		if err := writeFileAtomically(nameFile, []byte(property)); err != nil {
+			return fmt.Errorf("Unable to write the name of %s config value %s.%s: %w", pluginName, appName, property, err)
+		}
+	}
+
+	if err := writeFileAtomically(files[0], data); err != nil {
+		return fmt.Errorf("Unable to write %s config value %s.%s: %w", pluginName, appName, property, err)
+	}
+
+	return nil
+}
+
+// writeFileAtomically replaces a file's contents. The data is written to a
+// hidden temporary file in the same directory and renamed into place, so a
+// concurrent reader sees either the old or the new contents and never a
+// truncated file.
+func writeFileAtomically(path string, data []byte) error {
+	file, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
 	if err != nil {
-		return fmt.Errorf("Unable to write %s config value %s.%s: %s", pluginName, appName, property, err.Error())
+		return err
 	}
 	defer os.Remove(file.Name())
 
 	if _, err := file.Write(data); err != nil {
 		file.Close()
-		return fmt.Errorf("Unable to write %s config value %s.%s: %s", pluginName, appName, property, err.Error())
+		return err
 	}
 
 	if err := file.Close(); err != nil {
-		return fmt.Errorf("Unable to close %s config value %s.%s: %s", pluginName, appName, property, err.Error())
+		return err
 	}
 
 	if err := SetPermissions(SetPermissionInput{
 		Filename: file.Name(),
 		Mode:     os.FileMode(0600),
 	}); err != nil {
-		return fmt.Errorf("Unable to set permissions for %s config value %s.%s: %s", pluginName, appName, property, err.Error())
+		return fmt.Errorf("Unable to set permissions: %w", err)
 	}
 
-	if err := os.Rename(file.Name(), propertyPath); err != nil {
-		return fmt.Errorf("Unable to write %s config value %s.%s: %s", pluginName, appName, property, err.Error())
-	}
-
-	return nil
+	return os.Rename(file.Name(), path)
 }
 
 // PropertyWrite writes a value for a given application property
@@ -813,16 +843,69 @@ func splitConfigList(value string) []string {
 	return strings.Fields(value)
 }
 
-// getPropertyPath returns the path of a property file. Property names are
-// single path components, so names that would leave the property directory
-// are refused
+// hashedPropertyName returns the file name of a property whose own name is too
+// long to be one
+func hashedPropertyName(property string) string {
+	sum := sha256.Sum256([]byte(property))
+	return "@" + hex.EncodeToString(sum[:])
+}
+
+// storedPropertyName returns the name of the property stored in a file of a
+// property directory, and false for a file that holds no property value
+func storedPropertyName(dir string, fileName string) (string, bool) {
+	if !hashedPropertyPattern.MatchString(fileName) {
+		return fileName, true
+	}
+
+	if strings.HasSuffix(fileName, hashedPropertyNameSuffix) {
+		return "", false
+	}
+
+	nameFile := filepath.Join(dir, fileName+hashedPropertyNameSuffix)
+	property, err := os.ReadFile(nameFile)
+	if err != nil {
+		LogWarn(fmt.Sprintf("Skipping the property stored in %s, unable to read its name: %s", filepath.Join(dir, fileName), err.Error()))
+		return "", false
+	}
+
+	if hashedPropertyName(string(property)) != fileName {
+		LogWarn(fmt.Sprintf("Skipping the property stored in %s, the name in %s belongs to another property", filepath.Join(dir, fileName), nameFile))
+		return "", false
+	}
+
+	return string(property), true
+}
+
+// propertyFiles returns the paths of the files that store a property: its
+// value, followed by its full name when it is stored under a hash
+func propertyFiles(pluginName string, appName string, property string) ([]string, error) {
+	propertyPath, err := getPropertyPath(pluginName, appName, property)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(property) > maxPropertyFileName {
+		return []string{propertyPath, propertyPath + hashedPropertyNameSuffix}, nil
+	}
+
+	return []string{propertyPath}, nil
+}
+
+// getPropertyPath returns the path of the file a property's value is stored in.
+// Property names are single path components, so names that would leave the
+// property directory are refused. A name too long to be a file name is stored
+// under a hash, next to a file with the full name.
 func getPropertyPath(pluginName string, appName string, property string) (string, error) {
 	if property == "" || property == "." || property == ".." || strings.ContainsAny(property, "/\\") {
 		return "", fmt.Errorf("Invalid %s property name %q", pluginName, property)
 	}
 
-	pluginAppConfigRoot := getPluginAppPropertyPath(pluginName, appName)
-	return filepath.Join(pluginAppConfigRoot, property), nil
+	fileName := property
+	if len(property) > maxPropertyFileName {
+		fileName = hashedPropertyName(property)
+	}
+
+	return filepath.Join(getPluginAppPropertyPath(pluginName, appName), fileName), nil
 }
 
 // getPluginAppPropertyPath returns the plugin property path for a given plugin/app combination

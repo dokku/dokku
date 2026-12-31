@@ -55,7 +55,8 @@ func main() {
 		processType := flag.Arg(1)
 		resourceType := flag.Arg(2)
 		key := flag.Arg(3)
-		err = resource.TriggerResourceGetProperty(appName, processType, resourceType, key)
+		cronID := flag.Arg(4)
+		err = resource.TriggerResourceGetProperty(appName, processType, resourceType, key, cronID)
 	default:
 		err = fmt.Errorf("Invalid plugin trigger call: %s", trigger)
 	}

@@ -10,7 +10,6 @@ import (
 	appjson "github.com/dokku/dokku/plugins/app-json"
 	"github.com/dokku/dokku/plugins/common"
 
-	"github.com/multiformats/go-base36"
 	cronparser "github.com/robfig/cron/v3"
 	"mvdan.cc/sh/v3/shell"
 )
@@ -238,7 +237,7 @@ func FetchGlobalCronTasks() ([]CronTask, error) {
 
 // GenerateCommandID creates a unique ID for a given app/command/schedule combination
 func GenerateCommandID(appName string, c appjson.CronTask) string {
-	return base36.EncodeToStringLc([]byte(appName + "===" + c.Command + "===" + c.Schedule))
+	return common.EncodeCronID(appName, c.Command, c.Schedule)
 }
 
 // ValidateCronSchedule ensures a cron schedule is a single line that the

@@ -1258,35 +1258,6 @@ func (k KubernetesClient) ListTriggerAuthentications(ctx context.Context, input 
 	return triggerAuthentications, nil
 }
 
-// ResumeCronJobsInput contains all the information needed to resume a Kubernetes cron job
-type ResumeCronJobsInput struct {
-	// LabelSelector is the Kubernetes label selector
-	LabelSelector string
-
-	// Namespace is the Kubernetes namespace
-	Namespace string
-}
-
-// ResumeCronJobs resumes a Kubernetes cron job
-func (k KubernetesClient) ResumeCronJobs(ctx context.Context, input ResumeCronJobsInput) error {
-	cronJobs, err := k.Client.BatchV1().CronJobs(input.Namespace).List(ctx, metav1.ListOptions{
-		LabelSelector: input.LabelSelector,
-	})
-	if err != nil {
-		return err
-	}
-
-	for _, cronJob := range cronJobs.Items {
-		cronJob.Spec.Suspend = ptr.To(false)
-		_, err := k.Client.BatchV1().CronJobs(input.Namespace).Update(ctx, &cronJob, metav1.UpdateOptions{})
-		if err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
 // ScaleDeploymentInput contains all the information needed to scale a Kubernetes deployment
 type ScaleDeploymentInput struct {
 	// Name is the Kubernetes deployment name
@@ -1556,7 +1527,7 @@ type SuspendCronJobsInput struct {
 	Namespace string
 }
 
-// SuspendCronJobs suspends a Kubernetes cron job
+// SuspendCronJobs suspends every matching Kubernetes cron job that is not suspended yet
 func (k KubernetesClient) SuspendCronJobs(ctx context.Context, input SuspendCronJobsInput) error {
 	cronJobs, err := k.Client.BatchV1().CronJobs(input.Namespace).List(ctx, metav1.ListOptions{
 		LabelSelector: input.LabelSelector,
@@ -1566,14 +1537,28 @@ func (k KubernetesClient) SuspendCronJobs(ctx context.Context, input SuspendCron
 	}
 
 	for _, cronJob := range cronJobs.Items {
-		cronJob.Spec.Suspend = ptr.To(true)
-		_, err := k.Client.BatchV1().CronJobs(input.Namespace).Update(ctx, &cronJob, metav1.UpdateOptions{})
-		if err != nil {
+		if ptr.Deref(cronJob.Spec.Suspend, false) {
+			continue
+		}
+
+		if err := k.SetCronJobSuspend(ctx, cronJob, true); err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+// SetCronJobSuspend suspends or resumes a Kubernetes cron job. Only that field
+// is patched, so a cron job that changed since it was listed is still updated,
+// and one that is gone is left out.
+func (k KubernetesClient) SetCronJobSuspend(ctx context.Context, cronJob batchv1.CronJob, suspend bool) error {
+	patch := fmt.Sprintf(`{"spec":{"suspend":%t}}`, suspend)
+	_, err := k.Client.BatchV1().CronJobs(cronJob.Namespace).Patch(ctx, cronJob.Name, types.MergePatchType, []byte(patch), metav1.PatchOptions{})
+	if k8serrors.IsNotFound(err) {
+		return nil
+	}
+	return err
 }
 
 // customResourceDefinitionGVR is the resource the apiextensions API serves

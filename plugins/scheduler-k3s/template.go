@@ -621,7 +621,7 @@ func templateKubernetesJob(input Job) (batchv1.Job, error) {
 		podAnnotations[key] = value
 	}
 
-	processAnnotations, err := getAnnotations(input.AppName, input.ProcessType)
+	processAnnotations, err := getAnnotations(input.AppName, common.SettingScopes(input.ProcessType, ""))
 	if err != nil {
 		return batchv1.Job{}, fmt.Errorf("Error getting process annotations: %w", err)
 	}
@@ -713,7 +713,7 @@ func templateKubernetesJob(input Job) (batchv1.Job, error) {
 		}
 	}
 
-	processResources, err := getProcessResources(input.AppName, input.ProcessType)
+	processResources, err := getProcessResources(input.AppName, input.ProcessType, "")
 	if err != nil {
 		return job, fmt.Errorf("Error getting process resources: %w", err)
 	}

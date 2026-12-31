@@ -186,6 +186,8 @@ Remember to also change your git remote on your local machine in order to make `
 git remote set-url dokku dokku@dokku.me:io-js-app
 ```
 
+Settings of a single cron task, including whether it is suspended, are kept, although the cron ID of the task changes with the app name.
+
 ### Cloning an existing app
 
 > [!IMPORTANT]
@@ -216,6 +218,8 @@ By default, Dokku will deploy this new app, though you can skip the deploy by us
 ```shell
 dokku apps:clone --skip-deploy node-js-app io-js-app
 ```
+
+As with `apps:rename`, settings of a single cron task, including whether it is suspended, are kept for the same task of the new app.
 
 Finally, if the application already exists, you may wish to ignore errors resulting from attempting to clone over it. To do so, you can use the `--ignore-existing` flag. A warning will be emitted, but the command will return `0`.
 

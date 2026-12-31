@@ -106,8 +106,8 @@ set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 
 ### `app-json-get-content`
 
-- Description: Outputs the contents of the app-json file, if any
-- Invoked by: Deployment checks
+- Description: Outputs the contents of the app's deployed `app.json` file as JSON, or `{}` if there is none
+- Invoked by: Deployment checks, `dokku resource:limit`, `dokku resource:limit-clear`, `dokku resource:reserve`, `dokku resource:reserve-clear`
 - Arguments: `$APP`
 - Example:
 
@@ -2981,14 +2981,14 @@ APP="$1";
 
 - Description: Fetches a given resource property value
 - Invoked by:
-- Arguments: `$APP` `$PROC_TYPE` `$RESOURCE_TYPE` `$PROPERTY`
+- Arguments: `$APP` `$PROC_TYPE` `$RESOURCE_TYPE` `$PROPERTY` `[$CRON_ID]`
 - Example:
 
 ```shell
 #!/usr/bin/env bash
 
 set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
-APP="$1"; PROC_TYPE="$2" RESOURCE_TYPE="$3" PROPERTY="$4"
+APP="$1"; PROC_TYPE="$2" RESOURCE_TYPE="$3" PROPERTY="$4" CRON_ID="$5"
 
 # TODO
 ```
@@ -3016,8 +3016,8 @@ mail -s "$APP containers on $HOSTNAME failed to retire" ops@dokku.me
 > The scheduler plugin trigger apis are under development and may change
 > between minor releases until the 1.0 release.
 
-- Description: Fetch the status of an app
-- Invoked by: `dokku ps:report`
+- Description: Outputs the status of an app as `$PROCESS_COUNT $RUNNING`, where `$RUNNING` is `true`, `false` or `mixed`
+- Invoked by: `dokku ps:report`, `dokku ps:start`
 - Arguments: `$DOKKU_SCHEDULER $APP`
 - Example:
 
@@ -3036,9 +3036,9 @@ DOKKU_SCHEDULER="$1"; APP="$2";
 > The scheduler plugin trigger apis are under development and may change
 > between minor releases until the 1.0 release.
 
-- Description: Force triggers writing out cron tasks. Arguments are optional. The `cron` plugin implements this for host-crontab schedulers (regenerating the whole `dokku` user crontab when the scheduler uses host cron or when no scheduler is given); self-managed schedulers such as `k3s` implement it to update their own cron backend.
-- Invoked by: `ps:start`, `ps:stop`, `cron:set`, `apps:destroy`
-- Arguments: `$DOKKU_SCHEDULER $APP`
+- Description: Force triggers writing out cron tasks. Called without arguments, only with `$DOKKU_SCHEDULER`, or with both arguments. The `cron` plugin implements this for host-crontab schedulers (regenerating the whole `dokku` user crontab when the scheduler uses host cron or when no scheduler is given); self-managed schedulers such as `k3s` implement it to update their own cron backend.
+- Invoked by: `ps:start`, `ps:stop`, `cron:set`, `apps:destroy`. `cron:set --global` calls it once without arguments, and for the `maintenance` property also once with both arguments for each app with cron tasks whose scheduler does not use the host crontab. Each of those calls may take 2 minutes, after which its processes receive `SIGTERM`, and `SIGKILL` 5 seconds later.
+- Arguments: `[$DOKKU_SCHEDULER [$APP]]`
 - Example:
 
 ```shell

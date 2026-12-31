@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"strconv"
 	"strings"
@@ -166,48 +167,55 @@ func CommandSet(appName string, property string, value string) error {
 		return err
 	}
 
-	validProperties := DefaultProperties
-	globalProperties := GlobalProperties
+	validProperties := maps.Clone(DefaultProperties)
+	globalProperties := maps.Clone(GlobalProperties)
 	if strings.HasPrefix(property, MaintenancePropertyPrefix) {
-		if appName == "--global" {
-			return fmt.Errorf("Task maintenance properties cannot be set globally")
-		}
-
-		cronTaskID := strings.TrimPrefix(property, MaintenancePropertyPrefix)
-		if cronTaskID == "" {
-			return fmt.Errorf("Invalid task maintenance property, missing ID")
-		}
-
-		tasks, err := FetchCronTasks(FetchCronTasksInput{AppName: appName})
-		if err != nil {
+		if err := validateTaskMaintenance(appName, property, value); err != nil {
 			return err
 		}
 
-		for _, task := range tasks {
-			if task.ID == cronTaskID {
-				validProperties[property] = ""
-				globalProperties[property] = false
-				break
-			}
-		}
-
-		if _, ok := validProperties[property]; !ok {
-			return fmt.Errorf("Invalid task maintenance property, no matching task ID found: %s", property)
-		}
+		validProperties[property] = ""
+		globalProperties[property] = false
 	}
 
 	common.CommandPropertySet("cron", appName, property, value, validProperties, globalProperties)
-	scheduler := common.GetAppScheduler(appName)
-	triggerArgs := []string{scheduler, appName}
 	if appName == "--global" {
-		triggerArgs = []string{scheduler}
+		return writeGlobalCron(property)
 	}
-	_, err := common.CallPlugnTrigger(common.PlugnTriggerInput{
-		Trigger:     "scheduler-cron-write",
-		Args:        triggerArgs,
-		StreamStdio: true,
-	})
-	return err
+
+	return triggerCronWrite(common.GetAppScheduler(appName), appName)
+}
+
+// validateTaskMaintenance returns an error unless a maintenance.<cron-id>
+// property can be set to a value. The ID must belong to a current cron task of
+// the app, except when unsetting a property that is still stored for a task
+// that was removed.
+func validateTaskMaintenance(appName string, property string, value string) error {
+	if appName == "--global" {
+		return fmt.Errorf("Task maintenance properties cannot be set globally")
+	}
+
+	cronTaskID := strings.TrimPrefix(property, MaintenancePropertyPrefix)
+	if cronTaskID == "" {
+		return fmt.Errorf("Invalid task maintenance property, missing ID")
+	}
+
+	if value == "" && common.PropertyExists("cron", appName, property) {
+		return nil
+	}
+
+	tasks, err := FetchCronTasks(FetchCronTasksInput{AppName: appName})
+	if err != nil {
+		return err
+	}
+
+	for _, task := range tasks {
+		if task.ID == cronTaskID {
+			return nil
+		}
+	}
+
+	return fmt.Errorf("Invalid task maintenance property, no matching task ID found: %s", property)
 }
 
 // CommandSuspend suspends a cron task

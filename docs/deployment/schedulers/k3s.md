@@ -523,7 +523,9 @@ Nodes added later use the arguments stored in their [node profile](#node-profile
 
 Starting with Kubernetes 1.37, k3s installs the [Gateway API](https://docs.k3s.io/networking/networking-services#gateway-api) CRDs through its packaged `gateway-api-crd` component, and takes over any Gateway API CRDs that are already in the cluster. The component also installs the `safe-upgrades.gateway.networking.k8s.io` policy, which denies applying Gateway API CRDs older than `v1.7.0`, or experimental CRDs over standard ones. Dokku uses these CRDs for the [Gateway API ingress classes](#choosing-an-ingress-class).
 
-To manage the Gateway API CRDs yourself, install `v1.7.0` or newer, and disable the component on every server node before upgrading, by adding it to the `disable` list in `/etc/rancher/k3s/config.yaml`:
+On Kubernetes 1.37 or newer, `scheduler-k3s:initialize` and `scheduler-k3s:upgrade` wait up to 5 minutes for the CRDs, whichever ingress class is set and whoever installs them, and fail if they are missing or still being installed after that. k3s itself is installed or upgraded at that point. Follow the error message, and then run the `scheduler-k3s:upgrade` command it shows, which also finishes an incomplete `scheduler-k3s:initialize`. With a Gateway API ingress class, the charts are only installed once the CRDs are ready, and `scheduler-k3s:ensure-charts` waits for them as well while k3s is still installing them.
+
+To manage the Gateway API CRDs yourself, install `v1.7.0` or newer first, as `scheduler-k3s:upgrade` fails without them, and disable the component on every server node before upgrading, by adding it to the `disable` list in `/etc/rancher/k3s/config.yaml`:
 
 ```yaml
 disable:
@@ -537,6 +539,21 @@ On a cluster that already runs Kubernetes 1.37, restart k3s on each server node 
 ```shell
 systemctl restart k3s
 ```
+
+##### Gateway API CRDs on tainted servers
+
+k3s installs the component with a job in the `kube-system` namespace, which stays pending when every node is tainted with `--taint-scheduling`. When `scheduler-k3s:initialize` and `scheduler-k3s:cluster:add` install a server with Kubernetes 1.37 or newer, they set a k3s argument that lets such jobs run on tainted nodes.
+
+Upgrading k3s does not change the arguments of existing servers. If every node is tainted and the servers were installed with an older Kubernetes version, or by a Dokku version before 0.39.0, add the argument to `/etc/rancher/k3s/config.yaml` on every server node before upgrading to Kubernetes 1.37:
+
+```yaml
+helm-controller-arg:
+  - 'job-tolerations=[{"key":"CriticalAddonsOnly","operator":"Exists"}]'
+```
+
+k3s does not need to be restarted before the upgrade. On a cluster that already runs Kubernetes 1.37, restart k3s on each server node after changing the file.
+
+If the file sets `job-tolerations`, that value replaces the one Dokku sets, so it has to include this toleration as well. Other `helm-controller-arg` values are combined with it.
 
 #### Upgrade settings
 
@@ -960,7 +977,7 @@ When an app is destroyed, any associated TLS secret is automatically cleaned up.
 ### Customizing Annotations and Labels
 
 > [!NOTE]
-> The cron ID is used as the process type if your app deploys any cron tasks
+> Scheduled cron tasks use the annotations and labels of the whole app, then those set for the process type `cron`, then those set for the cron ID of the task as the process type. The most specific value of each key wins. The `scheduler-k3s:annotations:report` and `scheduler-k3s:labels:report` commands show the values stored for each of them, without merging them.
 
 #### Setting Annotations
 
@@ -1850,6 +1867,8 @@ This plugin implements various functionality through `plugn` triggers to integra
 - `ps:restart`
     - Supports targeting a single process type, see [Restarting apps](#restarting-apps)
 - `ps:stop`
+    - Cron tasks are suspended until the app is started again. Until then, `cron:resume` and `cron:set` only save the setting
+    - If autoscaling starts the processes of a stopped app again, `ps:report` shows `mixed` as its running state, and `ps:start` deploys the app
 - `run`
     - The `scheduler-post-run` trigger is not always triggered
 - `run:detached`
@@ -1914,7 +1933,7 @@ The `k3s` scheduler supports a minimal list of resource _limits_ and _reservatio
 If unspecified for any task, the default reservation will be `.1` CPU and `128Mi` RAM, with no limit set for either CPU or RAM. This is to avoid issues with overscheduling pods on a cluster. To avoid issues, set more specific values for at least resource reservations. If unbounded utilization is desired, set CPU and Memory to `0m` and `0Mi`, respectively.
 
 > [!NOTE]
-> Cron tasks retrieve resource limits based on the computed cron task ID.
+> Scheduled cron tasks use the resource limits and reservations of the whole app, then those set for the process type `cron`, then those set for the cron ID of the task. The most specific value of each resource wins. See [Settings for cron tasks](/docs/processes/scheduled-cron-tasks.md#settings-for-cron-tasks).
 
 ## Properties
 

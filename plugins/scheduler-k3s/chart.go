@@ -434,17 +434,18 @@ func BuildAppChart(ctx context.Context, appName, imageTag string, opts BuildOpti
 		}
 		args := startCommand.Command
 
-		processResources, err := getProcessResources(appName, processType)
+		scopes := common.SettingScopes(processType, "")
+		processResources, err := getProcessResources(appName, processType, "")
 		if err != nil {
 			return cleanup(fmt.Errorf("Error getting process resources: %w", err))
 		}
 
-		annotations, err := getAnnotations(appName, processType)
+		annotations, err := getAnnotations(appName, scopes)
 		if err != nil {
 			return cleanup(fmt.Errorf("Error getting process annotations: %w", err))
 		}
 
-		labels, err := getLabels(appName, processType)
+		labels, err := getLabels(appName, scopes)
 		if err != nil {
 			return cleanup(fmt.Errorf("Error getting process labels: %w", err))
 		}
@@ -655,17 +656,18 @@ func BuildAppChart(ctx context.Context, appName, imageTag string, opts BuildOpti
 			return cleanup(fmt.Errorf("Error parsing cron task command: %w", err))
 		}
 
-		processResources, err := getProcessResources(appName, cronTask.ID)
+		scopes := common.SettingScopes(common.CronProcessType, cronTask.ID)
+		processResources, err := getProcessResources(appName, common.CronProcessType, cronTask.ID)
 		if err != nil {
 			return cleanup(fmt.Errorf("Error getting process resources: %w", err))
 		}
 
-		annotations, err := getAnnotations(appName, cronTask.ID)
+		annotations, err := getAnnotations(appName, scopes)
 		if err != nil {
 			return cleanup(fmt.Errorf("Error getting process annotations: %w", err))
 		}
 
-		labels, err := getLabels(appName, cronTask.ID)
+		labels, err := getLabels(appName, scopes)
 		if err != nil {
 			return cleanup(fmt.Errorf("Error getting process labels: %w", err))
 		}

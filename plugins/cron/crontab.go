@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"text/template"
 
 	"github.com/dokku/dokku/plugins/common"
@@ -33,6 +34,21 @@ func usesHostCron(scheduler string) bool {
 		Args:    []string{scheduler},
 	})
 	return results.StdoutContents() == "true"
+}
+
+// appSchedulers returns the scheduler of each of the given apps, in the same order
+func appSchedulers(apps []string) []string {
+	schedulers := make([]string, len(apps))
+	var wg sync.WaitGroup
+	for i, appName := range apps {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			schedulers[i] = common.GetAppScheduler(appName)
+		}()
+	}
+	wg.Wait()
+	return schedulers
 }
 
 // hostCronSchedulers returns a map keyed by every distinct scheduler seen across
@@ -173,27 +189,14 @@ func injectedCronTasks(scheduler string) ([]CronTask, error) {
 func generateCronTasks() ([]CronTask, error) {
 	apps, _ := common.UnfilteredDokkuApps()
 
-	appSchedulers := make([]string, len(apps))
-	sg := new(errgroup.Group)
-	for i, appName := range apps {
-		i := i
-		appName := appName
-		sg.Go(func() error {
-			appSchedulers[i] = common.GetAppScheduler(appName)
-			return nil
-		})
-	}
-	if err := sg.Wait(); err != nil {
-		return []CronTask{}, err
-	}
-
-	hostCron := hostCronSchedulers(appSchedulers)
+	schedulers := appSchedulers(apps)
+	hostCron := hostCronSchedulers(schedulers)
 
 	g := new(errgroup.Group)
 	results := make(chan []CronTask, len(apps)+len(hostCron))
 
 	for i, appName := range apps {
-		if !hostCron[appSchedulers[i]] {
+		if !hostCron[schedulers[i]] {
 			continue
 		}
 		appName := appName
