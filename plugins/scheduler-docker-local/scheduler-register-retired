@@ -25,7 +25,7 @@ trigger-scheduler-docker-local-scheduler-register-retired() {
       fn-scheduler-docker-local-register-retired "image" "$APP" "$IMAGE_ID" "$WAIT"
     fi
     if [[ -n "$ALT_IMAGE_TAGS" ]]; then
-      ALT_IMAGE_TAG="$(echo "$ALT_IMAGE_TAGS" | jq -r ".[]")"
+      ALT_IMAGE_TAG="$(echo "$ALT_IMAGE_TAGS" | jq -r ".[]" 2>/dev/null)" || ALT_IMAGE_TAG=""
       if [[ "$(plugn trigger git-get-property "$APP" "source-image")" != "$ALT_IMAGE_TAG" ]]; then
         ALT_IMAGE_ID="$("$DOCKER_BIN" image inspect --format '{{ .Id }}' "$ALT_IMAGE_TAG" 2>/dev/null || true)"
         ALT_IMAGE_ID="$(echo "$ALT_IMAGE_ID" | cut -d ':' -f2)"

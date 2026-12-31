@@ -205,32 +205,46 @@ Haproxy does not support this configuration. Healthchecks of other types are not
 
 Checks can also be manually invoked via the `checks:run` command. This can be used to check the status of an application via cron to provide integration with external healthchecking software.
 
+A failed check is only reported through the exit code of the command. The container keeps running, and its restart policy isn't changed. The command ends at the first container that fails its checks. An `onFailure` command of a healthcheck is still executed.
+
+The port is the one the container was deployed with, so changing the port mappings of an app has no effect on `checks:run` until the next deploy.
+
 Checks are run against a specific application:
 
 ```shell
-dokku checks:run APP
+dokku checks:run node-js-app
 ```
 
 ```
 -----> Running pre-flight checks
------> Running checks for app (APP.web.1)
-       For more efficient zero downtime deployments, create a file CHECKS.
-       See https://dokku.com/docs/deployment/zero-downtime-deploys/ for examples
-       CHECKS file not found in container: Running simple container check...
------> Waiting for 10 seconds ...
------> Default container check successful!
------> Running checks for app (APP.web.2)
-       For more efficient zero downtime deployments, create a file CHECKS.
-       See https://dokku.com/docs/deployment/zero-downtime-deploys/ for examples
-       CHECKS file not found in container: Running simple container check...
------> Waiting for 10 seconds ...
------> Default container check successful!
------> Running checks for app (APP.worker.1)
-       For more efficient zero downtime deployments, create a file CHECKS.
-       See https://dokku.com/docs/deployment/zero-downtime-deploys/ for examples
-       CHECKS file not found in container: Running simple container check...
------> Waiting for 10 seconds ...
------> Default container check successful!
+-----> Running checks for app (node-js-app.web.1)
+-----> Executing 2 healthchecks
+       Running healthcheck name='default' type='uptime' uptime=10
+       Running healthcheck name='port listening check' attempts=3 port=5000 retries=2 timeout=5 type='listening' wait=5
+       Healthcheck succeeded name='port listening check'
+       Healthcheck succeeded name='default'
+       All checks successful (web.1)
+=====> Start of node-js-app container output (4df2be3ef2f1 web.1)
+       Listening on port 5000
+=====> End of node-js-app container output (4df2be3ef2f1 web.1)
+-----> Running checks for app (node-js-app.web.2)
+-----> Executing 2 healthchecks
+       Running healthcheck name='default' type='uptime' uptime=10
+       Running healthcheck name='port listening check' attempts=3 port=5000 retries=2 timeout=5 type='listening' wait=5
+       Healthcheck succeeded name='port listening check'
+       Healthcheck succeeded name='default'
+       All checks successful (web.2)
+=====> Start of node-js-app container output (9a1c07d3b5e8 web.2)
+       Listening on port 5000
+=====> End of node-js-app container output (9a1c07d3b5e8 web.2)
+-----> Running checks for app (node-js-app.worker.1)
+-----> Executing 1 healthchecks
+       Running healthcheck name='default' type='uptime' uptime=10
+       Healthcheck succeeded name='default'
+       All checks successful (worker.1)
+=====> Start of node-js-app container output (c52e6f8a0b17 worker.1)
+       Waiting for jobs
+=====> End of node-js-app container output (c52e6f8a0b17 worker.1)
 ```
 
 Checks can be scoped to a particular process type:
@@ -241,12 +255,14 @@ dokku checks:run node-js-app worker
 
 ```
 -----> Running pre-flight checks
------> Running checks for app (APP.worker.1)
-       For more efficient zero downtime deployments, create a file CHECKS.
-       See https://dokku.com/docs/deployment/zero-downtime-deploys/ for examples
-       CHECKS file not found in container: Running simple container check...
------> Waiting for 10 seconds ...
------> Default container check successful!
+-----> Running checks for app (node-js-app.worker.1)
+-----> Executing 1 healthchecks
+       Running healthcheck name='default' type='uptime' uptime=10
+       Healthcheck succeeded name='default'
+       All checks successful (worker.1)
+=====> Start of node-js-app container output (c52e6f8a0b17 worker.1)
+       Waiting for jobs
+=====> End of node-js-app container output (c52e6f8a0b17 worker.1)
 ```
 
 An app process ID may also be specified:
@@ -257,12 +273,16 @@ dokku checks:run node-js-app web.2
 
 ```
 -----> Running pre-flight checks
------> Running checks for app (APP.web.2)
-       For more efficient zero downtime deployments, create a file CHECKS.
-       See https://dokku.com/docs/deployment/zero-downtime-deploys/ for examples
-       CHECKS file not found in container: Running simple container check...
------> Waiting for 10 seconds ...
------> Default container check successful!
+-----> Running checks for app (node-js-app.web.2)
+-----> Executing 2 healthchecks
+       Running healthcheck name='default' type='uptime' uptime=10
+       Running healthcheck name='port listening check' attempts=3 port=5000 retries=2 timeout=5 type='listening' wait=5
+       Healthcheck succeeded name='port listening check'
+       Healthcheck succeeded name='default'
+       All checks successful (web.2)
+=====> Start of node-js-app container output (9a1c07d3b5e8 web.2)
+       Listening on port 5000
+=====> End of node-js-app container output (9a1c07d3b5e8 web.2)
 ```
 
 Non-existent process types will result in an error:
@@ -273,7 +293,7 @@ dokku checks:run node-js-app non-existent
 
 ```
 -----> Running pre-flight checks
-Invalid process type specified (APP.non-existent)
+ !     Invalid process type specified (node-js-app.non-existent)
 ```
 
 Non-existent process IDs will *also* result in an error
@@ -284,7 +304,7 @@ dokku checks:run node-js-app web.3
 
 ```
 -----> Running pre-flight checks
-Invalid container id specified (APP.web.3)
+ !     Invalid container index specified (node-js-app.web.3)
 ```
 
 ## Properties

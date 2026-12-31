@@ -100,6 +100,7 @@ main() {
 
   local APP="" DOKKU_GIT_REMOTE="$(fn-get-remote)" DOKKU_REMOTE_HOST=""
   local cmd_set=false next_index=1 skip=false args=("$@")
+  local remaining_args=()
 
   for arg in "$@"; do
     if [[ "$skip" == "true" ]]; then
@@ -109,20 +110,33 @@ main() {
     fi
     is_flag=false
 
+    [[ "$cmd_set" == "true" ]] && [[ "$CMD" == backup:* || "$arg" == "--" ]] && break
+
+    if [[ "$arg" == "--app" || "$arg" == "--app-path" || "$arg" == "--remote" ]] && [[ "$next_index" -ge "${#args[@]}" ]]; then
+      echo " !     expected $arg to have an argument" 1>&2
+      exit 1
+    fi
+
+    if [[ "$arg" == "--app=" ]] || [[ "$arg" == "--app" && -z "${args[$next_index]}" ]]; then
+      echo " !     expected --app to have a non-empty argument" 1>&2
+      exit 1
+    fi
+
     [[ "$arg" =~ ^--.* ]] && is_flag=true
 
-    if [[ "$arg" == "--app" ]]; then
+    if [[ "$arg" == --app=* ]]; then
+      APP="${arg#--app=}"
+      next_index=$((next_index + 1))
+      continue
+    elif [[ "$arg" == "--app" ]]; then
       APP=${args[$next_index]}
       skip=true
-      shift 2
     elif [[ "$arg" == "--app-path" ]]; then
       DOKKU_APP_PATH=${args[$next_index]}
       skip=true
-      shift 2
     elif [[ "$arg" == "--remote" ]]; then
       DOKKU_GIT_REMOTE=${args[$next_index]}
       skip=true
-      shift 2
     elif [[ "$arg" =~ ^--.* ]]; then
       [[ "$cmd_set" == "true" ]] && [[ "$is_flag" == "false" ]] && APP_ARG="$arg" && break
       [[ "$arg" == "--trace" ]] && export DOKKU_TRACE=1 && set -x
@@ -135,8 +149,17 @@ main() {
         cmd_set=true
       fi
     fi
+    [[ "$skip" == "true" ]] || remaining_args+=("$arg")
     next_index=$((next_index + 1))
   done
+  set -- "${remaining_args[@]}" "${args[@]:next_index-1}"
+
+  if [[ "$CMD" == backup:* ]] && [[ -n "$APP" ]]; then
+    echo " !     $CMD only reads --app after the command name, as in: $CMD --app $APP" 1>&2
+    exit 1
+  fi
+
+  local app_from_flag="$APP"
 
   if [[ -n "$DOKKU_APP_PATH" ]]; then
     pushd "$DOKKU_APP_PATH" &>/dev/null || exit 1
@@ -238,7 +261,9 @@ main() {
   esac
 
   [[ " apps certs help ls nginx shell storage trace version " == *" $CMD "* ]] && unset APP
-  [[ " certs:chain domains:add-global domains:clear-global domains:remove-global domains:set-global ps:restore " == *" $CMD "* ]] && unset APP
+  [[ " certs:chain domains:add-global domains:clear-global domains:remove-global domains:set-global " == *" $CMD "* ]] && unset APP
+  [[ "$CMD" == "ps:restore" ]] && [[ -z "$app_from_flag" ]] && unset APP
+  [[ "$CMD" == backup:* ]] && unset APP
   [[ " storage:ensure-directory " == *" $CMD "* ]] && unset APP
   [[ " network:create network:destroy network:exists network:info network:list network:rebuildall " == *" $CMD "* ]] && unset APP
   [[ " logs:vector-logs logs:vector-start logs:vector-stop " == *" $CMD "* ]] && unset APP

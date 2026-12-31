@@ -83,18 +83,9 @@ func main() {
 	case "scheduler-enter":
 		scheduler := flag.Arg(0)
 		appName := flag.Arg(1)
-		containerType := flag.Arg(2)
-		args := flag.Args()
-		if len(args) == 2 {
-			_, args = common.ShiftString(args)
-			_, args = common.ShiftString(args)
-		} else if len(args) >= 3 {
-			_, args = common.ShiftString(args)
-			_, args = common.ShiftString(args)
-			_, args = common.ShiftString(args)
-		}
-
-		err = scheduler_k3s.TriggerSchedulerEnter(scheduler, appName, containerType, ptr.Deref(podIdentifier, ""), args)
+		podName := ptr.Deref(podIdentifier, "")
+		processType, command := scheduler_k3s.ParseSchedulerEnterArgs(flag.Args(), flag.CommandLine.ArgsLenAtDash(), podName)
+		err = scheduler_k3s.TriggerSchedulerEnter(scheduler, appName, processType, podName, command)
 	case "scheduler-is-deployed":
 		scheduler := flag.Arg(0)
 		appName := flag.Arg(1)

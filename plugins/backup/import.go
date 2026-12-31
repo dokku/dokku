@@ -23,6 +23,10 @@ func CommandImport(backupFile string, appNames []string, serviceSpecs []string, 
 		return err
 	}
 
+	if err := validateServiceSpecs(serviceSpecs); err != nil {
+		return err
+	}
+
 	if !common.FileExists(backupFile) {
 		return fmt.Errorf("backup file does not exist: %s", backupFile)
 	}

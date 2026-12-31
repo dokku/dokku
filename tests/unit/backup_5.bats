@@ -99,6 +99,32 @@ teardown() {
   assert_output_contains "--backup-dir can only be set to a directory other than /tmp as root on the Dokku server"
 }
 
+@test "(backup:export) refuses --app before the command name and an empty --service" {
+  run /bin/bash -c "dokku --app $TEST_APP backup:export --backup-dir /tmp"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Unexpected argument for backup:export: $TEST_APP. Specify an app after the command name, as in: backup:export --app $TEST_APP"
+
+  run /bin/bash -c "dokku --app=$TEST_APP backup:export --backup-dir /tmp"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Unexpected argument for backup:export: $TEST_APP."
+
+  run /bin/bash -c "dokku backup:export --service '' --backup-dir /tmp"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid --service value"
+
+  run /bin/bash -c "dokku --app $TEST_APP backup:import /tmp/missing.tar.gz"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Unexpected argument for backup:import"
+}
+
 @test "(backup:import) --app selects the app to restore" {
   run /bin/bash -c "dokku backup:import --app $TEST_APP /tmp/missing.tar.gz"
   echo "output: $output"

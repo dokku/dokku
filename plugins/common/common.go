@@ -777,7 +777,9 @@ type ReportArgs struct {
 	IsGlobal bool
 }
 
-// ParseReportArgs splits out flags from non-flags for input into report commands
+// ParseReportArgs splits out flags from non-flags for input into report commands. A
+// trailing --format without a value is kept in OSArgs, so that parsing OSArgs as flags
+// reports the missing value.
 func ParseReportArgs(pluginName string, arguments []string) (ReportArgs, error) {
 	osArgs := []string{}
 	infoFlags := []string{}
@@ -789,8 +791,11 @@ func ParseReportArgs(pluginName string, arguments []string) (ReportArgs, error) 
 			continue
 		}
 		if argument == "--format" {
-			osArgs = append(osArgs, argument, arguments[i+1])
-			skipNext = true
+			osArgs = append(osArgs, argument)
+			if i+1 < len(arguments) {
+				osArgs = append(osArgs, arguments[i+1])
+				skipNext = true
+			}
 			continue
 		}
 		if argument == "--global" {

@@ -292,6 +292,49 @@ fn-scheduler-docker-local-image-is-app-latest() {
   [[ -n "$LATEST_IMAGE_ID" ]] && [[ "$LATEST_IMAGE_ID" == "$IMAGE_ID" ]]
 }
 
+fn-scheduler-docker-local-kill-new() {
+  declare desc="stops a newly started app container, whether or not it can be recorded as failed, and ends the calling process. Signals are ignored so that neither a second one nor a disconnected client prevents the stop"
+  declare APP="$1" CID="$2" PROC_TYPE="$3" CONTAINER_INDEX="$4"
+
+  trap "" HUP INT PIPE TERM
+  trap - EXIT
+
+  plugn trigger scheduler-register-retired "$APP" "$CID" "$DOKKU_WAIT_TO_RETIRE" || dokku_log_warn "Unable to schedule the removal of the new container ($PROC_TYPE.$CONTAINER_INDEX)" || true
+  mkdir -p "${DOKKU_LIB_ROOT}/data/scheduler-docker-local/$APP" || true
+  echo "${CID} ${PROC_TYPE}.${CONTAINER_INDEX}" >>"${DOKKU_LIB_ROOT}/data/scheduler-docker-local/$APP/failed-containers" || true
+  "$DOCKER_BIN" container inspect "$CID" &>/dev/null && {
+    # Disable the container restart policy
+    "$DOCKER_BIN" container update --restart=no "$CID" &>/dev/null || true
+    "$DOCKER_BIN" container stop "$CID" >/dev/null && "$DOCKER_BIN" container kill "$CID" &>/dev/null || true
+  }
+  exit 1
+}
+
+fn-scheduler-docker-local-match-container-id() {
+  declare desc="prints the only container id of an app that starts with the given id"
+  declare APP="$1" CONTAINER_ID="$2"
+  local cid
+  local -a app_cids=() matches=()
+
+  read -r -d '' -a app_cids <<<"$(get_app_container_ids "$APP")" || true
+  for cid in "${app_cids[@]}"; do
+    [[ "${cid:0:${#CONTAINER_ID}}" == "$CONTAINER_ID" ]] || continue
+    fn-in-array "$cid" "${matches[@]}" || matches+=("$cid")
+  done
+
+  if [[ "${#matches[@]}" -eq 0 ]]; then
+    dokku_log_warn "Invalid container id for app: $CONTAINER_ID"
+    dokku_log_fail "Available ids for app ($APP): ${app_cids[*]}"
+  fi
+
+  if [[ "${#matches[@]}" -gt 1 ]]; then
+    dokku_log_warn "Container id $CONTAINER_ID matches more than one container for app"
+    dokku_log_fail "Available ids for app ($APP): ${app_cids[*]}"
+  fi
+
+  echo "${matches[0]}"
+}
+
 fn-scheduler-docker-local-quote-command() {
   declare desc="prints a command as a single line with every argument quoted for use in a shell"
 

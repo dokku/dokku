@@ -433,6 +433,43 @@ teardown() {
   assert_output_contains "Only one app can be specified"
 }
 
+@test "(run) [flags] run:list, run:logs and run:stop check the value of every --app" {
+  run /bin/bash -c "dokku run:list --app $TEST_APP --app other-app"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Only one app can be specified"
+
+  run /bin/bash -c "dokku run:logs --app $TEST_APP --app other-app"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Only one app can be specified"
+
+  run /bin/bash -c "dokku run:stop --app $TEST_APP --app other-app"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Only one app can be specified"
+
+  run /bin/bash -c "dokku run:list $TEST_APP --app ''"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku run:logs $TEST_APP --app '' -n abc"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid value for num"
+
+  run /bin/bash -c "dokku run:stop $TEST_APP --app ''"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "expected --app to have an argument"
+}
+
 @test "(run) [flags] run:list, run:logs and run:stop accept the same app name twice" {
   run /bin/bash -c "dokku run:list $TEST_APP --app $TEST_APP --format json"
   echo "output: $output"

@@ -483,7 +483,7 @@ set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 
 - Description: Checks if an image is cnb-based
 - Invoked by: unit tests
-- Arguments: `$APP` `$IMAGE_TAG`
+- Arguments: `$APP $IMAGE`
 - Example:
 
 ```shell
@@ -498,7 +498,7 @@ set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 
 - Description: Checks if an image is herokuish-based
 - Invoked by: unit tests
-- Arguments: `$APP` `$IMAGE_TAG`
+- Arguments: `$APP $IMAGE`
 - Example:
 
 ```shell
@@ -524,11 +524,56 @@ set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 # TODO
 ```
 
-### `buildpack-stack-name`
+### `builder-set-property`
 
-- Description: Retrieves the configured buildpack stack for the pack and herokuish builders
-- Invoked by: builder-herokuish and builder-pack
-- Arguments: `$APP`
+- Description: Sets the value of a builder property for an app
+- Invoked by: `internally triggered by a deploy`
+- Arguments: `$APP $KEY $VALUE`
+- Example:
+
+```shell
+#!/usr/bin/env bash
+
+set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
+
+# TODO
+```
+
+### `builds-generate-id`
+
+- Description: Prints a new build ID. Nothing else may be written to stdout.
+- Invoked by: `internally triggered at the start of a build`
+- Arguments: None
+- Example:
+
+```shell
+#!/usr/bin/env bash
+
+set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
+
+# TODO
+```
+
+### `builds-record-discard`
+
+- Description: Removes the record of a build that turned out to have nothing to build
+- Invoked by: `internally triggered when there is nothing to build`
+- Arguments: `$APP $BUILD_ID`
+- Example:
+
+```shell
+#!/usr/bin/env bash
+
+set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
+
+# TODO
+```
+
+### `builds-record-finalize`
+
+- Description: Writes the result of a build to its record
+- Invoked by: `internally triggered at the end of a build`
+- Arguments: `$APP $BUILD_ID $EXIT_CODE`
 - Example:
 
 ```shell
@@ -544,6 +589,22 @@ set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 - Description: Copies the extracted files the current deploy reads into the snapshot for the build in `DOKKU_BUILD_ID`, replacing any earlier snapshot for that build. The files are listed with the `extracted-files` trigger in `pending` mode. Does nothing when `DOKKU_BUILD_ID` is unset or has no build record, and only logs a warning when the snapshot cannot be written.
 - Invoked by: after the `post-extract` trigger in a git-based build, after build capture is set up in `release_and_deploy`, and before `scheduler-deploy` in `dokku deploy` and `ps:restart`
 - Arguments: `$APP`
+- Example:
+
+```shell
+#!/usr/bin/env bash
+
+set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
+
+# TODO
+```
+
+### `builds-record-start`
+
+- Description: Creates the record of a build
+- Invoked by: `internally triggered at the start of a build`
+- Arguments: `$APP $BUILD_ID $PID $SOURCE`
+    - The `$SOURCE` argument is what started the build, such as `git-hook` or `ps:rebuild`.
 - Example:
 
 ```shell
@@ -662,8 +723,9 @@ dokku certs:add "$APP" "$CRT_FILE" "$KEY_FILE"
 ### `check-deploy`
 
 - Description: Allows you to run checks on a deploy before Dokku allows the container to handle requests.
-- Invoked by: `dokku deploy`
-- Arguments: `$APP $CONTAINER_ID $PROC_TYPE $PORT $IP`
+- Invoked by: `dokku deploy`, `dokku checks:run`
+- Arguments: `$APP $CONTAINER_ID $PROC_TYPE $PORT $IP $CONTAINER_INDEX`
+    - The `$PORT` argument is empty if the process has no port, such as for processes other than `web`.
 - Example:
 
 ```shell
@@ -674,7 +736,7 @@ dokku certs:add "$APP" "$CRT_FILE" "$KEY_FILE"
 set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 source "$PLUGIN_AVAILABLE_PATH/config/functions"
 
-APP="$1"; CONTAINER_ID="$2"; PROC_TYPE="$3"; PORT="$4" ; IP="$5"
+APP="$1"; CONTAINER_ID="$2"; PROC_TYPE="$3"; PORT="$4"; IP="$5"; CONTAINER_INDEX="$6"
 
 eval "$(config_export app $APP)"
 DOKKU_DISABLE_DEPLOY="${DOKKU_DISABLE_DEPLOY:-false}"
@@ -1372,7 +1434,7 @@ set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 ### `git-has-code`
 
 - Description: Checks to see if there is code at the specified branch
-- Arguments: `$APP $BRANCH_NAME`
+- Arguments: `$APP [$BRANCH_NAME]`
 - Example:
 
 ```shell
@@ -1463,6 +1525,21 @@ set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 if [[ ! -f  "$DOKKU_ROOT/VHOST" ]]; then
   hostname -f > $DOKKU_ROOT/VHOST
 fi
+```
+
+### `install-builder-prune`
+
+- Description: Installs the systemd timer that prunes the docker builder cache
+- Invoked by: `dokku plugin:install`
+- Arguments: None
+- Example:
+
+```shell
+#!/usr/bin/env bash
+
+set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
+
+# TODO
 ```
 
 ### `haproxy-template-source`
@@ -1621,6 +1698,7 @@ set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 - Description: Write the port for a given app index
 - Invoked by: `internally triggered by a deploy`
 - Arguments: `$APP $PROC_TYPE $CONTAINER_INDEX $PORT`
+    - The `$PORT` argument is empty when a `web` process has only udp port mappings.
 - Example:
 
 ```shell
@@ -1770,7 +1848,8 @@ set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 
 - Description: Returns a list of port mappings, newline delimited
 - Invoked by: Various networking plugins
-- Arguments: `$APP $FORMAT`
+- Arguments: `$APP [$FORMAT]`
+    - The `$FORMAT` argument can be one of: `stdout`, `json`. The default is `stdout`.
 - Example:
 
 ```shell
@@ -1946,7 +2025,7 @@ set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 
 - Description: Allows you to run commands after the build image is create for a given app. Only applies to apps using lambda.
 - Invoked by: `internal function dokku_build() (build phase)`
-- Arguments: `$APP` `$SOURCECODE_WORK_DIR`
+- Arguments: `$APP`
 - Example:
 
 ```shell
@@ -2028,7 +2107,8 @@ set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 
 - Description: This trigger should be used to do stuff to containers after they are created but before they are started. They are explicitly for commands that may involve network traffic, and _not_ for commands that are self-contained, such as chown or tar.
 - Invoked by: `dokku run`, `dokku ps:rebuild`, `dokku deploy`
-- Arguments: "app|service" "$CONTAINER_ID" "$APP|$SERVICE" "$PHASE"
+- Arguments: `"app|service" $CONTAINER_ID $APP|$SERVICE $PHASE [$PROC_TYPE]`
+    - The `$PROC_TYPE` argument is only set for containers of a deploy.
 
 ```shell
 #!/usr/bin/env bash
@@ -2098,9 +2178,9 @@ curl "http://httpstat.us/200"
 
 ### `post-domains-update`
 
-- Description: Allows you to run commands once the domain for an app has been updated. It also sends in the command that has been used. This can be "add", "clear" or "remove". The third argument will be the optional list of domains
-- Invoked by: `dokku domains:add`, `dokku domains:clear`, `dokku domains:remove`, `dokku domains:reset`, `dokku domains:set`
-- Arguments: `$APP` `action name` `domains`
+- Description: Allows you to run commands once the domain for an app has been updated. It also sends in the command that has been used. This can be "add", "clear", "remove", "reset" or "set", and is empty when the certificate of an app changes. The remaining arguments are the optional list of domains
+- Invoked by: `dokku domains:add`, `dokku domains:clear`, `dokku domains:remove`, `dokku domains:reset`, `dokku domains:set`, `dokku certs:add`, `dokku certs:remove`
+- Arguments: `$APP [$ACTION] [$DOMAIN...]`
 - Example:
 
 ```shell
@@ -2190,7 +2270,7 @@ BUILDER_TYPE="$1"; APP="$2"; IMAGE=$3
 # TODO
 ```
 
-### `post-stack-set` TODO
+### `post-stack-set`
 
 - Description: Allows you to run commands after changing the stack
 - Invoked by: buildpacks plugin
@@ -2281,7 +2361,7 @@ set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 
 - Description: Allows you to run commands before the build image is created for a given app. For instance, this can be useful to add env vars to your container. Only applies to apps using lambda.
 - Invoked by: `internal function dokku_build() (build phase)`
-- Arguments: `$APP` `$SOURCECODE_WORK_DIR`
+- Arguments: `$APP`
 - Example:
 
 ```shell
@@ -2522,14 +2602,13 @@ APP="$1"; IMAGE_TAG="$2"; IMAGE=$(get_app_image_name $APP $IMAGE_TAG)
 
 - Description: Allows you to run commands before all containers are restored
 - Invoked by: `dokku ps:restore`
-- Arguments:
+- Arguments: None
 - Example:
 
 ```shell
 #!/usr/bin/env bash
 
 set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
-DOKKU_SCHEDULER="$1"
 
 # TODO
 ```
@@ -2606,8 +2685,8 @@ set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 ### `proxy-clear-config`
 
 - Description: Clears the proxy implementation configuration for a given app
-- Invoked by: `internally triggered by apps:rename`
-- Arguments: `$APP`
+- Invoked by: `internally triggered by apps:rename`, `dokku ps:restore`
+- Arguments: `$APP`, or `--all` for all apps
 - Example:
 
 ```shell
@@ -2733,7 +2812,8 @@ set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 
 - Description: Sets whether or not a user can scale an app with `ps:scale`
 - Invoked by:
-- Arguments: `$APP`
+- Arguments: `$APP $CAN_SCALE`
+    - The `$CAN_SCALE` argument is `true` or `false`.
 - Example:
 
 ```shell
@@ -2749,6 +2829,22 @@ set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 - Description: Prints out the current scale contents (process-type=quantity) delimited by newlines. Process types that are not valid are skipped.
 - Invoked by:
 - Arguments: `$APP`
+- Example:
+
+```shell
+#!/usr/bin/env bash
+
+set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
+
+# TODO
+```
+
+### `ps-get-property`
+
+- Description: Prints the computed value of a ps property for an app
+- Invoked by: config plugin, docker-local scheduler
+- Arguments: `$APP $KEY`
+    - The `$KEY` argument can be one of: `restart-policy`, `restore`, `skip-deploy`, `stop-timeout-seconds`.
 - Example:
 
 ```shell
@@ -2820,14 +2916,16 @@ plugn trigger receive-app $APP $newrev
 
 - Description: Triggers a release of the image tag and a subsequent deploy
 - Invoked by: `dokku config:clear`, `dokku config:set`, `dokku config:unset`, and the `dokku envgroup:*` commands when passed `--restart`
-- Arguments: `$APP $IMAGE_TAG`
+- Arguments: `$APP [$IMAGE_TAG] [$SOURCE]`
+    - The `$IMAGE_TAG` argument defaults to `latest`.
+    - The `$SOURCE` argument is recorded as the source of the build, and defaults to `deploy`.
 - Example:
 
 ```shell
 #!/usr/bin/env bash
 
 set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
-APP="$1";
+APP="$1"; IMAGE_TAG="$2"; SOURCE="$3"
 
 # TODO
 ```
@@ -2884,7 +2982,7 @@ APP="$1"; PROC_TYPE="$2" RESOURCE_TYPE="$3" PROPERTY="$4"
 
 - Description: Allows you to run commands if/when retiring old containers has failed
 - Invoked by: `dokku deploy`
-- Arguments: `$APP`
+- Arguments: `$APP $CONTAINER_ID`
 - Example:
 
 ```shell
@@ -2892,7 +2990,7 @@ APP="$1"; PROC_TYPE="$2" RESOURCE_TYPE="$3" PROPERTY="$4"
 # Send an email when a container failed to retire
 
 set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
-APP="$1"; HOSTNAME=$(hostname -s)
+APP="$1"; CONTAINER_ID="$2"; HOSTNAME=$(hostname -s)
 
 mail -s "$APP containers on $HOSTNAME failed to retire" ops@dokku.me
 ```
@@ -2965,7 +3063,7 @@ DOKKU_SCHEDULER="$1"; APP="$2"; IMAGE_TAG="$3"; PROCESS_TYPE="$4";
 
 - Description: Allows you to check which scheduler is in use for an app
 - Invoked by: `dokku deploy`
-- Arguments: `$APP`
+- Arguments: `$APP`, or `--global` for the global scheduler
 - Example:
 
 ```shell
@@ -2985,14 +3083,14 @@ APP="$1"
 
 - Description: Allows you to enter a running container for a given app
 - Invoked by: `dokku enter`
-- Arguments: `$DOKKU_SCHEDULER $APP $@`
+- Arguments: `$DOKKU_SCHEDULER $APP [$PROCESS_TYPE | --container-id $ID] -- [$COMMAND...]`
 - Example:
 
 ```shell
 #!/usr/bin/env bash
 
 set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
-DOKKU_SCHEDULER="$1"; APP="$2"; ARGS="$@"
+DOKKU_SCHEDULER="$1"; APP="$2"; ARGS=("${@:3}")
 
 # TODO
 ```
@@ -3044,15 +3142,15 @@ DOKKU_SCHEDULER="$1"; APP="$2";
 > between minor releases until the 1.0 release.
 
 - Description: Allows you to run scheduler commands when retrieving container logs
-- Invoked by: `dokku logs:failed`
-- Arguments: `$DOKKU_SCHEDULER $APP $PROCESS_TYPE $TAIL $PRETTY_PRINT $NUM`
+- Invoked by: `dokku logs`
+- Arguments: `$DOKKU_SCHEDULER $APP $PROCESS_TYPE $TAIL $QUIET $NUM`
 - Example:
 
 ```shell
 #!/usr/bin/env bash
 
 set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
-DOKKU_SCHEDULER="$1"; APP="$2"; PROCESS_TYPE="$3"; TAIL="$4"; PRETTY_PRINT="$5"; NUM="$6"
+DOKKU_SCHEDULER="$1"; APP="$2"; PROCESS_TYPE="$3"; TAIL="$4"; QUIET="$5"; NUM="$6"
 
 # TODO
 ```
@@ -3073,6 +3171,27 @@ DOKKU_SCHEDULER="$1"; APP="$2"; PROCESS_TYPE="$3"; TAIL="$4"; PRETTY_PRINT="$5";
 
 set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 DOKKU_SCHEDULER="$1"; APP="$2";
+
+# TODO
+```
+
+### `scheduler-proxy-config`
+
+> [!WARNING]
+> The scheduler plugin trigger apis are under development and may change
+> between minor releases until the 1.0 release.
+
+- Description: Prints the proxy configuration of an app that does not use the `docker-local` or `null` scheduler
+- Invoked by: `dokku nginx:show-config`
+- Arguments: `$DOKKU_SCHEDULER $APP $PROXY_TYPE`
+- Example:
+
+```shell
+#!/usr/bin/env bash
+
+set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
+
+DOKKU_SCHEDULER="$1"; APP="$2"; PROXY_TYPE="$3"
 
 # TODO
 ```
@@ -3105,7 +3224,7 @@ DOKKU_SCHEDULER="$1"; APP="$2"; $PROXY_TYPE="$3"; LOG_TYPE="$4"; TAIL="$5"; NUM_
 
 - Description: Allows you to run commands before an app is restored
 - Invoked by: `dokku ps:restore`
-- Arguments: `$DOKU_SCHEDULER $APP`
+- Arguments: `$DOKKU_SCHEDULER $APP`
 - Example:
 
 ```shell
@@ -3165,14 +3284,14 @@ APP="$1"; PROCESS_TYPE="$2";
 
 - Description: Allows you to run scheduler commands after a `dokku run` invocation is called
 - Invoked by: `dokku run`
-- Arguments: `$DOKKU_SCHEDULER $APP $CONTAINER_ID`
+- Arguments: `$DOKKU_SCHEDULER $APP $CONTAINER_ID $EXIT_CODE`
 - Example:
 
 ```shell
 #!/usr/bin/env bash
 
 set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
-DOKKU_SCHEDULER="$1"; APP="$2"; CONTAINER_ID="$3";
+DOKKU_SCHEDULER="$1"; APP="$2"; CONTAINER_ID="$3"; EXIT_CODE="$4"
 
 # TODO
 ```
@@ -3226,15 +3345,18 @@ DOKKU_SCHEDULER="$1"; APP="$2";
 > between minor releases until the 1.0 release.
 
 - Description: Allows you to run scheduler commands when a command is executed for your app
-- Invoked by: `dokku run`
-- Arguments: `$DOKKU_SCHEDULER $APP ...ARGS`
+- Invoked by: `dokku run`, `dokku run:detached`, `dokku cron:run`
+- Arguments: `$DOKKU_SCHEDULER $APP $ENV_COUNT [$ENV...] -- $COMMAND...`
+    - The `$ENV_COUNT` argument is the number of `KEY=VALUE` arguments that follow it.
 - Example:
 
 ```shell
 #!/usr/bin/env bash
 
 set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
-DOKKU_SCHEDULER="$1"; APP="$2"; ARGS="${@:3}";
+DOKKU_SCHEDULER="$1"; APP="$2"; ENV_COUNT="$3"; ENV_PAIRS=("${@:4:$ENV_COUNT}")
+shift "$((ENV_COUNT + 4))"
+COMMAND=("$@")
 
 # TODO
 ```
@@ -3287,7 +3409,8 @@ DOKKU_SCHEDULER="$1"; APP="$2"; CONTAINER="$3"; TAIL="$4"; PRETTY_PRINT="$5"; NU
 
 - Description: Allows you to retire containers started by the `run` and `cron:run` commands that have exceeded their active deadline
 - Invoked by: `dokku run:retire`, `dokku ps:retire`
-- Arguments: `$DOKKU_SCHEDULER $APP`
+- Arguments: `[$DOKKU_SCHEDULER] [$APP]`
+    - Both arguments are left out to retire the containers of all apps.
 - Example:
 
 ```shell
@@ -3327,7 +3450,7 @@ DOKKU_SCHEDULER="$1"; APP="$2"; CONTAINER_NAME="$3";
 
 - Description: Allows you to run scheduler commands when a tag is destroyed
 - Invoked by: `dokku apps:destroy, dokku ps:stop`
-- Arguments: `$DOKKU_SCHEDULER $APP $REMOVE_CONTAINERS`
+- Arguments: `$DOKKU_SCHEDULER $APP [$REMOVE_CONTAINERS]`
 - Example:
 
 ```shell
@@ -3485,7 +3608,7 @@ Scheduled tasks written to the `dokku` user's crontab are run with `USER` and `N
 
 - Description: Allows you to deny access to a Dokku command by either ssh user or associated ssh-command NAME user.
 - Invoked by: `dokku`
-- Arguments: `$SSH_USER $SSH_NAME $DOKKU_COMMAND`
+- Arguments: `$SSH_USER $SSH_NAME $DOKKU_COMMAND [$ARGS...]`
 - Example:
 
 ```shell
@@ -3525,7 +3648,7 @@ Scheduled tasks written to the `dokku` user's crontab are run with `USER` and `N
 
 - Description: Allows you to deny access to a Dokku app by either ssh user or associated ssh-command NAME user.
 - Invoked by: `dokku`
-- Arguments: `$SSH_USER $SSH_NAME $DOKKU_COMMAND`
+- Arguments: `$SSH_USER $SSH_NAME [$APP...]`
 - Example:
 
 ```shell
@@ -3552,7 +3675,7 @@ main "$@"
 
 - Description: Retrieves an alternative template for the vector compose config. Compose runs in an empty folder of its own, so any host path in the template must be absolute
 - Invoked by: `dokku logs:vector-start`, `dokku logs:vector-stop`
-- Arguments:
+- Arguments: None
 - Example:
 
 ```shell

@@ -3,6 +3,7 @@ set -eo pipefail
 [[ $DOKKU_TRACE ]] && set -x
 source "$PLUGIN_CORE_AVAILABLE_PATH/common/functions"
 source "$PLUGIN_AVAILABLE_PATH/checks/functions"
+source "$PLUGIN_AVAILABLE_PATH/checks/internal-functions"
 
 check_all_processes() {
   local APP="$1"
@@ -46,32 +47,19 @@ check_process_type() {
 
 check_process() {
   local APP="$1" PROC_TYPE="$2" CONTAINER_INDEX="$3"
-  local CONTAINER_ID DOKKU_CONTAINER_ID_FILE IMAGE IP IS_HEROKUISH_CONTAINER PORT
+  local CONTAINER_ID DOKKU_CONTAINER_ID_FILE IP PORT
   DOKKU_CONTAINER_ID_FILE="$DOKKU_ROOT/$APP/CONTAINER.$PROC_TYPE.$CONTAINER_INDEX"
 
   if [[ ! -f "$DOKKU_CONTAINER_ID_FILE" ]]; then
     dokku_log_fail "Invalid container index specified ($APP.$PROC_TYPE.$CONTAINER_INDEX)"
   fi
 
-  IS_HEROKUISH_CONTAINER=false
-  IMAGE=$(get_app_image_name "$APP")
-  is_image_herokuish_based "$IMAGE" "$APP" && IS_HEROKUISH_CONTAINER=true
-
   dokku_log_info1 "Running checks for app ($APP.$PROC_TYPE.$CONTAINER_INDEX)"
   CONTAINER_ID=$(<"$DOKKU_CONTAINER_ID_FILE")
   IP="$(plugn trigger network-get-ipaddr "$APP" "$PROC_TYPE" "$CONTAINER_ID")"
-  PORT=5000
+  PORT="$(fn-checks-container-port "$APP" "$PROC_TYPE" "$CONTAINER_INDEX")"
 
-  while read -r port_map; do
-    proxy_scheme="$(awk -F ':' '{ print $1 }' <<<"$port_map")"
-    proxy_host_port="$(awk -F ':' '{ print $2 }' <<<"$port_map")"
-    proxy_container_port="$(awk -F ':' '{ print $3 }' <<<"$port_map")"
-    if [[ "$proxy_scheme" != "udp" ]]; then
-      PORT="${proxy_container_port:="$proxy_container_port"}"
-    fi
-  done < <(plugn trigger ports-get "$APP")
-
-  plugn trigger check-deploy "$APP" "$CONTAINER_ID" "$PROC_TYPE" "$PORT" "$IP"
+  plugn trigger check-deploy "$APP" "$CONTAINER_ID" "$PROC_TYPE" "$PORT" "$IP" "$CONTAINER_INDEX"
 }
 
 cmd-checks-run() {

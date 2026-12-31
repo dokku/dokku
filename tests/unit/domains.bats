@@ -9,6 +9,7 @@ setup() {
 }
 
 teardown() {
+  rm -f /etc/nginx/sites-enabled/default
   destroy_app
   [[ -f "$DOKKU_ROOT/VHOST.bak" ]] && mv "$DOKKU_ROOT/VHOST.bak" "$DOKKU_ROOT/VHOST" && chown dokku:dokku "$DOKKU_ROOT/VHOST"
   global_teardown
@@ -603,22 +604,77 @@ teardown() {
   assert_success
 }
 
-@test "(domains) verify warning on ipv4/ipv6 domain name" {
+@test "(domains) [ip address warning] checks the domains of the app" {
   touch /etc/nginx/sites-enabled/default
-  rm "$DOKKU_ROOT/VHOST"
-  echo "127.0.0.1" >"$DOKKU_ROOT/VHOST"
-  run deploy_app
+  run /bin/bash -c "dokku domains:set $TEST_APP 127.0.0.1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run_domains_core_post_deploy
   echo "output: $output"
   echo "status: $status"
   assert_success
   assert_output_contains "Detected IPv4 domain name with nginx proxy enabled."
 
   rm -f /etc/nginx/sites-enabled/default
-  run /bin/bash -c "dokku ps:rebuild $TEST_APP"
+  run_domains_core_post_deploy
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output_contains "Detected IPv4 domain name with nginx proxy enabled." 0
+  assert_output ""
+
+  touch /etc/nginx/sites-enabled/default
+  echo "::1" >"$DOKKU_ROOT/$TEST_APP/VHOST"
+  run_domains_core_post_deploy
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "Detected IPv6 domain name with nginx proxy enabled."
+}
+
+@test "(domains) [ip address warning] checks the global domains only while vhosts are disabled" {
+  touch /etc/nginx/sites-enabled/default
+  run /bin/bash -c "dokku domains:set $TEST_APP $TEST_APP.$DOKKU_DOMAIN"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  echo "127.0.0.1" >"$DOKKU_ROOT/VHOST"
+  run_domains_core_post_deploy
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output ""
+
+  run /bin/bash -c "dokku domains:clear $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run_domains_core_post_deploy
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output ""
+
+  run /bin/bash -c "dokku domains:set $TEST_APP 127.0.0.1 && dokku domains:disable $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run_domains_core_post_deploy
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "Detected IPv4 domain name with nginx proxy enabled."
+
+  echo "$DOKKU_DOMAIN" >"$DOKKU_ROOT/VHOST"
+  run_domains_core_post_deploy
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output ""
 }
 
 @test "(domains) https:443" {
@@ -922,4 +978,9 @@ teardown() {
   echo "status: $status"
   assert_success
   assert_output "true"
+}
+
+run_domains_core_post_deploy() {
+  declare desc="runs only the core-post-deploy trigger of the domains plugin for the test app"
+  run sudo -u dokku env $(dokku_env) "$PLUGIN_ENABLED_PATH/domains/core-post-deploy" "$TEST_APP"
 }

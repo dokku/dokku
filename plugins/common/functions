@@ -706,6 +706,9 @@ parse_args() {
         export DOKKU_APP_NAME=${args[$next_index]}
         skip=true
         ;;
+      --app=*)
+        [[ "$leading" == "true" ]] && export DOKKU_APP_NAME="${arg#--app=}"
+        ;;
     esac
 
     if [[ "$leading" != "true" ]]; then
@@ -1155,10 +1158,12 @@ strip_inline_comments() {
 is_val_in_list() {
   declare desc="return true if value ($1) is in list ($2) separated by delimiter ($3); delimiter defaults to comma"
   local value="$1" list="$2" delimiter="${3:-,}"
-  local IFS="$delimiter" val_in_list=false
+  local LC_ALL=C item val_in_list=false
+  local -a items=()
 
-  for val in $list; do
-    if [[ "$val" == "$value" ]]; then
+  mapfile -t -d "$delimiter" items < <(printf '%s' "$list")
+  for item in "${items[@]}"; do
+    if [[ "$item" == "$value" ]]; then
       val_in_list=true
     fi
   done

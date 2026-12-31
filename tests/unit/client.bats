@@ -13,6 +13,9 @@ teardown() {
   remove_test_plugin || true
   destroy_app
   unset DOKKU_HOST
+  if [[ -n "$CLIENT_REPO" ]]; then
+    cd /tmp && rm -rf "$CLIENT_REPO"
+  fi
   global_teardown
 }
 
@@ -183,6 +186,18 @@ teardown() {
   assert_success
 
   common_output="$output"
+  run /bin/bash -c "${BATS_TEST_DIRNAME}/../../contrib/dokku_client.sh config:export --app $TEST_APP --merged --format shell"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "$common_output"
+
+  run /bin/bash -c "${BATS_TEST_DIRNAME}/../../contrib/dokku_client.sh config:export --merged --app"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "expected --app to have an argument"
+
   run /bin/bash -c "dokku config:export $TEST_APP --merged --format shell"
   echo "output: $output"
   echo "status: $status"
@@ -206,6 +221,143 @@ teardown() {
   echo "status: $status"
   assert_success
   assert_output "$common_output"
+}
+
+@test "(client) refuses an empty --app" {
+  setup_client_remote
+
+  for args in "run:stop --app ''" "apps:destroy --app '' --force" "--app '' run:stop" "run:stop --app=" "--app= backup:export"; do
+    run client_sent_command "$args"
+    echo "args: $args"
+    echo "output: $output"
+    echo "status: $status"
+    assert_failure
+    assert_output " !     expected --app to have a non-empty argument"
+  done
+
+  run client_sent_command "run node --app ''"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[--app][remote-app][run][node][--app][]"
+}
+
+@test "(client) reads --app=NAME like --app NAME" {
+  setup_client_remote
+
+  for args in "--app=a ps:stop" "ps:stop --app=a" "--app b ps:stop --app=a"; do
+    run client_sent_command "$args"
+    echo "args: $args"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+    assert_output "[--app][a][ps:stop]"
+  done
+
+  run client_sent_command "--app=a ps:restore"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[--app][a][ps:restore]"
+
+  run client_sent_command "run node --app=a"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[--app][remote-app][run][node][--app=a]"
+}
+
+@test "(client) stops reading flags at -- after the command name" {
+  setup_client_remote
+
+  run client_sent_command "--app a run -- --app b"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[--app][a][run][--][--app][b]"
+
+  run client_sent_command "run -- --app=b --remote other"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[--app][remote-app][run][--][--app=b][--remote][other]"
+}
+
+@test "(client) leaves the arguments of backup commands alone" {
+  setup_client_remote
+
+  run client_sent_command "backup:export"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[backup:export]"
+
+  run client_sent_command "backup:export --app a"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[backup:export][--app][a]"
+
+  run client_sent_command "backup:export --app a --app b"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[backup:export][--app][a][--app][b]"
+
+  run client_sent_command "backup:export --include-storage --app a"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[backup:export][--include-storage][--app][a]"
+
+  run client_sent_command "backup:import --app '' --remote other /tmp/file.tar.gz"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[backup:import][--app][][--remote][other][/tmp/file.tar.gz]"
+
+  run client_sent_command "--remote dokku --app-path . backup:export --app a"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[backup:export][--app][a]"
+
+  run client_sent_command "backup:export --app=a"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[backup:export][--app=a]"
+
+  run client_sent_command "--app=a backup:export"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output " !     backup:export only reads --app after the command name, as in: backup:export --app a"
+
+  run client_sent_command "--app a backup:export"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output " !     backup:export only reads --app after the command name, as in: backup:export --app a"
+}
+
+@test "(client) ps:restore only sends an app that was given" {
+  setup_client_remote
+
+  run client_sent_command "ps:restore"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "[ps:restore]"
+
+  for args in "ps:restore --app a" "--app a ps:restore"; do
+    run client_sent_command "$args"
+    echo "args: $args"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+    assert_output "[--app][a][ps:restore]"
+  done
 }
 
 @test "(client) apps:create AND apps:destroy with random name" {
@@ -475,4 +627,30 @@ setup_client_repo() {
   [[ -f gitignore ]] && mv gitignore .gitignore
   git add .
   git commit -m 'initial commit'
+}
+
+setup_client_remote() {
+  declare desc="enters a git repository with a dokku remote, and puts an ssh on the PATH that prints the command it is given"
+  CLIENT_REPO="$(mktemp -d "/tmp/${DOKKU_DOMAIN}.XXXXX")"
+  cd "$CLIENT_REPO" || exit 1
+  git init
+  git remote add dokku "dokku@$DOKKU_DOMAIN:remote-app"
+
+  mkdir bin
+  cat >bin/ssh <<'EOF'
+#!/usr/bin/env bash
+while [[ "$1" != "--" ]]; do
+  shift
+done
+shift
+printf "[%s]" "$@"
+EOF
+  chmod +x bin/ssh
+}
+
+client_sent_command() {
+  declare desc="prints the command the client sends to the server"
+  declare ARGS="$1"
+
+  PATH="$CLIENT_REPO/bin:$PATH" /bin/bash -c "${BATS_TEST_DIRNAME}/../../contrib/dokku_client.sh $ARGS"
 }

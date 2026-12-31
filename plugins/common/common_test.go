@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	. "github.com/onsi/gomega"
+	flag "github.com/spf13/pflag"
 )
 
 var (
@@ -225,6 +226,37 @@ func TestParseReportArgsFormatJSON(t *testing.T) {
 	Expect(args.IsGlobal).To(BeFalse())
 	Expect(args.InfoFlag).To(Equal(""))
 	Expect(args.OSArgs).To(Equal([]string{"myapp", "--format", "json"}))
+}
+
+func TestParseReportArgsFormatWithoutValue(t *testing.T) {
+	RegisterTestingT(t)
+
+	tests := []struct {
+		arguments []string
+		osArgs    []string
+		isGlobal  bool
+		err       string
+	}{
+		{[]string{"myapp", "--format"}, []string{"myapp", "--format"}, false, "flag needs an argument: --format"},
+		{[]string{"--format"}, []string{"--format"}, false, "flag needs an argument: --format"},
+		{[]string{"--global", "--format"}, []string{"--format"}, true, "flag needs an argument: --format"},
+		{[]string{"myapp", "--format", "json"}, []string{"myapp", "--format", "json"}, false, ""},
+	}
+
+	for _, tt := range tests {
+		args, err := ParseReportArgs("scheduler", tt.arguments)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(args.OSArgs).To(Equal(tt.osArgs))
+		Expect(args.IsGlobal).To(Equal(tt.isGlobal))
+
+		flags := flag.NewFlagSet("scheduler:report", flag.ContinueOnError)
+		flags.String("format", "stdout", "format: [ stdout | json ]")
+		if tt.err == "" {
+			Expect(flags.Parse(args.OSArgs)).To(Succeed())
+		} else {
+			Expect(flags.Parse(args.OSArgs)).To(MatchError(tt.err))
+		}
+	}
 }
 
 func TestParseReportArgsGlobalAlone(t *testing.T) {

@@ -2,6 +2,7 @@
 source "$PLUGIN_CORE_AVAILABLE_PATH/common/functions"
 source "$PLUGIN_CORE_AVAILABLE_PATH/common/property-functions"
 source "$PLUGIN_AVAILABLE_PATH/config/functions"
+source "$PLUGIN_AVAILABLE_PATH/scheduler-docker-local/internal-functions"
 set -eo pipefail
 [[ $DOKKU_TRACE ]] && set -x
 
@@ -20,35 +21,30 @@ trigger-scheduler-docker-local-scheduler-enter() {
   while [[ $# -gt 0 ]]; do
     case $1 in
       --container-id=*)
-        local arg=$(printf "%s" "$1" | sed -E 's/(^--container-id=)//g')
-        CONTAINER_ID="$arg"
+        CONTAINER_ID="${1#*=}"
+        [[ -z "$CONTAINER_ID" ]] && dokku_log_fail "expected --container-id to have an argument"
         shift
         ;;
       --container-id)
-        if [[ ! $2 ]]; then
-          dokku_log_warn "expected $1 to have an argument"
-          break
-        fi
+        fn-require-flag-value "$1" "$(($# - 1))"
+        [[ -z "$2" ]] && dokku_log_fail "expected $1 to have an argument"
         CONTAINER_ID="$2"
         shift 2
         ;;
-      *)
-        CONTAINER_TYPE="$1"
+      --)
         shift
+        break
+        ;;
+      *)
+        if [[ -z "$CONTAINER_ID" ]]; then
+          CONTAINER_TYPE="$1"
+          shift
+          [[ "$1" == "--" ]] && shift
+        fi
         break
         ;;
     esac
   done
-
-  if [[ -z "$CONTAINER_ID" ]] && [[ -z "$CONTAINER_TYPE" || "$CONTAINER_TYPE" == "--" ]]; then
-    AVAILABLE_CONTAINER_TYPES=($(get_app_running_container_types "$APP"))
-    if [[ ${#AVAILABLE_CONTAINER_TYPES[@]} -gt 1 ]]; then
-      dokku_log_warn "No container type specified."
-      dokku_log_fail "Available types for app ($APP): ${AVAILABLE_CONTAINER_TYPES[*]}"
-    fi
-
-    CONTAINER_TYPE="${AVAILABLE_CONTAINER_TYPES[0]}"
-  fi
 
   if [[ -z "$CONTAINER_ID" ]]; then
     if [[ -z "$CONTAINER_TYPE" ]]; then
@@ -76,21 +72,13 @@ trigger-scheduler-docker-local-scheduler-enter() {
       dokku_log_fail "Available types for app ($APP): ${AVAILABLE_CONTAINER_TYPES[*]}"
     fi
   else
-    local DOKKU_APP_CIDS=($(get_app_container_ids "$APP"))
-
-    if ! grep -q -e "^$CONTAINER_ID" < <(printf -- '%s\n' "${DOKKU_APP_CIDS[@]}"); then
-      dokku_log_warn "Invalid container id for app: $CONTAINER_ID"
-      dokku_log_fail "Available ids for app ($APP): ${DOKKU_APP_CIDS[*]}"
-    fi
-    CONTAINER_ID=$(printf -- '%s\n' "${DOKKU_APP_CIDS[@]}" | grep -e "^$CONTAINER_ID")
+    local MATCHED_CONTAINER_ID
+    MATCHED_CONTAINER_ID="$(fn-scheduler-docker-local-match-container-id "$APP" "$CONTAINER_ID")"
+    CONTAINER_ID="$MATCHED_CONTAINER_ID"
   fi
 
   if ! is_container_status "$CONTAINER_ID" "Running"; then
     dokku_log_fail "Container is not running"
-  fi
-
-  if [[ "$1" == "--" ]]; then
-    shift
   fi
 
   local DOKKU_APP_SHELL

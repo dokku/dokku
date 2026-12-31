@@ -512,6 +512,25 @@ teardown() {
   assert_output "0"
 }
 
+@test "(ssh-keys:remove) [flags] refuses a fingerprint that starts with a dash" {
+  run /bin/bash -c "dokku ssh-keys:add new-user /tmp/testkey.pub"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku ssh-keys:remove --fingerprint --force"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid fingerprint specified: --force"
+
+  run /bin/bash -c "dokku ssh-keys:remove --fingerprint=-x"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid fingerprint specified: -x"
+}
+
 @test "(ssh-keys:remove) refuses a name together with a fingerprint" {
   run /bin/bash -c "dokku ssh-keys:add new-user /tmp/testkey.pub"
   echo "output: $output"
