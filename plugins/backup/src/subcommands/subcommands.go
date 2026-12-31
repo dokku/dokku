@@ -33,7 +33,7 @@ func main() {
 		appNames := args.StringArray("app", []string{}, "--app: an app to restore; repeatable")
 		serviceSpecs := args.StringArray("service", []string{}, "--service: a service to restore as TYPE[:NAME]; repeatable")
 		force := args.Bool("force", false, "--force: overwrite existing apps, services, and global configuration without asking for confirmation")
-		skipInstallPlugins := args.Bool("skip-install-plugins", false, "--skip-install-plugins: do not reinstall third-party plugins recorded in the backup; only report them")
+		installPlugins := args.Bool("install-plugins", false, "--install-plugins: install third-party plugins recorded in the backup from their git remotes; without it they are only reported")
 		args.Parse(os.Args[2:])
 		if err = backup.ValidateArguments("backup:import", args.Args(), 1); err != nil {
 			break
@@ -42,7 +42,7 @@ func main() {
 		if backupFile == "" {
 			common.LogFail("Please specify a backup file to import")
 		}
-		err = backup.CommandImport(backupFile, *appNames, *serviceSpecs, *force, !*skipInstallPlugins)
+		err = backup.CommandImport(backupFile, *appNames, *serviceSpecs, *force, *installPlugins)
 	default:
 		err = fmt.Errorf("Invalid plugin subcommand call: %s", subcommand)
 	}

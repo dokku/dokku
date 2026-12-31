@@ -2,6 +2,7 @@ package backup
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -69,12 +70,21 @@ func CommandImport(backupFile string, appNames []string, serviceSpecs []string, 
 		}
 	}
 
-	conflicts := preflightConflicts(workDir, apps, services, force)
-	if len(conflicts) > 0 {
-		if !stdinIsTerminal() {
-			return fmt.Errorf("the following already exist and would be overwritten; re-run with --force to replace them: %s", strings.Join(conflicts, ", "))
+	var plugins []recordedPlugin
+	if installPlugins {
+		plugins, err = pendingPlugins(workDir)
+		if err != nil {
+			return fmt.Errorf("unable to list the plugins recorded in the backup: %w", err)
 		}
-		if err := confirmOverwrite(conflicts, backupFile); err != nil {
+		logPendingPlugins(plugins)
+	}
+
+	conflicts := preflightConflicts(workDir, apps, services, force)
+	if !force && len(conflicts)+len(plugins) > 0 {
+		if !stdinIsTerminal() {
+			return nonInteractiveError(conflicts, plugins)
+		}
+		if err := confirmImport(conflicts, plugins, backupFile); err != nil {
 			return err
 		}
 		force = true
@@ -82,10 +92,13 @@ func CommandImport(backupFile string, appNames []string, serviceSpecs []string, 
 
 	var failures []string
 
-	// Reinstall third-party plugins first, before any other restore step, so
-	// that datastore and other plugins exist before their state is restored.
 	if installPlugins {
 		os.Setenv("DOKKU_BACKUP_INSTALL_PLUGINS", "1")
+	}
+
+	// Install third-party plugins first, before any other restore step, so
+	// that datastore and other plugins exist before their state is restored.
+	if len(plugins) > 0 {
 		common.LogStderr("Reinstalling plugins recorded in the backup")
 		if err := dispatchTrigger("backup-plugins-install", globalScopeDir(workDir)); err != nil {
 			common.LogWarn(fmt.Sprintf("plugin reinstall failed: %v", err))
@@ -210,17 +223,97 @@ func preflightConflicts(workDir string, apps []string, services []serviceRef, fo
 	return conflicts
 }
 
-// confirmOverwrite lists everything an import would overwrite and asks the
-// caller to confirm by typing a name: the app or service itself when it is the
-// only thing overwritten, otherwise the backup archive's file name.
-func confirmOverwrite(conflicts []string, backupFile string) error {
+// recordedPlugin is a third-party plugin recorded in a backup that is not
+// installed yet.
+type recordedPlugin struct {
+	Name       string
+	URL        string
+	Committish string
+}
+
+// String renders a recorded plugin with the git source it is installed from.
+func (p recordedPlugin) String() string {
+	if p.Committish == "" {
+		return fmt.Sprintf("%s (%s)", p.Name, p.URL)
+	}
+	return fmt.Sprintf("%s (%s at %s)", p.Name, p.URL, p.Committish)
+}
+
+// pendingPlugins returns the plugins recorded in the backup that an import
+// would install, as reported by the backup-plugins-list trigger.
+func pendingPlugins(workDir string) ([]recordedPlugin, error) {
+	result, err := common.CallPlugnTrigger(common.PlugnTriggerInput{
+		Trigger:      "backup-plugins-list",
+		Args:         []string{globalScopeDir(workDir)},
+		Env:          streamTriggerEnv,
+		StreamStderr: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return parsePendingPlugins(result.StdoutContents()), nil
+}
+
+// parsePendingPlugins parses the tab-separated name, remote and committish
+// lines written by the backup-plugins-list trigger.
+func parsePendingPlugins(output string) []recordedPlugin {
+	var plugins []recordedPlugin
+	for _, line := range uniqueNonEmptyLines(output) {
+		fields := strings.Split(line, "\t")
+		if len(fields) < 2 {
+			continue
+		}
+		plugin := recordedPlugin{Name: fields[0], URL: fields[1]}
+		if len(fields) > 2 {
+			plugin.Committish = fields[2]
+		}
+		plugins = append(plugins, plugin)
+	}
+	return plugins
+}
+
+// logPendingPlugins lists the plugins an import is about to install.
+func logPendingPlugins(plugins []recordedPlugin) {
+	if len(plugins) == 0 {
+		return
+	}
+	common.LogWarn("The following plugins will be installed and can run code on this server:")
+	for _, plugin := range plugins {
+		common.LogWarn(fmt.Sprintf("  %s", plugin))
+	}
+}
+
+// nonInteractiveError explains why an import that needs confirmation was
+// refused without an interactive terminal.
+func nonInteractiveError(conflicts []string, plugins []recordedPlugin) error {
+	var reasons []string
+	if len(conflicts) > 0 {
+		reasons = append(reasons, fmt.Sprintf("the following already exist and would be overwritten; re-run with --force to replace them: %s", strings.Join(conflicts, ", ")))
+	}
+	if len(plugins) > 0 {
+		names := make([]string, 0, len(plugins))
+		for _, plugin := range plugins {
+			names = append(names, plugin.Name)
+		}
+		reasons = append(reasons, fmt.Sprintf("the following plugins would be installed; re-run with --force to install them: %s", strings.Join(names, ", ")))
+	}
+	return errors.New(strings.Join(reasons, "; "))
+}
+
+// confirmImport lists everything an import would overwrite, after the plugins
+// it would install have been listed, and asks the caller to confirm by typing a
+// name: the app or service itself when overwriting it is the only thing to
+// confirm, otherwise the backup archive's file name.
+func confirmImport(conflicts []string, plugins []recordedPlugin, backupFile string) error {
 	expected := filepath.Base(backupFile)
-	if len(conflicts) == 1 && conflicts[0] != globalConflictName {
+	if len(plugins) == 0 && len(conflicts) == 1 && conflicts[0] != globalConflictName {
 		expected = conflicts[0]
 	}
 
 	common.LogWarn("WARNING: Potentially Destructive Action")
-	common.LogWarn("This restore will overwrite the following:")
+	if len(conflicts) > 0 {
+		common.LogWarn("This restore will overwrite the following:")
+	}
 	for _, conflict := range conflicts {
 		common.LogWarn(fmt.Sprintf("  %s", conflict))
 	}

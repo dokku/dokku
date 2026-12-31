@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 source "$PLUGIN_CORE_AVAILABLE_PATH/common/functions"
 source "$PLUGIN_AVAILABLE_PATH/plugin/functions"
+source "$PLUGIN_AVAILABLE_PATH/plugin/internal-functions"
 set -eo pipefail
 [[ $DOKKU_TRACE ]] && set -x
 
@@ -8,10 +9,6 @@ trigger-plugin-backup-plugins-install() {
   declare desc="reinstalls third-party plugins recorded in a backup, by name and remote"
   declare trigger="backup-plugins-install"
   declare SCOPE_DIR="$1"
-  local SRC="$SCOPE_DIR/data/plugin/plugins.txt"
-
-  [[ -f "$SRC" ]] || return 0
-  [[ -s "$SRC" ]] || return 0
 
   # Ensure the plugn paths are exported so the nested `plugn install` (run from
   # download_and_enable_plugin) can locate the plugin directories.
@@ -21,16 +18,7 @@ trigger-plugin-backup-plugins-install() {
 
   local installed_any=false
   local name url committish
-  while IFS=$'\t' read -r name url committish; do
-    [[ -z "$name" ]] && continue
-    if [[ -e "$PLUGIN_AVAILABLE_PATH/$name" ]]; then
-      continue
-    fi
-    if [[ -z "$url" ]]; then
-      dokku_log_warn "Cannot reinstall plugin $name: no remote recorded in backup"
-      continue
-    fi
-
+  while IFS=$'\t' read -r -u 3 name url committish; do
     dokku_log_info1 "Reinstalling plugin $name from $url"
     if [[ -n "$committish" ]]; then
       download_and_enable_plugin "$url" --name "$name" --committish "$committish" --skip-install-trigger
@@ -38,7 +26,7 @@ trigger-plugin-backup-plugins-install() {
       download_and_enable_plugin "$url" --name "$name" --skip-install-trigger
     fi
     installed_any=true
-  done <"$SRC"
+  done 3< <(fn-plugin-backup-pending "$SCOPE_DIR" 2>/dev/null)
 
   if [[ "$installed_any" == "true" ]]; then
     plugn trigger install

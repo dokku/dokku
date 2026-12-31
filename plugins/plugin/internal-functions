@@ -91,3 +91,59 @@ fn-plugin-enabled() {
 
   return 1
 }
+
+fn-plugin-git-source() {
+  declare desc="outputs the tab-separated git remote and committish of an installed plugin, or nothing without a remote"
+  declare PLUGIN_DIR="$1"
+  local url committish
+
+  [[ -d "$PLUGIN_DIR/.git" ]] || return 0
+  url="$(git -C "$PLUGIN_DIR" -c safe.directory="$PLUGIN_DIR" config --get remote.origin.url 2>/dev/null || true)"
+  [[ -n "$url" ]] || return 0
+  committish="$(git -C "$PLUGIN_DIR" -c safe.directory="$PLUGIN_DIR" symbolic-ref --short -q HEAD 2>/dev/null || git -C "$PLUGIN_DIR" -c safe.directory="$PLUGIN_DIR" rev-parse HEAD 2>/dev/null || true)"
+  printf '%s\t%s' "$url" "$committish"
+}
+
+fn-plugin-is-safe-source() {
+  declare desc="checks that a recorded git remote or committish is not an option and has no control characters"
+  declare VALUE="$1"
+
+  [[ "$VALUE" != -* ]] && [[ ! "$VALUE" =~ [[:cntrl:]] ]]
+}
+
+fn-plugin-backup-pending() {
+  declare desc="outputs the name, remote and committish of each plugin recorded in a backup that can be installed"
+  declare SCOPE_DIR="$1"
+  local SRC="$SCOPE_DIR/data/plugin/plugins.txt"
+  local name url committish plugin_dir recorded_source
+
+  [[ -s "$SRC" ]] || return 0
+
+  while IFS=$'\t' read -r name url committish; do
+    [[ -z "$name" ]] && continue
+    if ! fn-is-valid-plugin "$name"; then
+      dokku_log_warn "Skipping a plugin with an invalid name recorded in the backup"
+      continue
+    fi
+
+    recorded_source=""
+    [[ -n "$url" ]] && recorded_source="$url"$'\t'"$committish"
+    plugin_dir="$PLUGIN_AVAILABLE_PATH/$name"
+    if [[ -e "$plugin_dir" ]]; then
+      if [[ "$(fn-plugin-git-source "$(readlink -f "$plugin_dir")")" != "$recorded_source" ]]; then
+        dokku_log_warn "Plugin $name is already installed from a different source than the backup records, leaving it unchanged"
+      fi
+      continue
+    fi
+
+    if [[ -z "$url" ]]; then
+      dokku_log_warn "Cannot reinstall plugin $name: no remote recorded in backup"
+      continue
+    fi
+    if ! fn-plugin-is-safe-source "$url" || ! fn-plugin-is-safe-source "$committish"; then
+      dokku_log_warn "Cannot reinstall plugin $name: invalid remote recorded in backup"
+      continue
+    fi
+    printf '%s\t%s\t%s\n' "$name" "$url" "$committish"
+  done <"$SRC"
+}

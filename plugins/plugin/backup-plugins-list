@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+source "$PLUGIN_CORE_AVAILABLE_PATH/common/functions"
+source "$PLUGIN_AVAILABLE_PATH/plugin/internal-functions"
+set -eo pipefail
+[[ $DOKKU_TRACE ]] && set -x
+
+trigger-plugin-backup-plugins-list() {
+  declare desc="lists the third-party plugins recorded in a backup that an import would install"
+  declare trigger="backup-plugins-list"
+  declare SCOPE_DIR="$1"
+
+  fn-plugin-backup-pending "$SCOPE_DIR"
+}
+
+trigger-plugin-backup-plugins-list "$@"
