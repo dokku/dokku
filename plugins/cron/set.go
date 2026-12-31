@@ -21,6 +21,11 @@ func validateSetValue(appName string, key string, value string) error {
 	return validateMailValue(key, value)
 }
 
+// maxMailValueLength is the longest mailfrom or mailto value that is accepted.
+// It leaves room for the rest of the crontab line and of the mail command that
+// cron runs, both of which cron cuts off at about 1000 characters.
+const maxMailValueLength = 900
+
 // mailValuePattern matches the MAILTO and MAILFROM values that cron uses. Newer
 // versions of crontab refuse a whole crontab that sets another value.
 // Like cron, it allows spaces around the value and one pair of quotes, which may
@@ -33,6 +38,10 @@ var mailValuePattern = regexp.MustCompile(`^ *([A-Za-z0-9][A-Za-z0-9@!:%.,_+=/-]
 func validateMailValue(key string, value string) error {
 	if common.ContainsControlCharacter(value) {
 		return fmt.Errorf("Invalid %s value, must be a single line without tabs or other control characters", key)
+	}
+
+	if len(value) > maxMailValueLength {
+		return fmt.Errorf("Invalid %s value, must be at most %d characters", key, maxMailValueLength)
 	}
 
 	if value != "" && !mailValuePattern.MatchString(value) {

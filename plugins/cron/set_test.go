@@ -1,6 +1,7 @@
 package cron
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/dokku/dokku/plugins/common"
@@ -26,6 +27,9 @@ func TestValidateSetValueMail(t *testing.T) {
 		{name: "trailing newline", appName: "--global", value: "ops@example.com\n", wantErr: "value, must be a single line without tabs or other control characters"},
 		{name: "carriage return", appName: "--global", value: "ops@example.com\rsecond line", wantErr: "value, must be a single line without tabs or other control characters"},
 		{name: "tab", appName: "--global", value: "ops@example.com\t", wantErr: "value, must be a single line without tabs or other control characters"},
+		{name: "longest value", appName: "--global", value: strings.Repeat("a", maxMailValueLength)},
+		{name: "too long", appName: "--global", value: strings.Repeat("a", maxMailValueLength+1), wantErr: "value, must be at most 900 characters"},
+		{name: "too long in quotes", appName: "--global", value: `"` + strings.Repeat("a", maxMailValueLength) + `"`, wantErr: "value, must be at most 900 characters"},
 		{name: "list with a space", appName: "--global", value: "ops@example.com, dev@example.com", wantErr: "value, must start with a letter or digit and contain only letters, digits and @!:%-.,_+=/"},
 		{name: "address with a name", appName: "--global", value: "Ops <ops@example.com>", wantErr: "value, must start with a letter or digit and contain only letters, digits and @!:%-.,_+=/"},
 		{name: "leading dash", appName: "--global", value: "-ops@example.com", wantErr: "value, must start with a letter or digit and contain only letters, digits and @!:%-.,_+=/"},
@@ -70,6 +74,7 @@ func TestCrontabMailValue(t *testing.T) {
 		{name: "line ending", value: "ops@example.com\n", want: "ops@example.com"},
 		{name: "windows line ending", value: "ops@example.com\r\n", want: "ops@example.com"},
 		{name: "empty quotes", value: `""`, want: `""`},
+		{name: "too long", value: strings.Repeat("a", maxMailValueLength+1), want: ""},
 		{name: "list with a space", value: "ops@example.com, dev@example.com", want: ""},
 	}
 
