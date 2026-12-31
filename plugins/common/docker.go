@@ -21,21 +21,11 @@ type ComposeUpInput struct {
 
 // ComposeUp executes a docker compose up command
 func ComposeUp(input ComposeUpInput) error {
-	result, err := CallExecCommand(ExecCommandInput{
-		Command: DockerBin(),
-		Args: []string{
-			"compose",
-			"--file", input.ComposeFile,
-			"--project-name", input.ProjectName,
-			"up",
-			"--detach",
-			"--quiet-pull",
-		},
-		StreamStdio:      true,
-		WorkingDirectory: "/tmp",
-	})
-
-	if err != nil || result.ExitCode != 0 {
+	result, err := callCompose(input.ProjectName, input.ComposeFile, "up", "--detach", "--quiet-pull")
+	if err != nil {
+		return fmt.Errorf("Unable to start compose project: %w", err)
+	}
+	if result.ExitCode != 0 {
 		return fmt.Errorf("Unable to start compose project: %s", result.Stderr)
 	}
 
@@ -50,24 +40,42 @@ type ComposeDownInput struct {
 
 // ComposeDown executes a docker compose down command
 func ComposeDown(input ComposeDownInput) error {
-	result, err := CallExecCommand(ExecCommandInput{
-		Command: DockerBin(),
-		Args: []string{
-			"compose",
-			"--file", input.ComposeFile,
-			"--project-name", input.ProjectName,
-			"down",
-			"--remove-orphans",
-		},
-		StreamStdio:      true,
-		WorkingDirectory: "/tmp",
-	})
-
-	if err != nil || result.ExitCode != 0 {
+	result, err := callCompose(input.ProjectName, input.ComposeFile, "down", "--remove-orphans")
+	if err != nil {
+		return fmt.Errorf("Unable to stop %s: %w", input.ProjectName, err)
+	}
+	if result.ExitCode != 0 {
 		return fmt.Errorf("Unable to stop %s: %s", input.ProjectName, result.Stderr)
 	}
 
 	return nil
+}
+
+// callCompose executes a docker compose command in an empty project folder that
+// is removed afterwards, as compose also reads files such as .env from there
+func callCompose(projectName string, composeFile string, args ...string) (ExecCommandResponse, error) {
+	projectDirectory, err := os.MkdirTemp("", "dokku-compose-")
+	if err != nil {
+		return ExecCommandResponse{}, fmt.Errorf("Unable to create compose project folder: %w", err)
+	}
+	defer os.RemoveAll(projectDirectory)
+
+	composeFile, err = filepath.Abs(composeFile)
+	if err != nil {
+		return ExecCommandResponse{}, fmt.Errorf("Unable to resolve compose file path: %w", err)
+	}
+
+	return CallExecCommand(ExecCommandInput{
+		Command: DockerBin(),
+		Args: append([]string{
+			"compose",
+			"--file", composeFile,
+			"--project-directory", projectDirectory,
+			"--project-name", projectName,
+		}, args...),
+		StreamStdio:      true,
+		WorkingDirectory: projectDirectory,
+	})
 }
 
 // ContainerIsRunning checks to see if a container is running

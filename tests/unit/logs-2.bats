@@ -8,6 +8,7 @@ setup() {
 }
 
 teardown() {
+  rm -f /tmp/.env
   destroy_app
   # a leftover app-label-alias makes every later test's vector source filter on
   # a label that dokku never applies to a container, which silently disables log
@@ -117,6 +118,20 @@ teardown() {
   assert_success
 
   run /bin/bash -c "dokku logs:vector-stop 2>&1"
+  assert_success
+}
+
+@test "(logs) logs:vector-start and logs:vector-stop run compose in a folder of their own" {
+  echo "not a valid env file" >/tmp/.env
+
+  run /bin/bash -c "dokku logs:vector-start 2>&1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku logs:vector-stop 2>&1"
+  echo "output: $output"
+  echo "status: $status"
   assert_success
 }
 

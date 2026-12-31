@@ -556,7 +556,7 @@ set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 
 ### `caddy-template-source`
 
-- Description: Retrieves an alternative template for the caddy compose config
+- Description: Retrieves an alternative template for the caddy compose config. Compose runs in an empty folder of its own, so any host path in the template must be absolute
 - Invoked by: caddy-vhosts
 - Arguments: `$APP`
 - Example:
@@ -1467,7 +1467,7 @@ fi
 
 ### `haproxy-template-source`
 
-- Description: Retrieves an alternative template for the haproxy compose config
+- Description: Retrieves an alternative template for the haproxy compose config. Compose runs in an empty folder of its own, so any host path in the template must be absolute
 - Invoked by: haproxy-vhosts
 - Arguments: `$APP`
 - Example:
@@ -1723,7 +1723,7 @@ nginx -t
 
 ### `openresty-template-source`
 
-- Description: Retrieves an alternative template for the openresty compose config
+- Description: Retrieves an alternative template for the openresty compose config. Compose runs in an empty folder of its own, so any host path in the template must be absolute
 - Invoked by: openresty-vhosts
 - Arguments: `$APP`
 - Example:
@@ -3412,7 +3412,7 @@ echo "true"
 
 ### `traefik-template-source`
 
-- Description: Retrieves an alternative template for the traefik compose config
+- Description: Retrieves an alternative template for the traefik compose config. Compose runs in an empty folder of its own, so any host path in the template must be absolute
 - Invoked by: traefik-vhosts
 - Arguments: `$APP`
 - Example:
@@ -3550,8 +3550,8 @@ main "$@"
 
 ### `vector-template-source`
 
-- Description: Retrieves an alternative template for the vector compose config
-- Invoked by: caddy-vhosts
+- Description: Retrieves an alternative template for the vector compose config. Compose runs in an empty folder of its own, so any host path in the template must be absolute
+- Invoked by: `dokku logs:vector-start`, `dokku logs:vector-stop`
 - Arguments:
 - Example:
 
