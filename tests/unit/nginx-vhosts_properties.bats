@@ -108,6 +108,7 @@ assert_nginx_property_set_get() {
 
 @test "(nginx:report) misc properties raw/global/computed" {
   assert_nginx_property_set_get "allow-scripting" "false" "true"
+  assert_nginx_property_set_get "allow-variable-paths" "false" "true"
   assert_nginx_property_set_get "disable-custom-config" "false" "true"
   assert_nginx_property_set_get "http2" "false" "true"
   assert_nginx_property_set_get "http3" "true" "false"

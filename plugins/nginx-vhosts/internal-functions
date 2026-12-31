@@ -172,6 +172,27 @@ fn-nginx-global-allow-scripting() {
   fn-get-property --app "$APP" --global "allow-scripting"
 }
 
+fn-nginx-allow-variable-paths() {
+  declare desc="get the configured allow-variable-paths value"
+  declare APP="$1"
+
+  fn-get-property --app "$APP" "allow-variable-paths"
+}
+
+fn-nginx-computed-allow-variable-paths() {
+  declare desc="get the computed allow-variable-paths value"
+  declare APP="$1"
+
+  fn-get-property --app "$APP" --computed "allow-variable-paths"
+}
+
+fn-nginx-global-allow-variable-paths() {
+  declare desc="get the global allow-variable-paths value"
+  declare APP="$1"
+
+  fn-get-property --app "$APP" --global "allow-variable-paths"
+}
+
 fn-nginx-disable-custom-config() {
   declare desc="get the configured disable-custom-config value"
   declare APP="$1"
@@ -1268,11 +1289,11 @@ fn-nginx-vhosts-validation-mounts-host-nginx() {
 }
 
 fn-nginx-vhosts-validation-pull-image() {
-  declare desc="makes sure the image for nginx config checks is present, pulling it when it is missing"
+  declare desc="makes sure the image for nginx config checks is present, pulling it when it is missing and giving up after ten minutes"
   declare IMAGE="$1"
 
   "$DOCKER_BIN" image inspect "$IMAGE" >/dev/null 2>&1 && return
-  "$DOCKER_BIN" image pull --quiet "$IMAGE" >/dev/null
+  timeout -s KILL 600 "$DOCKER_BIN" image pull --quiet "$IMAGE" >/dev/null
 }
 
 fn-nginx-vhosts-test-validate-config() {
@@ -1358,10 +1379,11 @@ nginx_vhosts_is_valid_nginx_config_func() {
   declare desc="checks if an app has a valid nginx config, printing why not and returning 2 when the check itself could not run"
   declare APP="$1"
   local TMP_WORK_DIR
-  TMP_WORK_DIR="$(fn-nginx-vhosts-validation-work-dir "is-valid")"
+  TMP_WORK_DIR="$(fn-nginx-vhosts-validation-work-dir "is-valid")" || return 2
+  [[ -n "$TMP_WORK_DIR" ]] && [[ -d "$TMP_WORK_DIR" ]] || return 2
   trap "rm -rf '$TMP_WORK_DIR' >/dev/null" RETURN INT TERM EXIT
 
-  fn-nginx-vhosts-render-validate-wrapper "$APP" "$DOKKU_ROOT/$APP/nginx.conf" "$TMP_WORK_DIR/wrapper.conf"
+  fn-nginx-vhosts-render-validate-wrapper "$APP" "$DOKKU_ROOT/$APP/nginx.conf" "$TMP_WORK_DIR/wrapper.conf" || return 2
   fn-nginx-vhosts-test-validate-config "$APP" "$TMP_WORK_DIR/wrapper.conf" "$TMP_WORK_DIR"
 }
 

@@ -10,14 +10,14 @@ import (
 // nginxVariableRegex matches nginx variable references such as $host, ${host} and $1
 var nginxVariableRegex = regexp.MustCompile(`\$(\{[A-Za-z0-9_]+\}|[A-Za-z0-9_]+)`)
 
-// nginxCaptureRegex matches numeric regex capture variable names
+// nginxCaptureRegex matches numeric regex capture variable names, including $0 for the whole match
 var nginxCaptureRegex = regexp.MustCompile(`^[0-9]$`)
 
-// nginxSafePathVariables are request variables nginx normalizes or validates, so they cannot add parent path segments
+// nginxSafePathVariables are request variables nginx normalizes or validates, so they cannot add parent path segments.
+// $server_name is left out, since its value comes from the config and nginx allows / in it
 var nginxSafePathVariables = map[string]bool{
 	"document_uri": true,
 	"host":         true,
-	"server_name":  true,
 	"uri":          true,
 }
 
@@ -142,20 +142,36 @@ func isNginxRedirectTarget(value string) bool {
 	return false
 }
 
+// NginxPathRules decides which variables a file path or uri target may use
+type NginxPathRules struct {
+	// AllowVariables allows variables and regex captures, which allow-variable-paths enables
+	AllowVariables bool
+
+	// Captures records which numbered regex captures are safe
+	Captures NginxCaptures
+}
+
 // CheckNginxUriVariables returns an error if a value has a . or .. segment, also when percent encoded or once its
-// numbered captures are removed, or uses a variable or capture that may hold parent path segments
-func CheckNginxUriVariables(name string, value string, captures NginxCaptures) error {
-	if hasNginxDotSegmentDecoded(value) {
-		return fmt.Errorf("%s may not use a . or .. path segment", name)
+// variables are removed or replaced by a slash, or uses a variable or capture the rules do not allow
+func CheckNginxUriVariables(name string, value string, rules NginxPathRules) error {
+	for _, candidate := range []string{value, WithoutNginxVariables(value, ""), WithoutNginxVariables(value, "/")} {
+		if hasNginxDotSegmentDecoded(candidate) {
+			return fmt.Errorf("%s may not use a . or .. path segment, also next to a variable", name)
+		}
 	}
 
-	for _, variable := range NginxVariables(value) {
+	variables := NginxVariables(value)
+	if len(variables) > 0 && !rules.AllowVariables {
+		return fmt.Errorf("%s may not use variables or regex captures unless allow-variable-paths is enabled", name)
+	}
+
+	for _, variable := range variables {
 		if IsNginxCaptureVariable(variable) {
-			if captures.Unsafe {
+			if rules.Captures.Unsafe {
 				return fmt.Errorf("%s may not use the $%s variable when an if condition captures from another variable", name, variable)
 			}
-			if !captures.IsSafe(NginxCaptureGroup(variable)) {
-				return fmt.Errorf("%s may not use the $%s variable unless every regex that sets it captures inside one path segment that is never only . or .., such as ([a-z0-9_-]+)", name, variable)
+			if !rules.Captures.IsSafe(NginxCaptureGroup(variable)) {
+				return fmt.Errorf("%s may not use the $%s variable unless every regex in the config can be checked and each one that sets it captures inside one path segment that is never only . or .., such as ([a-z0-9_-]+)", name, variable)
 			}
 			continue
 		}
@@ -165,11 +181,12 @@ func CheckNginxUriVariables(name string, value string, captures NginxCaptures) e
 		}
 	}
 
-	if hasNginxDotSegmentDecoded(WithoutNginxCaptures(value)) {
-		return fmt.Errorf("%s may not use a . or .. path segment", name)
-	}
-
 	return nil
+}
+
+// WithoutNginxVariables returns a value with every variable, including numbered captures, replaced
+func WithoutNginxVariables(value string, replacement string) string {
+	return nginxVariableRegex.ReplaceAllLiteralString(value, replacement)
 }
 
 // hasNginxDotSegmentDecoded returns whether a path has a . or .. segment, reading %2e as a dot
@@ -216,7 +233,7 @@ func NginxIfSetsUnsafeCaptures(name string, args []string) bool {
 		return false
 	}
 
-	if args[1] != "~" && args[1] != "~*" {
+	if args[1] != "~" && args[1] != "~*" && args[1] != "!~" && args[1] != "!~*" {
 		return false
 	}
 

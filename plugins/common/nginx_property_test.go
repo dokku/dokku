@@ -147,13 +147,13 @@ func TestNginxVariables(t *testing.T) {
 		}
 	}
 
-	for _, name := range []string{"host", "server_name", "uri", "document_uri", "1", "9"} {
+	for _, name := range []string{"host", "uri", "document_uri", "1", "9"} {
 		if !IsSafeNginxPathVariable(name) {
 			t.Errorf("expected %s to be safe", name)
 		}
 	}
 
-	for _, name := range []string{"arg_p", "request_uri", "http_host", "args", "10"} {
+	for _, name := range []string{"arg_p", "request_uri", "http_host", "args", "server_name", "10"} {
 		if IsSafeNginxPathVariable(name) {
 			t.Errorf("expected %s not to be safe", name)
 		}

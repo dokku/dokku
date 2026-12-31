@@ -3,6 +3,7 @@ package openrestyvhosts
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -50,6 +51,10 @@ func TestCheckIncludeFile(t *testing.T) {
 		{"capture with spaced parens", "if ( $args ~ p=(.*) ) {\n  rewrite ^ /$1 break;\n}\n", true},
 		{"try files with parent segments", "try_files /../../../etc/passwd =404;\n", true},
 		{"rewrite with parent segments", "rewrite ^ /../../etc/passwd break;\n", true},
+		{"dots next to uri", "try_files /..$uri =404;\n", true},
+		{"rewrite chain with dots", "rewrite ^ /..$uri;\nrewrite ^ /..$uri;\n", true},
+		{"negated if sets captures", "if ($arg_p !~ \"^(.*)$\") {\n  set $x 1;\n}\nlocation ~ ^/([a-z]+)$ {\n  try_files /$1 =404;\n}\n", true},
+		{"map regex overwrites captures", "map $arg_p $m {\n  ~^(.*)$ 1;\n}\n", false},
 		{"log path with a nul byte", "access_log /var/log/nginx/x\x00.log;\n", true},
 	}
 
@@ -61,7 +66,7 @@ func TestCheckIncludeFile(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			err := CheckIncludeFile(path, false)
+			err := CheckIncludeFile(path, false, true)
 			if tt.wantErr && err == nil {
 				t.Errorf("expected an error for %q", tt.content)
 			}
@@ -79,7 +84,7 @@ func TestCheckIncludeFileAllowScripting(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := CheckIncludeFile(path, true); err != nil {
+	if err := CheckIncludeFile(path, true, true); err != nil {
 		t.Fatalf("expected scripting directives to be allowed, got %v", err)
 	}
 
@@ -87,7 +92,7 @@ func TestCheckIncludeFileAllowScripting(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := CheckIncludeFile(path, true); err == nil {
+	if err := CheckIncludeFile(path, true, true); err == nil {
 		t.Fatal("expected init_by_lua_block to be rejected even when scripting is allowed")
 	}
 }
@@ -103,11 +108,43 @@ func TestCheckIncludeFileContextCaptures(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := CheckIncludeFile(user, false); err != nil {
+	if err := CheckIncludeFile(user, false, true); err != nil {
 		t.Fatalf("expected a safe capture to pass on its own, got %v", err)
 	}
 
-	if err := CheckIncludeFile(user, false, setter, user); err == nil {
+	if err := CheckIncludeFile(user, false, true, setter, user); err == nil {
 		t.Fatal("expected a capture another include file sets unsafely to be rejected")
+	}
+}
+
+func TestCheckIncludeFileVariablesNeedTheProperty(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "test.conf")
+	if err := os.WriteFile(path, []byte("location ~ ^/s/([a-z]+)$ {\n  try_files /$1 =404;\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := CheckIncludeFile(path, false, false); err == nil || !strings.Contains(err.Error(), "allow-variable-paths") {
+		t.Fatalf("expected a capture to need allow-variable-paths, got %v", err)
+	}
+
+	if err := CheckIncludeFile(path, false, true); err != nil {
+		t.Fatalf("expected a safe capture to pass with allow-variable-paths, got %v", err)
+	}
+}
+
+func TestCheckIncludeFileMapCapturesFromContext(t *testing.T) {
+	dir := t.TempDir()
+	mapFile := filepath.Join(dir, "map.conf")
+	user := filepath.Join(dir, "user.conf")
+	if err := os.WriteFile(mapFile, []byte("map $arg_p $m {\n  ~^(.*)$ 1;\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(user, []byte("location ~ ^/s/([a-z]+)$ {\n  set $y $m;\n  try_files /$1 =404;\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := CheckIncludeFile(user, false, true, mapFile, user); err == nil {
+		t.Fatal("expected a capture a map regex in another include file sets to be rejected")
 	}
 }

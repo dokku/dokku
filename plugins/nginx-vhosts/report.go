@@ -24,6 +24,7 @@ func nginxReportProps() []nginxReportProp {
 		{"access-log-format", AppAccessLogFormat, ComputedAccessLogFormat, wrapGlobal(GlobalAccessLogFormat)},
 		{"access-log-path", AppAccessLogPath, ComputedAccessLogPath, wrapGlobal(GlobalAccessLogPath)},
 		{"allow-scripting", AppAllowScripting, ComputedAllowScripting, wrapGlobal(GlobalAllowScripting)},
+		{"allow-variable-paths", AppAllowVariablePaths, ComputedAllowVariablePaths, wrapGlobal(GlobalAllowVariablePaths)},
 		{"bind-address-ipv4", AppBindAddressIPv4, ComputedBindAddressIPv4, wrapGlobal(GlobalBindAddressIPv4)},
 		{"bind-address-ipv6", AppBindAddressIPv6, ComputedBindAddressIPv6, wrapGlobal(GlobalBindAddressIPv6)},
 		{"client-body-timeout", AppClientBodyTimeout, ComputedClientBodyTimeout, wrapGlobal(GlobalClientBodyTimeout)},

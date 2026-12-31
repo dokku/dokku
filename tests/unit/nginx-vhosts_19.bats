@@ -93,7 +93,35 @@ teardown() {
   echo "status: $status"
   assert_failure
   assert_output_contains "Custom nginx.conf.sigil failed validation"
+  assert_output_contains "rewrite may not use variables or regex captures unless allow-variable-paths is enabled"
+}
+
+@test "(nginx-vhosts) app nginx.conf.sigil rewrite with request variable and allow-variable-paths" {
+  run /bin/bash -c "dokku nginx:set $TEST_APP allow-variable-paths true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run deploy_app python "dokku@$DOKKU_DOMAIN:$TEST_APP" rewrite_request_variable_callback
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Custom nginx.conf.sigil failed validation"
   assert_output_contains 'rewrite may not use the $arg_p variable'
+}
+
+@test "(nginx-vhosts) app nginx.conf.sigil dot segment next to a variable" {
+  run /bin/bash -c "dokku nginx:set $TEST_APP allow-variable-paths true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run deploy_app python "dokku@$DOKKU_DOMAIN:$TEST_APP" dot_segment_variable_callback
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Custom nginx.conf.sigil failed validation"
+  assert_output_contains "try_files may not use a . or .. path segment"
 }
 
 @test "(nginx-vhosts) app nginx.conf.sigil script handlers" {
@@ -133,6 +161,11 @@ teardown() {
   assert_success
 
   run /bin/bash -c "dokku storage:mount $TEST_APP $DOKKU_LIB_ROOT/data/storage/${TEST_APP}-static:/app/static"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku nginx:set $TEST_APP allow-variable-paths true"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -247,6 +280,23 @@ server {
   root {{ $.DOKKU_LIB_ROOT }}/data/nginx-vhosts/dokku-errors;
   location /page {
     rewrite ^ /$arg_p break;
+  }
+}
+EOF
+}
+
+dot_segment_variable_callback() {
+  local APP="$1"
+  local APP_REPO_DIR="$2"
+  [[ -z "$APP" ]] && local APP="$TEST_APP"
+
+  cat >"$APP_REPO_DIR/nginx.conf.sigil" <<'EOF'
+server {
+  listen 80;
+  server_name localhost;
+  root {{ $.DOKKU_LIB_ROOT }}/data/nginx-vhosts/dokku-errors;
+  location /page {
+    try_files /..$uri =404;
   }
 }
 EOF

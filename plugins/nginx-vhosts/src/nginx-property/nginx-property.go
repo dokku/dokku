@@ -50,6 +50,8 @@ func appValue(appName string, property string) string {
 		value = nginx_vhosts.AppAccessLogPath(appName)
 	case "allow-scripting":
 		value = nginx_vhosts.AppAllowScripting(appName)
+	case "allow-variable-paths":
+		value = nginx_vhosts.AppAllowVariablePaths(appName)
 	case "bind-address-ipv4":
 		value = nginx_vhosts.AppBindAddressIPv4(appName)
 	case "bind-address-ipv6":
@@ -136,6 +138,8 @@ func computedValue(appName string, property string) string {
 		value = nginx_vhosts.ComputedAccessLogPath(appName)
 	case "allow-scripting":
 		value = nginx_vhosts.ComputedAllowScripting(appName)
+	case "allow-variable-paths":
+		value = nginx_vhosts.ComputedAllowVariablePaths(appName)
 	case "bind-address-ipv4":
 		value = nginx_vhosts.ComputedBindAddressIPv4(appName)
 	case "bind-address-ipv6":
@@ -222,6 +226,8 @@ func globalValue(appName string, property string) string {
 		value = nginx_vhosts.GlobalAccessLogPath()
 	case "allow-scripting":
 		value = nginx_vhosts.GlobalAllowScripting()
+	case "allow-variable-paths":
+		value = nginx_vhosts.GlobalAllowVariablePaths()
 	case "bind-address-ipv4":
 		value = nginx_vhosts.GlobalBindAddressIPv4()
 	case "bind-address-ipv6":

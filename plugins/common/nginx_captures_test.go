@@ -9,19 +9,22 @@ func TestNginxRegexGroupSafety(t *testing.T) {
 		group    int
 		safe     bool
 	}{
-		"word characters":         {`^/s/([a-z0-9_-]+)$`, false, 1, true},
-		"file name with dot":      {`^/i/([a-z]+\.png)$`, false, 1, true},
-		"dots only":               {`^/s/([a-z.]+)$`, false, 1, false},
-		"two dots":                {`^/(..)x$`, false, 1, false},
-		"anything":                {`^/s/(.*)$`, false, 1, false},
-		"not a slash":             {`^/s/([^/]+)$`, false, 1, false},
-		"three or more dots":      {`^/s/(\.\.\.+)$`, false, 1, true},
-		"caseless class":          {`^/s/([A-Z]+)$`, true, 1, true},
-		"whole match":             {`^/s/[a-z]+$`, false, 0, false},
-		"nested inner group":      {`^/s/(a(b+))$`, false, 2, true},
-		"alternation with a dot":  {`^/s/(a|\.)$`, false, 1, false},
-		"escaped slash in class":  {`^/s/([a-z\/]+)$`, false, 1, false},
-		"optional dot only group": {`^/s/(\.?)$`, false, 1, false},
+		"word characters":             {`^/s/([a-z0-9_-]+)$`, false, 1, true},
+		"file name with dot":          {`^/i/([a-z]+\.png)$`, false, 1, true},
+		"dots only":                   {`^/s/([a-z.]+)$`, false, 1, false},
+		"two dots":                    {`^/(..)x$`, false, 1, false},
+		"anything":                    {`^/s/(.*)$`, false, 1, false},
+		"not a slash":                 {`^/s/([^/]+)$`, false, 1, false},
+		"three or more dots":          {`^/s/(\.\.\.+)$`, false, 1, true},
+		"caseless class":              {`^/s/([A-Z]+)$`, true, 1, true},
+		"whole match":                 {`^/s/[a-z]+$`, false, 0, false},
+		"whole match of a safe regex": {`[a-z]+`, false, 0, false},
+		"anchor inside a group":       {`^/s(^[a-z]+)`, false, 1, false},
+		"boundary inside a group":     {`^/a(\b\.\.)/`, false, 1, false},
+		"nested inner group":          {`^/s/(a(b+))$`, false, 2, true},
+		"alternation with a dot":      {`^/s/(a|\.)$`, false, 1, false},
+		"escaped slash in class":      {`^/s/([a-z\/]+)$`, false, 1, false},
+		"optional dot only group":     {`^/s/(\.?)$`, false, 1, false},
 	}
 
 	for name, tc := range cases {
@@ -36,7 +39,7 @@ func TestNginxRegexGroupSafety(t *testing.T) {
 		})
 	}
 
-	for _, pattern := range []string{`^/(?=a)([a-z]+)$`, `^/(?<p>[a-z]+)$`, `^/([a-z]++)$`, `^/(a)\1$`} {
+	for _, pattern := range []string{`^/(?=a)([a-z]+)$`, `^/(?<p>[a-z]+)$`, `^/([a-z]++)$`, `^/(a)\1$`, `^/a(\.{,2})/`, `^/a(\.{ 2 })/`, `^/a([{])`, `^/(()()()()()()()()()(\.)\11)/`} {
 		if _, ok := NginxRegexGroupSafety(pattern, false); ok {
 			t.Errorf("expected %s to be refused", pattern)
 		}

@@ -26,19 +26,22 @@ type includeCheck struct {
 	// allowScripting allows directives that run Lua or njs code in worker processes
 	allowScripting bool
 
+	// allowVariablePaths allows variables and regex captures in uri targets
+	allowVariablePaths bool
+
 	// captures records which numbered regex captures the include files may use in file paths and uris
 	captures common.NginxCaptures
 }
 
 // CheckIncludeFile parses an app-supplied openresty include file the way nginx reads it and returns an error if it cannot be parsed or uses a directive that is not allowed.
 // Regex captures are read from the file and from each context file, the other include files that share its location, since nginx sets captures from whichever regex matched last.
-func CheckIncludeFile(path string, allowScripting bool, contextPaths ...string) error {
+func CheckIncludeFile(path string, allowScripting bool, allowVariablePaths bool, contextPaths ...string) error {
 	statements, err := nginxconfig.ParseFile(path)
 	if err != nil {
 		return fmt.Errorf("unable to parse %s: %w", path, err)
 	}
 
-	check := includeCheck{path: path, allowScripting: allowScripting, captures: collectCaptures(statements)}
+	check := includeCheck{path: path, allowScripting: allowScripting, allowVariablePaths: allowVariablePaths, captures: collectCaptures(statements, "")}
 	for _, contextPath := range contextPaths {
 		if contextPath == path {
 			continue
@@ -48,7 +51,7 @@ func CheckIncludeFile(path string, allowScripting bool, contextPaths ...string) 
 		if err != nil {
 			return fmt.Errorf("unable to parse %s: %w", contextPath, err)
 		}
-		check.captures = check.captures.Merge(collectCaptures(contextStatements))
+		check.captures = check.captures.Merge(collectCaptures(contextStatements, ""))
 	}
 
 	return check.checkDirectives(statements, "")
@@ -105,7 +108,7 @@ func (c includeCheck) checkDirective(statement *nginxconfig.Statement, parent st
 	}
 
 	for _, arg := range common.NginxUriArgs(name, args) {
-		if err := common.CheckNginxUriVariables(name, arg, c.captures); err != nil {
+		if err := common.CheckNginxUriVariables(name, arg, common.NginxPathRules{AllowVariables: c.allowVariablePaths, Captures: c.captures}); err != nil {
 			return err
 		}
 	}
@@ -128,18 +131,23 @@ func checkIncludeLogPath(name string, value string) error {
 		return fmt.Errorf("%s path %s is not in %s", name, value, includeLogDir)
 	}
 
-	return common.CheckNginxUriVariables(name, value, common.NginxCaptures{Unsafe: true})
+	return common.CheckNginxUriVariables(name, value, common.NginxPathRules{AllowVariables: true, Captures: common.NginxCaptures{Unsafe: true}})
 }
 
-// collectCaptures records the regex captures every directive sets, and whether an if condition captures from a variable that may hold parent path segments
-func collectCaptures(statements []*nginxconfig.Statement) common.NginxCaptures {
+// collectCaptures records the regex captures every directive and map entry sets, and whether an if condition captures from a variable that may hold parent path segments
+func collectCaptures(statements []*nginxconfig.Statement, parent string) common.NginxCaptures {
 	captures := common.NginxCaptures{}
 	for _, statement := range statements {
+		if parent == "map" {
+			captures.AddMapEntry(statement.Name())
+			continue
+		}
+
 		if common.NginxIfSetsUnsafeCaptures(statement.Name(), statement.Args()) {
 			captures.Unsafe = true
 		}
 		captures.AddStatement(statement.Name(), statement.Args())
-		captures = captures.Merge(collectCaptures(statement.Block))
+		captures = captures.Merge(collectCaptures(statement.Block, statement.Name()))
 	}
 
 	return captures

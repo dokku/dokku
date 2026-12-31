@@ -7,8 +7,8 @@ import (
 	"strings"
 )
 
-// nginxCaptureReference matches a numbered capture in an nginx value, which nginx reads as a single digit
-var nginxCaptureReference = regexp.MustCompile(`\$(\{[0-9]\}|[0-9])`)
+// nginxRegexQuantifier matches a brace quantifier both Go and PCRE read the same way, at the start of the text
+var nginxRegexQuantifier = regexp.MustCompile(`^\{[0-9]+(,[0-9]*)?\}`)
 
 // NginxCaptures records which numbered regex captures a config may use in file paths and uris.
 //
@@ -56,12 +56,18 @@ func (c NginxCaptures) IsSafe(group int) bool {
 
 // AddStatement records the regex captures a directive sets, if any
 func (c *NginxCaptures) AddStatement(name string, args []string) {
-	pattern, caseless, ok := NginxStatementRegex(name, args)
-	if !ok {
-		return
+	for _, regex := range NginxStatementRegexes(name, args) {
+		c.AddRegex(regex.Pattern, regex.Caseless)
 	}
+}
 
-	c.AddRegex(pattern, caseless)
+// AddMapEntry records the regex captures a map entry sets when nginx evaluates the map variable
+func (c *NginxCaptures) AddMapEntry(key string) {
+	if strings.HasPrefix(key, "~*") {
+		c.AddRegex(key[2:], true)
+	} else if strings.HasPrefix(key, "~") {
+		c.AddRegex(key[1:], false)
+	}
 }
 
 // AddRegex records the groups a regex sets and whether each one is safe
@@ -82,43 +88,55 @@ func (c *NginxCaptures) AddRegex(pattern string, caseless bool) {
 	}
 }
 
-// NginxStatementRegex returns the regex a directive matches against the request and sets numbered captures from
-func NginxStatementRegex(name string, args []string) (string, bool, bool) {
+// NginxRegex is a regex a directive matches against the request
+type NginxRegex struct {
+	Pattern  string
+	Caseless bool
+}
+
+// NginxStatementRegexes returns the regexes a directive matches against the request, each of which sets numbered captures
+func NginxStatementRegexes(name string, args []string) []NginxRegex {
 	switch name {
 	case "location":
 		if len(args) == 2 && (args[0] == "~" || args[0] == "~*") {
-			return args[1], args[0] == "~*", true
+			return []NginxRegex{{args[1], args[0] == "~*"}}
 		}
 		if len(args) == 1 && strings.HasPrefix(args[0], "~*") {
-			return args[0][2:], true, true
+			return []NginxRegex{{args[0][2:], true}}
 		}
 		if len(args) == 1 && strings.HasPrefix(args[0], "~") {
-			return args[0][1:], false, true
+			return []NginxRegex{{args[0][1:], false}}
 		}
 	case "if":
 		condition := NginxIfCondition(args)
-		if len(condition) == 3 && (condition[1] == "~" || condition[1] == "~*") {
-			return condition[2], condition[1] == "~*", true
+		if len(condition) == 3 && (condition[1] == "~" || condition[1] == "~*" || condition[1] == "!~" || condition[1] == "!~*") {
+			return []NginxRegex{{condition[2], strings.HasSuffix(condition[1], "*")}}
 		}
 	case "rewrite":
 		if len(args) > 0 {
-			return args[0], false, true
+			return []NginxRegex{{args[0], false}}
 		}
 	case "server_name":
+		regexes := []NginxRegex{}
 		for _, arg := range args {
 			if strings.HasPrefix(arg, "~") {
-				return arg[1:], false, true
+				regexes = append(regexes, NginxRegex{arg[1:], false})
 			}
 		}
+		return regexes
 	}
 
-	return "", false, false
+	return nil
 }
 
-// NginxRegexGroupSafety returns, for each numbered group of a regex including the whole match as
-// group 0, whether the group can match neither a / nor exactly . or .., and false when the regex
-// cannot be read
+// NginxRegexGroupSafety returns, for each numbered group of a regex, whether the group can match
+// neither a / nor exactly . or .., and false when the regex cannot be read the same way by Go and
+// PCRE. The whole match, $0, is never safe.
 func NginxRegexGroupSafety(pattern string, caseless bool) (map[int]bool, bool) {
+	if !nginxRegexSyntaxIsPortable(pattern) {
+		return nil, false
+	}
+
 	flags := syntax.Perl
 	if caseless {
 		flags |= syntax.FoldCase
@@ -129,7 +147,7 @@ func NginxRegexGroupSafety(pattern string, caseless bool) (map[int]bool, bool) {
 		return nil, false
 	}
 
-	groups := map[int]bool{0: nginxRegexIsSafeSegment(parsed)}
+	groups := map[int]bool{0: false}
 	ok := true
 	walkNginxRegex(parsed, func(node *syntax.Regexp) {
 		if node.Op != syntax.OpCapture {
@@ -145,9 +163,31 @@ func NginxRegexGroupSafety(pattern string, caseless bool) (map[int]bool, bool) {
 	return groups, ok
 }
 
-// nginxRegexIsSafeSegment returns whether a regex can match neither a / nor exactly . or ..
+// nginxRegexSyntaxIsPortable returns whether a regex avoids syntax Go's regexp package and PCRE read
+// differently: a backslash before a digit, which PCRE may read as a backreference, and a brace that is
+// not a {n}, {n,} or {n,m} quantifier, since newer PCRE2 reads {,n} and spaced braces as quantifiers
+func nginxRegexSyntaxIsPortable(pattern string) bool {
+	for i := 0; i < len(pattern); i++ {
+		switch pattern[i] {
+		case '\\':
+			if i+1 < len(pattern) && pattern[i+1] >= '0' && pattern[i+1] <= '9' {
+				return false
+			}
+			i++
+		case '{':
+			if !nginxRegexQuantifier.MatchString(pattern[i:]) {
+				return false
+			}
+		}
+	}
+
+	return true
+}
+
+// nginxRegexIsSafeSegment returns whether a regex can match neither a / nor exactly . or .., testing it
+// on its own, which is only sound when it holds no assertion that depends on the text around it
 func nginxRegexIsSafeSegment(node *syntax.Regexp) bool {
-	if nginxRegexCanMatchRune(node, '/') {
+	if nginxRegexCanMatchRune(node, '/') || nginxRegexHasAssertion(node) {
 		return false
 	}
 
@@ -191,6 +231,22 @@ func nginxRegexCanMatchRune(node *syntax.Regexp, r rune) bool {
 	return false
 }
 
+// nginxRegexHasAssertion returns whether a regex holds an anchor or word boundary
+func nginxRegexHasAssertion(node *syntax.Regexp) bool {
+	switch node.Op {
+	case syntax.OpBeginLine, syntax.OpEndLine, syntax.OpBeginText, syntax.OpEndText, syntax.OpWordBoundary, syntax.OpNoWordBoundary:
+		return true
+	}
+
+	for _, sub := range node.Sub {
+		if nginxRegexHasAssertion(sub) {
+			return true
+		}
+	}
+
+	return false
+}
+
 // walkNginxRegex calls a function on a parsed regex and every node below it
 func walkNginxRegex(node *syntax.Regexp, visit func(*syntax.Regexp)) {
 	visit(node)
@@ -207,9 +263,4 @@ func NginxCaptureGroup(name string) int {
 	}
 
 	return group
-}
-
-// WithoutNginxCaptures returns a value with every numbered capture removed
-func WithoutNginxCaptures(value string) string {
-	return nginxCaptureReference.ReplaceAllString(value, "")
 }

@@ -69,6 +69,30 @@ func GlobalAllowScripting() string {
 	return common.PropertyGet("nginx", "--global", "allow-scripting")
 }
 
+// AppAllowVariablePaths returns the app-specific allow-variable-paths value
+func AppAllowVariablePaths(appName string) string {
+	return common.PropertyGet("nginx", appName, "allow-variable-paths")
+}
+
+// ComputedAllowVariablePaths returns the allow-variable-paths value for an app, falling back to the global value and then false
+func ComputedAllowVariablePaths(appName string) string {
+	appValue := AppAllowVariablePaths(appName)
+	if appValue != "" {
+		return appValue
+	}
+
+	value := GlobalAllowVariablePaths()
+	if value == "" {
+		value = "false"
+	}
+	return value
+}
+
+// GlobalAllowVariablePaths returns the global allow-variable-paths value
+func GlobalAllowVariablePaths() string {
+	return common.PropertyGet("nginx", "--global", "allow-variable-paths")
+}
+
 func AppBindAddressIPv4(appName string) string {
 	return common.PropertyGet("nginx", appName, "bind-address-ipv4")
 }

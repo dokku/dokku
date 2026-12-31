@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/dokku/dokku/plugins/common v0.0.0-00010101000000-000000000000
-	github.com/dokku/nginx-config-parser v0.1.1
+	github.com/dokku/nginx-config-parser v0.1.2
 	github.com/gliderlabs/sigil v0.13.0
 	github.com/spf13/pflag v1.1.0
 )

@@ -1188,6 +1188,40 @@ teardown() {
   assert_output "1"
 }
 
+@test "(openresty) [includes] variable uri targets need allow-variable-paths" {
+  local INCLUDE_DIR="$DOKKU_LIB_ROOT/data/openresty-vhosts/app-$TEST_APP/openresty-http-includes"
+  dokku proxy:set "$TEST_APP" openresty
+  dokku ports:set "$TEST_APP" http:80:5000
+  mkdir -p "$INCLUDE_DIR"
+  printf 'location ~ ^/files/([a-z0-9_-]+)$ {\n  try_files /$1 =404;\n}\n' >"$INCLUDE_DIR/test.conf"
+  chown -R dokku:dokku "$DOKKU_LIB_ROOT/data/openresty-vhosts/app-$TEST_APP"
+
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "try_files may not use variables or regex captures unless allow-variable-paths is enabled"
+
+  run dokku openresty:set "$TEST_APP" allow-variable-paths true
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  printf 'location ~ ^/files/(.*)$ {\n  try_files /$1 =404;\n}\n' >"$INCLUDE_DIR/test.conf"
+  chown dokku:dokku "$INCLUDE_DIR/test.conf"
+
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains 'try_files may not use the $1 variable'
+}
+
 @test "(openresty:set) refuses log paths outside the log directory" {
   run dokku openresty:set "$TEST_APP" access-log-path /etc/resty-auto-ssl/app.log
   echo "output: $output"

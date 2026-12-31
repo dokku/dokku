@@ -94,42 +94,46 @@ func TestCheckAppConfigDefaultTemplate(t *testing.T) {
 
 func TestCheckAppConfigAllowed(t *testing.T) {
 	tp := newTestPolicy(t)
+	tp.policy.AllowVariablePaths = true
 	writeFile(t, filepath.Join(tp.confRoot, "mime.types"), "types { text/html html; }\n", 0644)
 	writeFile(t, filepath.Join(tp.confD, "a.conf"), "add_header X-A 1;\n", 0644)
 	readable := writeFile(t, filepath.Join(tp.outside, "server.crt"), "crt", 0644)
 
 	configs := map[string]string{
-		"include from conf root":         "include " + filepath.Join(tp.confRoot, "mime.types") + ";",
-		"relative include":               "include mime.types;",
-		"glob include":                   "server { include " + tp.confD + "/*.conf; }",
-		"glob include without matches":   "server { include " + tp.confD + "/*.missing; }",
-		"readable certificate":           "server { ssl_certificate " + readable + "; }",
-		"certificate with variable":      "server { ssl_certificate /etc/$ssl_server_name.crt; }",
-		"inline certificate":             "server { ssl_certificate data:abc; }",
-		"log in log dir":                 "server { access_log " + filepath.Join(tp.logDir, "app.log") + " combined; }",
-		"log with variable in log dir":   "server { access_log " + tp.logDir + "/$host.log; }",
-		"log off":                        "server { access_log off; error_log /dev/null; }",
-		"log to syslog":                  "server { error_log syslog:server=unix:/dev/log; }",
-		"cache in cache dir":             "proxy_cache_path " + filepath.Join(tp.cacheDir, "app") + " levels=1:2 keys_zone=app:10m;",
-		"temp in cache dir":              "server { client_body_temp_path " + filepath.Join(tp.cacheDir, "body") + " 1 2; }",
-		"auth basic file":                "server { auth_basic_user_file /etc/shadow; }",
-		"root in serve dir":              "server { root " + tp.serveDir + "; }",
-		"alias in mount dir":             "server { location /static/ { alias " + tp.mountDir + "/; autoindex on; } }",
-		"root with host variable":        "server { root " + tp.mountDir + "/$host; }",
-		"alias with uri capture":         "server { location ~ ^/s/([a-z0-9_-]+)$ { alias " + tp.mountDir + "/$1; } }",
-		"alias with file name capture":   "server { location ~* ^/i/([a-z0-9_-]+\\.(?:png|jpg))$ { alias " + tp.mountDir + "/$1; } }",
-		"alias with two captures":        "server { location ~ ^/s/([a-z]+)/([0-9]+)$ { alias " + tp.mountDir + "/$1/$2; } }",
-		"store in mount dir":             "server { location / { proxy_store " + tp.mountDir + "/$uri; proxy_pass http://127.0.0.1:5000; } }",
-		"store on":                       "server { location / { proxy_store on; } }",
-		"rewrite with uri":               "server { rewrite ^/old/([a-z0-9_-]+)$ /new/$1 last; rewrite ^ /$uri break; }",
-		"redirect with any capture":      "server { rewrite ^/old(.*)$ /new$1 permanent; }",
-		"try files":                      "server { try_files $uri $uri/ /index.html =404; }",
-		"error page":                     "server { error_page 404 /404.html; error_page 500 =200 @fallback; }",
-		"proxy to loopback":              "upstream app { server 127.0.0.1:5000; } server { location / { proxy_pass http://app; } }",
-		"if capture from host":           "server { if ($host ~ ^([a-z0-9-]+)\\.example\\.com$) { set $x 1; } root " + tp.mountDir + "/$1; }",
-		"if regex without capture use":   "server { if ($http_user_agent ~* bot) { return 403; } }",
-		"map body":                       "map $host $x { default /etc/shadow; access_log /tmp/x; }",
-		"location with absolute uri arg": "server { location /etc/shadow { return 301 /etc/shadow; } }",
+		"include from conf root":          "include " + filepath.Join(tp.confRoot, "mime.types") + ";",
+		"relative include":                "include mime.types;",
+		"glob include":                    "server { include " + tp.confD + "/*.conf; }",
+		"glob include without matches":    "server { include " + tp.confD + "/*.missing; }",
+		"readable certificate":            "server { ssl_certificate " + readable + "; }",
+		"certificate with variable":       "server { ssl_certificate /etc/$ssl_server_name.crt; }",
+		"inline certificate":              "server { ssl_certificate data:abc; }",
+		"log in log dir":                  "server { access_log " + filepath.Join(tp.logDir, "app.log") + " combined; }",
+		"log with variable in log dir":    "server { access_log " + tp.logDir + "/$host.log; }",
+		"log off":                         "server { access_log off; error_log /dev/null; }",
+		"log to syslog":                   "server { error_log syslog:server=unix:/dev/log; }",
+		"cache in cache dir":              "proxy_cache_path " + filepath.Join(tp.cacheDir, "app") + " levels=1:2 keys_zone=app:10m;",
+		"temp in cache dir":               "server { client_body_temp_path " + filepath.Join(tp.cacheDir, "body") + " 1 2; }",
+		"auth basic file":                 "server { auth_basic_user_file /etc/shadow; }",
+		"root in serve dir":               "server { root " + tp.serveDir + "; }",
+		"alias in mount dir":              "server { location /static/ { alias " + tp.mountDir + "/; autoindex on; } }",
+		"root with host variable":         "server { root " + tp.mountDir + "/$host; }",
+		"alias with uri capture":          "server { location ~ ^/s/([a-z0-9_-]+)$ { alias " + tp.mountDir + "/$1; } }",
+		"alias with file name capture":    "server { location ~* ^/i/([a-z0-9_-]+\\.(?:png|jpg))$ { alias " + tp.mountDir + "/$1; } }",
+		"alias with two captures":         "server { location ~ ^/s/([a-z]+)/([0-9]+)$ { alias " + tp.mountDir + "/$1/$2; } }",
+		"store in mount dir":              "server { location / { proxy_store " + tp.mountDir + "/$uri; proxy_pass http://127.0.0.1:5000; } }",
+		"store on":                        "server { location / { proxy_store on; } }",
+		"rewrite with uri":                "server { rewrite ^/old/([a-z0-9_-]+)$ /new/$1 last; rewrite ^ /$uri break; }",
+		"redirect with any capture":       "server { rewrite ^/old(.*)$ /new$1 permanent; }",
+		"try files":                       "server { try_files $uri $uri/ /index.html =404; }",
+		"error page":                      "server { error_page 404 /404.html; error_page 500 =200 @fallback; }",
+		"proxy to loopback":               "upstream app { server 127.0.0.1:5000; } server { location / { proxy_pass http://app; } }",
+		"if capture from host":            "server { if ($host ~ ^([a-z0-9-]+)\\.example\\.com$) { set $x 1; } root " + tp.mountDir + "/$1; }",
+		"if regex without capture use":    "server { if ($http_user_agent ~* bot) { return 403; } }",
+		"map body":                        "map $host $x { default /etc/shadow; access_log /tmp/x; }",
+		"location with absolute uri arg":  "server { location /etc/shadow { return 301 /etc/shadow; } }",
+		"alias with matching slashes":     "server { location /static/ { alias " + tp.mountDir + "/static/; } }",
+		"alias of a file without slashes": "server { location /favicon.ico { alias " + tp.mountDir + "/favicon.ico; } }",
+		"exact location alias":            "server { location = /robots.txt { alias " + tp.mountDir + "/robots.txt; } }",
 	}
 
 	for name, config := range configs {
@@ -143,6 +147,7 @@ func TestCheckAppConfigAllowed(t *testing.T) {
 
 func TestCheckAppConfigRejected(t *testing.T) {
 	tp := newTestPolicy(t)
+	tp.policy.AllowVariablePaths = true
 	outsideConf := writeFile(t, filepath.Join(tp.outside, "evil.conf"), "add_header X 1;\n", 0644)
 	writeFile(t, filepath.Join(tp.confD, "nested.conf"), "access_log /etc/cron.d/x;\n", 0644)
 	if err := os.Symlink(outsideConf, filepath.Join(tp.confRoot, "link.conf")); err != nil {
@@ -223,6 +228,7 @@ func TestCheckAppConfigRejected(t *testing.T) {
 		"capture that can be dots":         "server { location ~ ^/s/([a-z.]+)$ { alias " + tp.mountDir + "/$1; } }",
 		"capture from host can be a dot":   "server { if ($host ~ ^(.+)$) { set $x 1; } root " + tp.mountDir + "/$1$1; }",
 		"whole match capture":              "server { location ~ ^/s/[a-z]+$ { alias " + tp.mountDir + "/$0; } }",
+		"whole match of a safe regex":      "server { location ~ [a-z]+$ { alias " + tp.mountDir + "/$0; } }",
 		"capture with no regex":            "server { location /s/ { alias " + tp.mountDir + "/$1; } }",
 		"capture also set unsafely":        "server { location ~ ^/a/([a-z]+)$ { alias " + tp.mountDir + "/$1; } location ~ ^/b/(.*)$ { return 200; } }",
 		"capture next to a literal dot":    "server { location ~ ^/s/([a-z]*)$ { alias " + tp.mountDir + "/.$1; } }",
@@ -230,6 +236,24 @@ func TestCheckAppConfigRejected(t *testing.T) {
 		"named capture":                    "server { location ~ ^/s/(?<p>[a-z]+)$ { alias " + tp.mountDir + "/$1; } }",
 		"try files with a slash capture":   "server { location ~ ^/(.*)$ { try_files /$1 =404; } }",
 		"rewrite with a slash capture":     "server { rewrite ^/old/(.*)$ /new/$1 last; }",
+		"dots next to uri in alias":        "server { location / { alias " + tp.mountDir + "/..$uri; } }",
+		"dots next to uri in rewrite":      "server { rewrite ^ /..$uri break; }",
+		"dots next to uri in try files":    "server { try_files /..$uri =404; }",
+		"dots next to host in root":        "server { root " + tp.mountDir + "/..$host; }",
+		"dots next to host in log":         "server { access_log " + tp.logDir + "/..$host; }",
+		"server name in root":              "server { server_name /..; root " + tp.mountDir + "/$server_name; }",
+		"map regex overwrites captures":    "map $arg_p $m { ~^(.*)$ 1; } server { location ~ ^/([a-z]+)$ { set $d $m; alias " + tp.mountDir + "/$1; } }",
+		"caseless map regex":               "map $arg_p $m { ~*^(.*)$ 1; } server { location ~ ^/([a-z]+)$ { set $d $m; alias " + tp.mountDir + "/$1; } }",
+		"negated if sets captures":         "server { if ($arg_p !~ \"^(.*)$\") { set $x 1; } location ~ ^/([a-z]+)$ { alias " + tp.mountDir + "/$1; } }",
+		"negated if on uri sets captures":  "server { if ($uri !~ ^/a/(.*)$) { set $x 1; } location ~ ^/([a-z]+)$ { alias " + tp.mountDir + "/$1; } }",
+		"word boundary inside a group":     "server { location ~ ^/a(\\b\\.\\.)/ { alias " + tp.mountDir + "/$1; } }",
+		"backreference past nine":          "server { location ~ ^/a(()()()()()()()()()(\\.)\\11)/ { alias " + tp.mountDir + "/$1; } }",
+		"brace quantifier with no minimum": "server { location ~ \"^/a(\\.{,2})/\" { alias " + tp.mountDir + "/$1; } }",
+		"spaced brace quantifier":          "server { location ~ \"^/a(\\.{ 2 })/\" { alias " + tp.mountDir + "/$1; } }",
+		"second server name regex":         "server { server_name ~^(ok)(ok)$ ~^x(\\.)y(\\.)z$; root " + tp.mountDir + "/$1$2/; }",
+		"alias slash with bare prefix":     "server { location /x { alias " + tp.mountDir + "/; } }",
+		"alias bare with slash prefix":     "server { location /x/ { alias " + tp.mountDir + "; } }",
+		"alias of serve dir without slash": "server { location /x { alias " + tp.mountDir + "; } }",
 		"include with a nul byte":          "server { include \"" + outsideConf + "\x00*\"; }",
 	}
 
@@ -328,5 +352,42 @@ func TestParseMountHostPaths(t *testing.T) {
 	paths, err = parseMountHostPaths("\n")
 	if err != nil || len(paths) != 0 {
 		t.Fatalf("expected no paths for empty output, got %v (%v)", paths, err)
+	}
+}
+
+func TestCheckAppConfigVariablePathsNeedTheProperty(t *testing.T) {
+	tp := newTestPolicy(t)
+
+	allowed := map[string]string{
+		"static root":        "server { root " + tp.serveDir + "; }",
+		"static error page":  "server { error_page 404 /404.html; location = /404.html { root " + tp.serveDir + "; internal; } }",
+		"static try files":   "server { try_files /index.html =404; }",
+		"static alias":       "server { location /static/ { alias " + tp.mountDir + "/static/; } }",
+		"log with host":      "server { access_log " + tp.logDir + "/$host.log; }",
+		"redirect with uri":  "server { rewrite ^/old(.*)$ /new$1 permanent; return 301 https://$host$request_uri; }",
+		"proxy with request": "server { location / { proxy_pass http://127.0.0.1:5000$request_uri; } }",
+	}
+	for name, config := range allowed {
+		t.Run("allowed "+name, func(t *testing.T) {
+			if err := tp.checkConfig(t, config); err != nil {
+				t.Fatalf("expected config to pass without allow-variable-paths, got: %v", err)
+			}
+		})
+	}
+
+	rejected := map[string]string{
+		"root with host":           "server { root " + tp.mountDir + "/$host; }",
+		"try files with uri":       "server { try_files $uri $uri/ /index.html; }",
+		"alias with safe capture":  "server { location ~ ^/s/([a-z]+)$ { alias " + tp.mountDir + "/$1; } }",
+		"rewrite with uri":         "server { rewrite ^ /x$uri break; }",
+		"error page with variable": "server { error_page 404 /$host.html; }",
+	}
+	for name, config := range rejected {
+		t.Run("rejected "+name, func(t *testing.T) {
+			err := tp.checkConfig(t, config)
+			if err == nil || !strings.Contains(err.Error(), "allow-variable-paths") {
+				t.Fatalf("expected config to be rejected for needing allow-variable-paths, got: %v", err)
+			}
+		})
 	}
 }

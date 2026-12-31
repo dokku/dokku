@@ -35,8 +35,14 @@ type appConfigPolicy struct {
 	// AllowScripting allows directives that run Lua or njs code in nginx worker processes
 	AllowScripting bool
 
+	// AllowVariablePaths allows variables and regex captures in file paths and uri targets
+	AllowVariablePaths bool
+
 	// captures records which numbered regex captures the config may use in file paths and uris
 	captures common.NginxCaptures
+
+	// location is the innermost location block being checked, if any
+	location *nginxconfig.Statement
 }
 
 // specialLogTargets are log targets that do not refer to a file in the nginx log directory
@@ -69,6 +75,8 @@ func CheckAppConfig(appName string, configPath string) error {
 		CacheDirs:      cacheDirs,
 		ServeDirs:      serveDirs,
 		AllowScripting: ComputedAllowScripting(appName) == "true",
+
+		AllowVariablePaths: ComputedAllowVariablePaths(appName) == "true",
 	}
 
 	return policy.check(configPath)
@@ -145,7 +153,11 @@ func (p appConfigPolicy) checkDirectives(configPath string, statements []*nginxc
 			return fmt.Errorf("%s:%d: %w", configPath, statement.Line, err)
 		}
 
-		if err := p.checkDirectives(configPath, statement.Block, statement.Name(), seen, depth); err != nil {
+		child := p
+		if statement.Name() == "location" {
+			child.location = statement
+		}
+		if err := child.checkDirectives(configPath, statement.Block, statement.Name(), seen, depth); err != nil {
 			return err
 		}
 	}
@@ -186,7 +198,7 @@ func (p appConfigPolicy) checkDirective(statement *nginxconfig.Statement, parent
 	}
 
 	for _, arg := range common.NginxUriArgs(name, args) {
-		if err := common.CheckNginxUriVariables(name, arg, p.captures); err != nil {
+		if err := common.CheckNginxUriVariables(name, arg, p.pathRules()); err != nil {
 			return err
 		}
 	}
@@ -291,7 +303,7 @@ func (p appConfigPolicy) checkLogPath(name string, value string) error {
 		if !isWithinAny(resolvePath(dir), []string{p.LogDir}, false) {
 			return fmt.Errorf("%s path %s is not in an allowed directory", name, value)
 		}
-		return common.CheckNginxUriVariables(name, value, p.captures)
+		return common.CheckNginxUriVariables(name, value, common.NginxPathRules{AllowVariables: true, Captures: p.captures})
 	}
 
 	if !isWithinAny(resolvePath(value), []string{p.LogDir}, true) {
@@ -324,8 +336,14 @@ func (p appConfigPolicy) checkServePath(name string, value string) error {
 		return fmt.Errorf("%s path %s is not in an allowed directory", name, value)
 	}
 
-	if err := common.CheckNginxUriVariables(name, value, p.captures); err != nil {
+	if err := common.CheckNginxUriVariables(name, value, p.pathRules()); err != nil {
 		return err
+	}
+
+	if name == "alias" {
+		if err := p.checkAliasPrefix(value); err != nil {
+			return err
+		}
 	}
 
 	static := value
@@ -343,10 +361,48 @@ func (p appConfigPolicy) checkServePath(name string, value string) error {
 	return nil
 }
 
+// pathRules returns the rules for variables in file paths and uri targets
+func (p appConfigPolicy) pathRules() common.NginxPathRules {
+	return common.NginxPathRules{AllowVariables: p.AllowVariablePaths, Captures: p.captures}
+}
+
+// checkAliasPrefix checks that an alias in a prefix location ends in a slash exactly when the location prefix does.
+// nginx replaces the prefix with the alias, so /x with an alias of /dir/ maps /x../file to /dir/../file, and /x/
+// with an alias of /dir maps /x/../ to a sibling of /dir.
+func (p appConfigPolicy) checkAliasPrefix(value string) error {
+	if p.location == nil {
+		return nil
+	}
+
+	args := p.location.Args()
+	prefix := ""
+	switch {
+	case len(args) == 1 && !strings.HasPrefix(args[0], "~") && !strings.HasPrefix(args[0], "=") && !strings.HasPrefix(args[0], "@"):
+		prefix = args[0]
+	case len(args) == 2 && args[0] == "^~":
+		prefix = args[1]
+	default:
+		return nil
+	}
+
+	if strings.HasSuffix(prefix, "/") != strings.HasSuffix(value, "/") {
+		return fmt.Errorf("alias %s must end in a slash exactly when its location prefix %s does", value, prefix)
+	}
+
+	if !strings.HasSuffix(value, "/") && !isWithinAny(resolvePath(filepath.Dir(value)), p.ServeDirs, false) {
+		return fmt.Errorf("alias %s without a trailing slash must be inside an allowed directory, since its location prefix also matches longer names", value)
+	}
+
+	return nil
+}
+
 // collectCaptures records the regex captures every directive outside a value block sets, and whether an if condition captures from a variable that may hold parent path segments
 func collectCaptures(statements []*nginxconfig.Statement, parent string) common.NginxCaptures {
 	captures := common.NginxCaptures{}
 	for _, statement := range statements {
+		if parent == "map" {
+			captures.AddMapEntry(statement.Name())
+		}
 		if nginxconfig.IsValueBlock(parent) {
 			continue
 		}
