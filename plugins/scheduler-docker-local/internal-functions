@@ -292,6 +292,24 @@ fn-scheduler-docker-local-image-is-app-latest() {
   [[ -n "$LATEST_IMAGE_ID" ]] && [[ "$LATEST_IMAGE_ID" == "$IMAGE_ID" ]]
 }
 
+fn-scheduler-docker-local-kill-new() {
+  declare desc="stops a newly started app container, whether or not it can be recorded as failed, and ends the calling process. Signals are ignored so that neither a second one nor a disconnected client prevents the stop"
+  declare APP="$1" CID="$2" PROC_TYPE="$3" CONTAINER_INDEX="$4"
+
+  trap "" HUP INT PIPE TERM
+  trap - EXIT
+
+  plugn trigger scheduler-register-retired "$APP" "$CID" "$DOKKU_WAIT_TO_RETIRE" || dokku_log_warn "Unable to schedule the removal of the new container ($PROC_TYPE.$CONTAINER_INDEX)" || true
+  mkdir -p "${DOKKU_LIB_ROOT}/data/scheduler-docker-local/$APP" || true
+  echo "${CID} ${PROC_TYPE}.${CONTAINER_INDEX}" >>"${DOKKU_LIB_ROOT}/data/scheduler-docker-local/$APP/failed-containers" || true
+  "$DOCKER_BIN" container inspect "$CID" &>/dev/null && {
+    # Disable the container restart policy
+    "$DOCKER_BIN" container update --restart=no "$CID" &>/dev/null || true
+    "$DOCKER_BIN" container stop "$CID" >/dev/null && "$DOCKER_BIN" container kill "$CID" &>/dev/null || true
+  }
+  exit 1
+}
+
 fn-scheduler-docker-local-match-container-id() {
   declare desc="prints the only container id of an app that starts with the given id"
   declare APP="$1" CONTAINER_ID="$2"

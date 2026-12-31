@@ -1621,6 +1621,7 @@ set -eo pipefail; [[ $DOKKU_TRACE ]] && set -x
 - Description: Write the port for a given app index
 - Invoked by: `internally triggered by a deploy`
 - Arguments: `$APP $PROC_TYPE $CONTAINER_INDEX $PORT`
+    - The `$PORT` argument is empty when a `web` process has only udp port mappings.
 - Example:
 
 ```shell

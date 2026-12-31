@@ -37,6 +37,31 @@ fn-checks-computed-wait-to-retire() {
   echo "$value"
 }
 
+fn-checks-container-port() {
+  declare desc="prints the port recorded for a container, or the port a deploy would use if none was recorded"
+  declare APP="$1" PROC_TYPE="$2" CONTAINER_INDEX="$3"
+  local PORT_FILE="$DOKKU_ROOT/$APP/PORT.$PROC_TYPE.$CONTAINER_INDEX"
+  local port_map scheme container_port
+
+  if [[ -f "$PORT_FILE" ]]; then
+    cat "$PORT_FILE"
+    return
+  fi
+
+  if [[ "$PROC_TYPE" != "web" ]]; then
+    return
+  fi
+
+  while read -r port_map; do
+    scheme="$(cut -d':' -f1 <<<"$port_map")"
+    container_port="$(cut -d':' -f3 <<<"$port_map")"
+    if [[ "$scheme" != "udp" ]] && [[ -n "$container_port" ]]; then
+      echo "$container_port"
+      return
+    fi
+  done < <(plugn trigger ports-get "$APP")
+}
+
 fn-checks-global-wait-to-retire() {
   declare APP="$1"
 

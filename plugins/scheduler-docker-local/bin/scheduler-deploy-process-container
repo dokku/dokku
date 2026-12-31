@@ -80,24 +80,8 @@ main() {
   plugn trigger post-container-create "app" "$cid" "$APP" "deploy" "$PROC_TYPE"
   "$DOCKER_BIN" container start "$cid" >/dev/null || true
 
-  kill_new() {
-    declare desc="wrapper function to kill newly started app container"
-    declare APP="$1" CID="$2" PROC_TYPE="$3" CONTAINER_INDEX="$4"
-
-    plugn trigger scheduler-register-retired "$APP" "$CID" "$DOKKU_WAIT_TO_RETIRE"
-    mkdir -p "${DOKKU_LIB_ROOT}/data/scheduler-docker-local/$APP"
-    echo "${CID} ${PROC_TYPE}.${CONTAINER_INDEX}" >>"${DOKKU_LIB_ROOT}/data/scheduler-docker-local/$APP/failed-containers"
-    "$DOCKER_BIN" container inspect "$CID" &>/dev/null && {
-      # Disable the container restart policy
-      "$DOCKER_BIN" container update --restart=no "$CID" &>/dev/null || true
-      "$DOCKER_BIN" container stop "$CID" >/dev/null && "$DOCKER_BIN" container kill "$CID" &>/dev/null
-    }
-    trap - INT TERM EXIT
-    kill -9 $$
-  }
-
   # run checks first, then post-deploy hooks, which switches proxy traffic
-  trap "$(fn-scheduler-docker-local-quote-command kill_new "$APP" "$cid" "$PROC_TYPE" "$CONTAINER_INDEX")" INT TERM EXIT
+  trap "$(fn-scheduler-docker-local-quote-command fn-scheduler-docker-local-kill-new "$APP" "$cid" "$PROC_TYPE" "$CONTAINER_INDEX")" INT TERM EXIT
   ipaddr="$(fn-scheduler-docker-local-settled-ipaddr "$APP" "$PROC_TYPE" "$cid")"
   if [[ -z "$ipaddr" ]] && fn-scheduler-docker-local-ipaddr-required "$APP" "$PROC_TYPE" && fn-scheduler-docker-local-container-is-stable "$cid"; then
     fn-scheduler-docker-local-fail-missing-ipaddr "$APP" "$PROC_TYPE" "$CONTAINER_INDEX" "$cid"
@@ -130,7 +114,9 @@ main() {
     dokku_log_warn "Unable to determine ip address for new container, removing recorded ip address ($PROC_TYPE.$CONTAINER_INDEX)"
     rm -f "$DOKKU_ROOT/$APP/IP.$PROC_TYPE.$CONTAINER_INDEX"
   fi
-  [[ -n "$DOKKU_PORT" ]] && plugn trigger network-write-port "$APP" "$PROC_TYPE" "$CONTAINER_INDEX" "$DOKKU_PORT"
+  if [[ "$PROC_TYPE" == "web" ]]; then
+    plugn trigger network-write-port "$APP" "$PROC_TYPE" "$CONTAINER_INDEX" "$DOKKU_PORT"
+  fi
 
   # cleanup pre-migration files
   rm -f "$DOKKU_ROOT/$APP/CONTAINER" "$DOKKU_ROOT/$APP/IP" "$DOKKU_ROOT/$APP/PORT"

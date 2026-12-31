@@ -444,7 +444,7 @@ teardown() {
   echo "status: $status"
   assert_success
 
-  run deploy_app
+  run deploy_app python "dokku@$DOKKU_DOMAIN:$TEST_APP" fixed_port_callback
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -453,6 +453,8 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
+  assert_output_contains "All checks successful (web.1)"
+  assert_output_contains "All checks successful (worker.1)"
 
   run /bin/bash -c "dokku checks:run $TEST_APP web"
   echo "output: $output"
@@ -478,6 +480,120 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_failure
+
+  # a web process with only udp port mappings
+  run /bin/bash -c "dokku ports:set $TEST_APP udp:53:53"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  rm -f "$DOKKU_ROOT/$TEST_APP/PORT.web.1"
+  run /bin/bash -c "dokku checks:run $TEST_APP web.1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output_contains "All checks successful (web.1)"
+
+  # a failure is only reported
+  local container_state
+  container_state="$(web_container_state)"
+  echo '{"healthchecks": {"web": [{"name": "failing check", "type": "startup", "command": ["false"], "attempts": 1}]}}' >"$DOKKU_LIB_ROOT/data/app-json/$TEST_APP/app.json"
+  run /bin/bash -c "dokku checks:run $TEST_APP web.1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "failed checks (web.1)"
+
+  run web_container_state
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "$container_state"
+  assert_output_contains "true"
+
+  # the port of an earlier deploy is not kept
+  echo 7000 >"$DOKKU_ROOT/$TEST_APP/PORT.web.1"
+  chown dokku:dokku "$DOKKU_ROOT/$TEST_APP/PORT.web.1"
+  run /bin/bash -c "dokku ps:rebuild $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "stat -c '%s' $DOKKU_ROOT/$TEST_APP/PORT.web.1"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "0"
+
+  # a deploy still stops a new container that fails its checks
+  container_state="$(web_container_state)"
+  run /bin/bash -c "dokku app-json:set $TEST_APP appjson-path app-failing-check.json"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku ps:rebuild $TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "failed checks (web.1)" -1
+
+  run /bin/bash -c "docker container ls --all --filter name=$TEST_APP.web.1.upcoming --format '{{.State}}' | sort -u"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "exited"
+
+  run web_container_state
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "$container_state"
+}
+
+@test "(checks:run) uses the port the container was deployed with" {
+  run /bin/bash -c "dokku ports:set $TEST_APP http:80:5000 http:81:6000"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run checks_container_port web 1
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "5000"
+
+  run checks_container_port worker 1
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output ""
+
+  echo 7000 >"$DOKKU_ROOT/$TEST_APP/PORT.web.1"
+  run checks_container_port web 1
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "7000"
+
+  : >"$DOKKU_ROOT/$TEST_APP/PORT.web.1"
+  run checks_container_port web 1
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output ""
+
+  rm -f "$DOKKU_ROOT/$TEST_APP/PORT.web.1"
+  run /bin/bash -c "dokku ports:set $TEST_APP udp:53:53"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run checks_container_port web 1
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output ""
 }
 
 @test "(checks) checks:disable -> app start with missing containers" {
@@ -700,4 +816,23 @@ on_failure_command_callback() {
   }
 }
 EOF
+}
+
+fixed_port_callback() {
+  local APP="$1"
+  local APP_REPO_DIR="$2"
+
+  sed -i 's/^web: /web: env PORT=5000 /' "$APP_REPO_DIR/Procfile"
+}
+
+checks_container_port() {
+  declare desc="prints the port checks:run uses for a container of the test app"
+  declare PROC_TYPE="$1" CONTAINER_INDEX="$2"
+
+  sudo -u dokku env $(dokku_env) /bin/bash -c 'source "$PLUGIN_AVAILABLE_PATH/checks/internal-functions"; fn-checks-container-port "$@"' _ "$TEST_APP" "$PROC_TYPE" "$CONTAINER_INDEX"
+}
+
+web_container_state() {
+  declare desc="prints the id, state and restart policy of the first web container of the test app"
+  docker container inspect --format '{{.Id}} {{.State.Running}} {{.HostConfig.RestartPolicy.Name}}' "$(<"$DOKKU_ROOT/$TEST_APP/CONTAINER.web.1")"
 }
