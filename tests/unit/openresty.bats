@@ -1340,9 +1340,9 @@ setup_openresty_readiness_healthcheck_headers() {
   assert_success
 }
 
-@test "(openresty:show-config) keeps special characters in a value" {
+@test "(openresty:show-config) keeps special characters but not trailing spaces in a value" {
   local value=$'INFO "a" \\ # b: c\n    hostname: example'
-  dokku openresty:set --global letsencrypt-email "$value"
+  dokku openresty:set --global letsencrypt-email "$value "
   dokku openresty:show-config >"$BATS_TEST_TMPDIR/compose.yml"
   dokku openresty:set --global letsencrypt-email
 

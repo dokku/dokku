@@ -15,6 +15,7 @@ teardown() {
   if [[ -n "${RESTORE_PUBLISH_ADDRESSES+x}" ]]; then
     dokku caddy:set --global publish-addresses "$RESTORE_PUBLISH_ADDRESSES" >/dev/null || true
   fi
+  dokku caddy:set --global log-level >/dev/null || true
   global_teardown
   destroy_app
   dokku caddy:stop
@@ -858,9 +859,9 @@ setup_caddy_readiness_healthcheck_headers() {
   assert_output "127.0.0.1:80"
 }
 
-@test "(caddy:show-config) keeps special characters in a value" {
+@test "(caddy:show-config) keeps special characters but not trailing spaces in a value" {
   local value=$'INFO "a" \\ # b: c\n    hostname: example'
-  dokku caddy:set --global log-level "$value"
+  dokku caddy:set --global log-level "$value "
   dokku caddy:show-config >"$BATS_TEST_TMPDIR/compose.yml"
   dokku caddy:set --global log-level
 

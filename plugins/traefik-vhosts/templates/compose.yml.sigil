@@ -10,23 +10,23 @@ services:
       - --entrypoints.https.address=:443
       {{ end }}
       {{ if and ($.TRAEFIK_API_ENTRY_POINT) ($.TRAEFIK_API_ENTRY_POINT_ADDRESS) }}
-      - {{ printf "--entrypoints.%s.address=%s" $.TRAEFIK_API_ENTRY_POINT $.TRAEFIK_API_ENTRY_POINT_ADDRESS | printf "%q" }}
+      - {{ printf "--entrypoints.%s.address=%s" $.TRAEFIK_API_ENTRY_POINT $.TRAEFIK_API_ENTRY_POINT_ADDRESS | trim | printf "%q" }}
       {{ end }}
       - --providers.docker
       - --providers.docker.exposedByDefault=false
-      - {{ printf "--api=%s" $.TRAEFIK_API_ENABLED | printf "%q" }}
-      - {{ printf "--api.dashboard=%s" $.TRAEFIK_DASHBOARD_ENABLED | printf "%q" }}
+      - {{ printf "--api=%s" $.TRAEFIK_API_ENABLED | trim | printf "%q" }}
+      - {{ printf "--api.dashboard=%s" $.TRAEFIK_DASHBOARD_ENABLED | trim | printf "%q" }}
 
-      - {{ printf "--log.level=%s" $.TRAEFIK_LOG_LEVEL | printf "%q" }}
+      - {{ printf "--log.level=%s" $.TRAEFIK_LOG_LEVEL | trim | printf "%q" }}
       - --log.format=json
 
       {{ if $.TRAEFIK_LETSENCRYPT_EMAIL }}
-      - {{ printf "--certificatesresolvers.leresolver.acme.caserver=%s" $.TRAEFIK_LETSENCRYPT_SERVER | printf "%q" }}
-      - {{ printf "--certificatesresolvers.leresolver.acme.email=%s" $.TRAEFIK_LETSENCRYPT_EMAIL | printf "%q" }}
+      - {{ printf "--certificatesresolvers.leresolver.acme.caserver=%s" $.TRAEFIK_LETSENCRYPT_SERVER | trim | printf "%q" }}
+      - {{ printf "--certificatesresolvers.leresolver.acme.email=%s" $.TRAEFIK_LETSENCRYPT_EMAIL | trim | printf "%q" }}
       - --certificatesresolvers.leresolver.acme.storage=/data/acme.json
       {{ if and (eq $.TRAEFIK_CHALLENGE_MODE "dns") ($.TRAEFIK_DNS_PROVIDER) }}
       - --certificatesresolvers.leresolver.acme.dnschallenge=true
-      - {{ printf "--certificatesresolvers.leresolver.acme.dnschallenge.provider=%s" $.TRAEFIK_DNS_PROVIDER | printf "%q" }}
+      - {{ printf "--certificatesresolvers.leresolver.acme.dnschallenge.provider=%s" $.TRAEFIK_DNS_PROVIDER | trim | printf "%q" }}
       {{ else }}
       - --certificatesresolvers.leresolver.acme.tlschallenge=true
       {{ end }}
@@ -39,7 +39,7 @@ services:
       {{ $env_key := index $env_parts 0 }}
       {{ $env_value := index $env_parts 1 }}
       {{ if $env_key }}
-      - {{ printf "%s=%s" ($env_key | replace "dns-provider-" "" | upper) $env_value | printf "%q" }}
+      - {{ printf "%s=%s" ($env_key | replace "dns-provider-" "" | upper) $env_value | trim | printf "%q" }}
       {{ end }}
       {{ end }}
     {{ end }}

@@ -5,11 +5,11 @@ services:
 
     environment:
       - CADDY_INGRESS_NETWORKS=bridge
-      - {{ printf "CADDY_DOCKER_POLLING_INTERVAL=%s" $.CADDY_POLLING_INTERVAL | printf "%q" }}
+      - {{ printf "CADDY_DOCKER_POLLING_INTERVAL=%s" $.CADDY_POLLING_INTERVAL | trim | printf "%q" }}
 
     labels: # Global options
       - caddy.log.format=json
-      - {{ printf "caddy.log.level=%s" $.CADDY_LOG_LEVEL | printf "%q" }}
+      - {{ printf "caddy.log.level=%s" $.CADDY_LOG_LEVEL | trim | printf "%q" }}
       {{ if $.CADDY_LETSENCRYPT_EMAIL }}
       - {{ printf "caddy.email=%s" $.CADDY_LETSENCRYPT_EMAIL | printf "%q" }}
       - {{ printf "caddy.acme_ca=%s" $.CADDY_LETSENCRYPT_SERVER | printf "%q" }}

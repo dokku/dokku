@@ -6,13 +6,13 @@ services:
     environment:
       - EASYHAPROXY_DISCOVER=docker
       - EASYHAPROXY_LABEL_PREFIX=haproxy
-      - {{ printf "EASYHAPROXY_LOG_LEVEL=%s" $.HAPROXY_LOG_LEVEL | printf "%q" }}
-      - {{ printf "EASYHAPROXY_REFRESH_CONF=%s" $.HAPROXY_REFRESH_CONF | printf "%q" }}
-      - {{ printf "CERTBOT_LOG_LEVEL=%s" $.HAPROXY_LOG_LEVEL | printf "%q" }}
-      - {{ printf "HAPROXY_LOG_LEVEL=%s" $.HAPROXY_LOG_LEVEL | printf "%q" }}
+      - {{ printf "EASYHAPROXY_LOG_LEVEL=%s" $.HAPROXY_LOG_LEVEL | trim | printf "%q" }}
+      - {{ printf "EASYHAPROXY_REFRESH_CONF=%s" $.HAPROXY_REFRESH_CONF | trim | printf "%q" }}
+      - {{ printf "CERTBOT_LOG_LEVEL=%s" $.HAPROXY_LOG_LEVEL | trim | printf "%q" }}
+      - {{ printf "HAPROXY_LOG_LEVEL=%s" $.HAPROXY_LOG_LEVEL | trim | printf "%q" }}
       {{ if $.HAPROXY_LETSENCRYPT_EMAIL }}
-      - {{ printf "EASYHAPROXY_CERTBOT_EMAIL=%s" $.HAPROXY_LETSENCRYPT_EMAIL | printf "%q" }}
-      - {{ printf "EASYHAPROXY_CERTBOT_SERVER=%s" $.HAPROXY_LETSENCRYPT_SERVER | printf "%q" }}
+      - {{ printf "EASYHAPROXY_CERTBOT_EMAIL=%s" $.HAPROXY_LETSENCRYPT_EMAIL | trim | printf "%q" }}
+      - {{ printf "EASYHAPROXY_CERTBOT_SERVER=%s" $.HAPROXY_LETSENCRYPT_SERVER | trim | printf "%q" }}
       {{ end }}
       - HAPROXY_STATS_ENABLE=false
 

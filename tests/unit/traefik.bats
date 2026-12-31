@@ -22,6 +22,7 @@ teardown() {
   if [[ -n "${RESTORE_PUBLISH_ADDRESSES+x}" ]]; then
     dokku traefik:set --global publish-addresses "$RESTORE_PUBLISH_ADDRESSES" >/dev/null || true
   fi
+  dokku traefik:set --global log-level >/dev/null || true
   global_teardown
   destroy_app
   dokku traefik:stop
@@ -1140,9 +1141,9 @@ setup_traefik_healthcheck_invalid_scheme() {
   assert_output "1"
 }
 
-@test "(traefik:show-config) keeps special characters in a value" {
+@test "(traefik:show-config) keeps special characters but not trailing spaces in a value" {
   local value=$'INFO "a" \\ # b: c\n    hostname: example'
-  dokku traefik:set --global log-level "$value"
+  dokku traefik:set --global log-level "$value "
   dokku traefik:show-config >"$BATS_TEST_TMPDIR/compose.yml"
   dokku traefik:set --global log-level
 

@@ -16,6 +16,7 @@ teardown() {
   if [[ -n "${RESTORE_PUBLISH_ADDRESSES+x}" ]]; then
     dokku haproxy:set --global publish-addresses "$RESTORE_PUBLISH_ADDRESSES" >/dev/null || true
   fi
+  dokku haproxy:set --global log-level >/dev/null || true
   global_teardown
   destroy_app
   dokku haproxy:stop
@@ -486,9 +487,9 @@ teardown() {
   assert_output "1"
 }
 
-@test "(haproxy:show-config) keeps special characters in a value" {
+@test "(haproxy:show-config) keeps special characters but not trailing spaces in a value" {
   local value=$'INFO "a" \\ # b: c\n    hostname: example'
-  dokku haproxy:set --global log-level "$value"
+  dokku haproxy:set --global log-level "$value "
   dokku haproxy:show-config >"$BATS_TEST_TMPDIR/compose.yml"
   dokku haproxy:set --global log-level
 
