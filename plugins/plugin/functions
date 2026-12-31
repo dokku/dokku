@@ -61,10 +61,10 @@ download_and_enable_plugin() {
   local PLUGIN_NAME=${CUSTOM_NAME:-$(plugin_name "$PLUGIN_GIT_URL")}
   dokku_log_info1_quiet "Cloning plugin repo $PLUGIN_GIT_URL to $PLUGIN_AVAILABLE_PATH/$PLUGIN_NAME"
   download_plugin "$PLUGIN_GIT_URL" "$PLUGIN_NAME"
-  enable_plugin "$PLUGIN_NAME"
   if [[ -n "$PLUGIN_COMMITTISH" ]]; then
     update_plugin "$PLUGIN_NAME" "$PLUGIN_COMMITTISH"
   fi
+  enable_plugin "$PLUGIN_NAME"
   if [[ "$SKIP_INSTALL_TRIGGER" == "false" ]]; then
     plugn trigger install
   fi

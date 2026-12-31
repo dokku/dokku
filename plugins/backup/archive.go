@@ -112,12 +112,12 @@ func TarGzExtract(srcPath string, destDir string) error {
 
 		entryName := filepath.FromSlash(header.Name)
 		if !filepath.IsLocal(entryName) {
-			return fmt.Errorf("refusing to extract entry outside backup directory: %s", header.Name)
+			return fmt.Errorf("refusing to extract entry outside backup directory: %+q", header.Name)
 		}
 
 		target := filepath.Join(cleanDest, entryName)
 		if !isWithin(cleanDest, target) {
-			return fmt.Errorf("refusing to extract entry outside backup directory: %s", header.Name)
+			return fmt.Errorf("refusing to extract entry outside backup directory: %+q", header.Name)
 		}
 
 		switch header.Typeflag {

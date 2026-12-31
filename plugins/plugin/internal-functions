@@ -104,32 +104,54 @@ fn-plugin-git-source() {
   printf '%s\t%s' "$url" "$committish"
 }
 
-fn-plugin-is-safe-source() {
-  declare desc="checks that a recorded git remote or committish is not an option and has no control characters"
+fn-plugin-is-safe-name() {
+  declare desc="checks that a plugin name recorded in a backup is a single path component that is not an option"
   declare VALUE="$1"
+  local LC_ALL=C
 
-  [[ "$VALUE" != -* ]] && [[ ! "$VALUE" =~ [[:cntrl:]] ]]
+  [[ "$VALUE" =~ ^[0-9a-zA-Z_][0-9a-zA-Z_.-]*$ ]]
+}
+
+fn-plugin-is-safe-source() {
+  declare desc="checks that a recorded git remote or committish is not an option and only has printable ASCII characters"
+  declare VALUE="$1"
+  local LC_ALL=C
+
+  [[ "$VALUE" != -* ]] && [[ ! "$VALUE" =~ [^[:graph:]] ]]
 }
 
 fn-plugin-backup-pending() {
   declare desc="outputs the name, remote and committish of each plugin recorded in a backup that can be installed"
   declare SCOPE_DIR="$1"
   local SRC="$SCOPE_DIR/data/plugin/plugins.txt"
-  local name url committish plugin_dir recorded_source
+  local line name rest url committish plugin_dir recorded_source
+  local -A seen
 
   [[ -s "$SRC" ]] || return 0
 
-  while IFS=$'\t' read -r name url committish; do
-    [[ -z "$name" ]] && continue
-    if ! fn-is-valid-plugin "$name"; then
-      dokku_log_warn "Skipping a plugin with an invalid name recorded in the backup"
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ -z "$line" ]] && continue
+    rest="$line"$'\t\t'
+    name="${rest%%$'\t'*}"
+    rest="${rest#*$'\t'}"
+    url="${rest%%$'\t'*}"
+    rest="${rest#*$'\t'}"
+    committish="${rest%%$'\t'*}"
+
+    if ! fn-plugin-is-safe-name "$name"; then
+      dokku_log_warn "Skipping a plugin with an invalid name recorded in the backup: $(LC_ALL=C printf '%q' "$name")"
       continue
     fi
+    if [[ -n "${seen[$name]}" ]]; then
+      dokku_log_warn "Plugin $name is recorded more than once in the backup, only using the first entry"
+      continue
+    fi
+    seen["$name"]=1
 
     recorded_source=""
     [[ -n "$url" ]] && recorded_source="$url"$'\t'"$committish"
     plugin_dir="$PLUGIN_AVAILABLE_PATH/$name"
-    if [[ -e "$plugin_dir" ]]; then
+    if [[ -e "$plugin_dir" ]] || [[ -L "$plugin_dir" ]]; then
       if [[ "$(fn-plugin-git-source "$(readlink -f "$plugin_dir")")" != "$recorded_source" ]]; then
         dokku_log_warn "Plugin $name is already installed from a different source than the backup records, leaving it unchanged"
       fi
@@ -146,4 +168,19 @@ fn-plugin-backup-pending() {
     fi
     printf '%s\t%s\t%s\n' "$name" "$url" "$committish"
   done <"$SRC"
+}
+
+fn-plugin-backup-install() {
+  declare desc="installs a plugin recorded in a backup, and only enables it once its source matches the recorded one"
+  declare NAME="$1" URL="$2" COMMITTISH="$3"
+
+  plugn install "$URL" "$NAME" || return 1
+  if [[ -n "$COMMITTISH" ]]; then
+    plugn update "$NAME" "$COMMITTISH" || return 1
+    if [[ "$(fn-plugin-git-source "$PLUGIN_AVAILABLE_PATH/$NAME")" != "$URL"$'\t'"$COMMITTISH" ]]; then
+      dokku_log_warn "Plugin $NAME could not be checked out at $COMMITTISH"
+      return 1
+    fi
+  fi
+  plugn enable "$NAME"
 }

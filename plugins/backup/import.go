@@ -2,13 +2,18 @@ package backup
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/dokku/dokku/plugins/common"
 	"github.com/mattn/go-isatty"
@@ -51,7 +56,7 @@ func CommandImport(backupFile string, appNames []string, serviceSpecs []string, 
 		return err
 	}
 	if manifest.DokkuVersion != "" && manifest.DokkuVersion != dokkuVersion() {
-		common.LogWarn(fmt.Sprintf("backup was created with dokku %s; restoring onto %s", manifest.DokkuVersion, dokkuVersion()))
+		common.LogWarn(fmt.Sprintf("backup was created with dokku %+q; restoring onto %s", manifest.DokkuVersion, dokkuVersion()))
 	}
 
 	explicitApp := len(appNames) > 0
@@ -70,13 +75,13 @@ func CommandImport(backupFile string, appNames []string, serviceSpecs []string, 
 		}
 	}
 
-	var plugins []recordedPlugin
-	if installPlugins {
-		plugins, err = pendingPlugins(workDir)
-		if err != nil {
-			return fmt.Errorf("unable to list the plugins recorded in the backup: %w", err)
-		}
-		logPendingPlugins(plugins)
+	plugins, err := pendingPlugins(workDir)
+	if err != nil {
+		return fmt.Errorf("unable to list the plugins recorded in the backup: %w", err)
+	}
+	logPendingPlugins(plugins, installPlugins)
+	if !installPlugins {
+		plugins = nil
 	}
 
 	conflicts := preflightConflicts(workDir, apps, services, force)
@@ -87,20 +92,19 @@ func CommandImport(backupFile string, appNames []string, serviceSpecs []string, 
 		if err := confirmImport(conflicts, plugins, backupFile); err != nil {
 			return err
 		}
-		force = true
 	}
+	consent := newOverwriteConsent(force, conflicts)
 
 	var failures []string
-
-	if installPlugins {
-		os.Setenv("DOKKU_BACKUP_INSTALL_PLUGINS", "1")
-	}
 
 	// Install third-party plugins first, before any other restore step, so
 	// that datastore and other plugins exist before their state is restored.
 	if len(plugins) > 0 {
 		common.LogStderr("Reinstalling plugins recorded in the backup")
 		if err := dispatchTrigger("backup-plugins-install", globalScopeDir(workDir)); err != nil {
+			if errors.Is(err, context.Canceled) {
+				return errInterrupted
+			}
 			common.LogWarn(fmt.Sprintf("plugin reinstall failed: %v", err))
 			failures = append(failures, "plugins")
 		}
@@ -111,19 +115,28 @@ func CommandImport(backupFile string, appNames []string, serviceSpecs []string, 
 	}
 
 	if err := dispatchTrigger("backup-global-import", globalScopeDir(workDir)); err != nil {
+		if errors.Is(err, context.Canceled) {
+			return errInterrupted
+		}
 		common.LogWarn(fmt.Sprintf("global import failed: %v", err))
 		failures = append(failures, "global")
 	}
 
 	for _, ref := range services {
-		if err := importService(workDir, ref, force); err != nil {
+		if err := importService(workDir, ref, consent.allows(ref.String())); err != nil {
+			if errors.Is(err, context.Canceled) {
+				return errInterrupted
+			}
 			common.LogWarn(err.Error())
 			failures = append(failures, ref.String())
 		}
 	}
 
 	for _, appName := range apps {
-		if err := importApp(workDir, appName, manifest.Apps[appName], force); err != nil {
+		if err := importApp(workDir, appName, manifest.Apps[appName], consent.allows(appName)); err != nil {
+			if errors.Is(err, context.Canceled) {
+				return errInterrupted
+			}
 			common.LogWarn(err.Error())
 			failures = append(failures, appName)
 		}
@@ -223,6 +236,34 @@ func preflightConflicts(workDir string, apps []string, services []serviceRef, fo
 	return conflicts
 }
 
+// errInterrupted is returned when an import is interrupted by a signal.
+var errInterrupted = errors.New("import interrupted; the backup was not fully restored")
+
+// overwriteConsent records what an import may overwrite: everything with
+// --force, otherwise only the items listed in the confirmation prompt.
+type overwriteConsent struct {
+	force bool
+	names map[string]bool
+}
+
+// newOverwriteConsent returns the consent given by --force or by confirming the
+// listed conflicts.
+func newOverwriteConsent(force bool, conflicts []string) overwriteConsent {
+	names := map[string]bool{}
+	for _, conflict := range conflicts {
+		names[conflict] = true
+	}
+	return overwriteConsent{force: force, names: names}
+}
+
+// allows reports whether an existing app or service may be overwritten.
+func (c overwriteConsent) allows(name string) bool {
+	return c.force || c.names[name]
+}
+
+// urlCredentials matches the user information in an http or https url.
+var urlCredentials = regexp.MustCompile(`^(?i)(https?://)[^/?#]*@`)
+
 // recordedPlugin is a third-party plugin recorded in a backup that is not
 // installed yet.
 type recordedPlugin struct {
@@ -231,12 +272,14 @@ type recordedPlugin struct {
 	Committish string
 }
 
-// String renders a recorded plugin with the git source it is installed from.
+// String renders a recorded plugin with the git source it is installed from,
+// hiding any credentials in an http or https remote.
 func (p recordedPlugin) String() string {
+	url := urlCredentials.ReplaceAllString(p.URL, "${1}***@")
 	if p.Committish == "" {
-		return fmt.Sprintf("%s (%s)", p.Name, p.URL)
+		return fmt.Sprintf("%s (%s)", p.Name, url)
 	}
-	return fmt.Sprintf("%s (%s at %s)", p.Name, p.URL, p.Committish)
+	return fmt.Sprintf("%s (%s at %s)", p.Name, url, p.Committish)
 }
 
 // pendingPlugins returns the plugins recorded in the backup that an import
@@ -272,12 +315,18 @@ func parsePendingPlugins(output string) []recordedPlugin {
 	return plugins
 }
 
-// logPendingPlugins lists the plugins an import is about to install.
-func logPendingPlugins(plugins []recordedPlugin) {
+// logPendingPlugins lists the recorded plugins that are not installed, and
+// whether the import is about to install them.
+func logPendingPlugins(plugins []recordedPlugin, install bool) {
 	if len(plugins) == 0 {
 		return
 	}
-	common.LogWarn("The following plugins will be installed and can run code on this server:")
+	if install {
+		common.LogWarn("The following plugins will be installed and can run code on this server:")
+	} else {
+		common.LogWarn("The backup was created with the following third-party plugins, which are not installed.")
+		common.LogWarn("Install the ones you trust with plugin:install, or re-run backup:import with --install-plugins:")
+	}
 	for _, plugin := range plugins {
 		common.LogWarn(fmt.Sprintf("  %s", plugin))
 	}
@@ -320,7 +369,10 @@ func confirmImport(conflicts []string, plugins []recordedPlugin, backupFile stri
 	common.LogWarn(fmt.Sprintf("To proceed, type \"%s\"", expected))
 	fmt.Fprint(os.Stderr, "> ")
 
-	response, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	response, err := readAnswer(os.Stdin)
+	if errors.Is(err, context.Canceled) {
+		return fmt.Errorf("restore aborted")
+	}
 	if err != nil && response == "" {
 		return fmt.Errorf("no confirmation received; restore aborted")
 	}
@@ -328,6 +380,31 @@ func confirmImport(conflicts []string, plugins []recordedPlugin, backupFile stri
 		return fmt.Errorf("confirmation did not match; restore aborted")
 	}
 	return nil
+}
+
+// readAnswer reads a line from input, returning context.Canceled when a signal
+// arrives first. The command helpers register signal handlers that outlive the
+// commands they run, so a signal no longer ends the process by itself.
+func readAnswer(input io.Reader) (string, error) {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGTERM)
+	defer stop()
+
+	type answer struct {
+		text string
+		err  error
+	}
+	answers := make(chan answer, 1)
+	go func() {
+		text, err := bufio.NewReader(input).ReadString('\n')
+		answers <- answer{text: text, err: err}
+	}()
+
+	select {
+	case <-ctx.Done():
+		return "", context.Canceled
+	case result := <-answers:
+		return result.text, result.err
+	}
 }
 
 // stdinIsTerminal reports whether stdin is an interactive terminal, so a
@@ -435,6 +512,12 @@ func importService(workDir string, ref serviceRef, force bool) error {
 	}
 	if err := dispatchTriggerWithEnv(env, "backup-service-import", ref.Type, ref.Name, scope); err != nil {
 		return err
+	}
+	if !serviceExists(ref) {
+		if !serviceTypeHasOwnPlugin(ref.Type) {
+			return fmt.Errorf("Unable to restore %s: no installed plugin provides %s services", ref, ref.Type)
+		}
+		common.LogWarn(fmt.Sprintf("Unable to verify that %s was restored", ref))
 	}
 	return dispatchTrigger("post-backup-service-import", ref.Type, ref.Name, scope)
 }

@@ -51,13 +51,13 @@ Importing is destructive. Before restoring, the import lists every existing app 
 sudo dokku backup:import --force "$BACKUP_FILE"
 ```
 
-A backup records the third-party plugins that were installed (by name and git remote). By default the import only reports the ones that are not installed. Pass `--install-plugins` to install them from their recorded remotes before any other restore step, so that datastore and other plugins exist before their state is restored:
+A backup records the third-party plugins that were installed (by name and git remote). By default the import only lists the ones that are not installed, before asking for confirmation. A service whose datastore plugin is not installed cannot be restored, and is reported as an error at the end of the import. Pass `--install-plugins` to install them from their recorded remotes before any other restore step, so that datastore and other plugins exist before their state is restored:
 
 ```shell
 sudo dokku backup:import --install-plugins "$BACKUP_FILE"
 ```
 
-The import lists each plugin it is about to install, with its remote and committish, and asks for confirmation. With `--force` the plugins are listed and installed without asking. Plugins are installed even when `--app` or `--service` limits the restore. A plugin that is already installed is never changed, and the import warns when its remote or committish differs from the one in the backup.
+The import lists each plugin it is about to install, with its remote and committish, and asks for confirmation. With `--force` the plugins are listed and installed without asking. Plugins are installed even when `--app` or `--service` limits the restore. A plugin is only enabled once its recorded committish is checked out, and one that cannot be installed is removed and reported while the others are still installed. A plugin that is already installed is never changed, and the import warns when its remote or committish differs from the one in the backup.
 
 Plugins are installed as the `dokku` user, so `install` triggers that need `root` fail and the import reports an error. Install such plugins with [`plugin:install`](/docs/advanced-usage/plugin-management.md#installing-a-plugin) before running the import instead.
 
