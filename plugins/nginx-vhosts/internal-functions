@@ -1165,23 +1165,6 @@ nginx_vhosts_validate_single_func() {
   fi
 }
 
-fn-nginx-vhosts-backfill-validate-user() {
-  declare desc="adds a user directive to a rendered wrapper config that declares none"
-  declare OUTPUT_PATH="$1" NGINX_USER="$2"
-  local WRAPPER_CONTENTS
-
-  if [[ -z "$NGINX_USER" ]]; then
-    return 0
-  fi
-
-  if [[ -n "$(fn-nginx-vhosts-nginx-user "$OUTPUT_PATH")" ]]; then
-    return 0
-  fi
-
-  WRAPPER_CONTENTS="$(cat "$OUTPUT_PATH")"
-  printf 'user %s;\n%s\n' "$NGINX_USER" "$WRAPPER_CONTENTS" >"$OUTPUT_PATH"
-}
-
 fn-nginx-vhosts-render-validate-wrapper() {
   declare desc="renders the wrapper config used to run nginx -t against an app nginx config"
   declare APP="$1" NGINX_CONF="$2" OUTPUT_PATH="$3"
@@ -1195,7 +1178,6 @@ fn-nginx-vhosts-render-validate-wrapper() {
 
   NGINX_USER="$(fn-nginx-vhosts-validation-user)"
   sigil -f "$VALIDATE_TEMPLATE" NGINX_CONF="$NGINX_CONF" NGINX_USER="$NGINX_USER" | cat -s >"$OUTPUT_PATH"
-  fn-nginx-vhosts-backfill-validate-user "$OUTPUT_PATH" "$NGINX_USER"
 }
 
 fn-nginx-vhosts-check-app-config() {
@@ -1212,7 +1194,7 @@ fn-nginx-vhosts-test-validate-config() {
 
   NGINX_LOCATION="$(fn-nginx-vhosts-nginx-location)"
   "$PLUGIN_CORE_AVAILABLE_PATH/nginx-vhosts/validation-config" "$WRAPPER_PATH" "$TEST_CONF" "$WORK_DIR" || return 1
-  "$NGINX_LOCATION" -t -q -e stderr -g "pid $WORK_DIR/nginx.pid;" -c "$TEST_CONF"
+  "$NGINX_LOCATION" -t -q -g "pid $WORK_DIR/nginx.pid;" -c "$TEST_CONF"
 }
 
 nginx_vhosts_is_valid_nginx_config_func() {

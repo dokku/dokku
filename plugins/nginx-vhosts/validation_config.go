@@ -14,12 +14,6 @@ import (
 // validationNullLog is the log target written in place of every log file in a validation config
 const validationNullLog = "/dev/null"
 
-// validationLogDirectives are directives whose first argument is a log file nginx opens while loading a config
-var validationLogDirectives = map[string]bool{
-	"access_log": true,
-	"error_log":  true,
-}
-
 // validationPathDirectives are directives whose first argument is a directory nginx creates, and changes the owner of when running as root, while loading a config
 var validationPathDirectives = map[string]bool{
 	"client_body_temp_path": true,
@@ -33,8 +27,12 @@ var validationPathDirectives = map[string]bool{
 	"uwsgi_temp_path":       true,
 }
 
-// validationPortOffset is added to listen ports below 1024 in a validation config, since nginx binds listen addresses while testing and only root may bind those ports
-const validationPortOffset = 60000
+// validationPortLimit is the first port that a user other than root may bind
+const validationPortLimit = 1024
+
+// validationPortOffsets are the offsets tried, in order, for moving listen ports below 1024 in a validation config.
+// nginx binds listen addresses while testing, so ports below 1024 have to move, and the first offset that moves no port onto one the config already uses is taken
+var validationPortOffsets = []int{60000, 59000, 58000, 57000, 56000, 55000, 54000, 53000, 52000, 51000, 50000}
 
 // validationDefaultPort is the port nginx listens on when a listen address names no port
 const validationDefaultPort = 80
@@ -45,9 +43,22 @@ var validationDroppedDirectives = map[string]bool{
 	"user": true,
 }
 
+// validationRewriter holds the state shared while rewriting the directives of one validation config
+type validationRewriter struct {
+	// workDir is the directory cache and temp paths are moved into
+	workDir string
+
+	// portOffset is added to listen ports below 1024
+	portOffset int
+
+	// paths maps each cleaned cache or temp path to the directory it was moved to
+	paths map[string]string
+}
+
 // WriteValidationConfig writes a copy of an nginx config, with its included files inlined,
 // that nginx can test without root: log files are replaced with /dev/null, cache and temp
-// directories are moved inside workDir, and the user and pid directives are removed
+// directories are moved inside workDir, listen ports below 1024 are moved to unprivileged
+// ports, and the user and pid directives are removed
 func WriteValidationConfig(configPath string, outputPath string, workDir string) error {
 	if !filepath.IsAbs(workDir) {
 		return fmt.Errorf("work directory %s is not an absolute path", workDir)
@@ -78,24 +89,29 @@ func WriteValidationConfig(configPath string, outputPath string, workDir string)
 		return fmt.Errorf("unable to combine %s into a single config", configPath)
 	}
 
-	config := payload.Config[0]
-	counter := 0
-	config.Parsed = rewriteValidationDirectives(config.Parsed, workDir, &counter)
+	parsed := payload.Config[0].Parsed
+	offset, err := validationPortOffset(parsed)
+	if err != nil {
+		return err
+	}
+
+	rewriter := validationRewriter{
+		workDir:    workDir,
+		portOffset: offset,
+		paths:      map[string]string{},
+	}
+
+	directives := crossplane.Directives{{Directive: "error_log", Args: []string{validationNullLog}}}
+	directives = append(directives, rewriter.rewrite(parsed)...)
 
 	var output strings.Builder
-	err = crossplane.Build(&output, config, &crossplane.BuildOptions{
-		Builders: []crossplane.RegisterBuilder{(&crossplane.Lua{}).RegisterBuilder()},
-	})
-	if err != nil {
-		return fmt.Errorf("unable to build validation config: %w", err)
-	}
-	output.WriteString("\n")
+	writeValidationDirectives(&output, directives, 0)
 
 	return os.WriteFile(outputPath, []byte(output.String()), 0600)
 }
 
-// rewriteValidationDirectives returns a copy of a list of directives with host paths replaced and dropped directives removed
-func rewriteValidationDirectives(directives crossplane.Directives, workDir string, counter *int) crossplane.Directives {
+// rewrite returns a copy of a list of directives with host paths replaced, listen ports moved and dropped directives removed
+func (r *validationRewriter) rewrite(directives crossplane.Directives) crossplane.Directives {
 	rewritten := crossplane.Directives{}
 	for _, directive := range directives {
 		if directive.IsMapBlockParameter {
@@ -111,21 +127,19 @@ func rewriteValidationDirectives(directives crossplane.Directives, workDir strin
 		copied.Args = append([]string{}, directive.Args...)
 		copied.Includes = nil
 
-		if validationLogDirectives[copied.Directive] && len(copied.Args) > 0 && copied.Args[0] != "off" {
+		switch {
+		case copied.Directive == "error_log" && len(copied.Args) > 0:
 			copied.Args[0] = validationNullLog
-		}
-
-		if copied.Directive == "listen" && len(copied.Args) > 0 {
-			copied.Args[0] = validationListenAddress(copied.Args[0])
-		}
-
-		if validationPathDirectives[copied.Directive] && len(copied.Args) > 0 {
-			*counter++
-			copied.Args[0] = filepath.Join(workDir, fmt.Sprintf("path-%d", *counter))
+		case copied.Directive == "access_log" && len(copied.Args) > 0 && copied.Args[0] != "off":
+			copied.Args[0] = validationNullLog
+		case copied.Directive == "listen" && len(copied.Args) > 0:
+			copied.Args[0] = validationListenAddress(copied.Args[0], r.portOffset)
+		case validationPathDirectives[copied.Directive] && len(copied.Args) > 0:
+			copied.Args[0] = r.movedPath(copied.Args[0])
 		}
 
 		if directive.Block != nil {
-			copied.Block = rewriteValidationDirectives(directive.Block, workDir, counter)
+			copied.Block = r.rewrite(directive.Block)
 		}
 
 		rewritten = append(rewritten, &copied)
@@ -134,24 +148,86 @@ func rewriteValidationDirectives(directives crossplane.Directives, workDir strin
 	return rewritten
 }
 
-// validationListenAddress returns a listen address with a port below 1024 moved to an unprivileged port.
-// nginx ignores addresses already in use while testing, so the moved port only has to stay distinct from the others in the config
-func validationListenAddress(address string) string {
-	if strings.HasPrefix(address, "unix:") {
-		return address
+// movedPath returns the work directory path a cache or temp path is moved to, reusing it for every directive naming the same path
+func (r *validationRewriter) movedPath(path string) string {
+	key := filepath.Clean(path)
+	if moved, ok := r.paths[key]; ok {
+		return moved
 	}
 
-	host, port, hasHost := splitListenAddress(address)
+	moved := filepath.Join(r.workDir, fmt.Sprintf("path-%d", len(r.paths)+1))
+	r.paths[key] = moved
+	return moved
+}
+
+// validationPortOffset returns the first offset in validationPortOffsets that moves no listen port below 1024 onto a port the config already listens on
+func validationPortOffset(directives crossplane.Directives) (int, error) {
+	used := map[int]bool{}
+	collectListenPorts(directives, used)
+
+	for _, offset := range validationPortOffsets {
+		clashes := false
+		for port := range used {
+			if port < validationPortLimit && used[port+offset] {
+				clashes = true
+				break
+			}
+		}
+
+		if !clashes {
+			return offset, nil
+		}
+	}
+
+	return 0, errors.New("unable to find unused ports for the listen addresses below 1024")
+}
+
+// collectListenPorts records every numeric port named by a listen directive in a list of directives and their blocks
+func collectListenPorts(directives crossplane.Directives, used map[int]bool) {
+	for _, directive := range directives {
+		if directive.IsMapBlockParameter {
+			continue
+		}
+
+		if directive.Directive == "listen" && len(directive.Args) > 0 {
+			if port, ok := listenPort(directive.Args[0]); ok {
+				used[port] = true
+			}
+		}
+
+		collectListenPorts(directive.Block, used)
+	}
+}
+
+// listenPort returns the numeric port a listen address uses, reporting whether it uses one
+func listenPort(address string) (int, bool) {
+	if strings.HasPrefix(address, "unix:") {
+		return 0, false
+	}
+
+	_, port, _ := splitListenAddress(address)
 	if port == "" {
-		port = strconv.Itoa(validationDefaultPort)
+		return validationDefaultPort, true
 	}
 
 	number, err := strconv.Atoi(port)
-	if err != nil || number < 1 || number >= 1024 {
+	if err != nil || number < 1 {
+		return 0, false
+	}
+
+	return number, true
+}
+
+// validationListenAddress returns a listen address with a port below 1024 moved up by offset.
+// nginx ignores addresses already in use while testing, so the moved port only has to stay distinct from the others in the config
+func validationListenAddress(address string, offset int) string {
+	number, ok := listenPort(address)
+	if !ok || number >= validationPortLimit {
 		return address
 	}
 
-	moved := strconv.Itoa(number + validationPortOffset)
+	host, _, hasHost := splitListenAddress(address)
+	moved := strconv.Itoa(number + offset)
 	if !hasHost {
 		return moved
 	}
@@ -183,4 +259,52 @@ func splitListenAddress(address string) (string, string, bool) {
 	}
 
 	return address, "", true
+}
+
+// writeValidationDirectives writes a list of directives and their blocks as nginx configuration
+func writeValidationDirectives(output *strings.Builder, directives crossplane.Directives, depth int) {
+	lua := &crossplane.Lua{}
+	margin := strings.Repeat("    ", depth)
+	for _, directive := range directives {
+		output.WriteString(margin)
+
+		if strings.HasSuffix(directive.Directive, "_by_lua_block") {
+			output.WriteString(lua.Build(directive))
+			output.WriteString("\n")
+			continue
+		}
+
+		output.WriteString(validationQuote(directive.Directive))
+
+		args := make([]string, 0, len(directive.Args))
+		for _, arg := range directive.Args {
+			args = append(args, validationQuote(arg))
+		}
+
+		if directive.Directive == "if" {
+			output.WriteString(" (" + strings.Join(args, " ") + ")")
+		} else if len(args) > 0 {
+			output.WriteString(" " + strings.Join(args, " "))
+		}
+
+		if !directive.IsBlock() {
+			output.WriteString(";\n")
+			continue
+		}
+
+		output.WriteString(" {\n")
+		writeValidationDirectives(output, directive.Block, depth+1)
+		output.WriteString(margin + "}\n")
+	}
+}
+
+// validationQuote quotes an argument when nginx would not read it back unchanged without quotes.
+// crossplane leaves arguments starting with # unquoted, which nginx reads as the start of a comment
+func validationQuote(arg string) string {
+	quoted := crossplane.Enquote(arg)
+	if quoted == arg && strings.HasPrefix(arg, "#") {
+		return `"` + arg + `"`
+	}
+
+	return quoted
 }
