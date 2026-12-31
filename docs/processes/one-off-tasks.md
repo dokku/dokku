@@ -3,12 +3,12 @@
 ```
 run [-e|--env KEY=VALUE] [--no-tty] [--ttl-seconds SECONDS] <app> <cmd>              # Run a command in a new container using the current app image
 run:detached [-e|-env KEY=VALUE] [--force-tty] [--ttl-seconds SECONDS] <app> <cmd>         # Run a command in a new detached container using the current app image
-run:list [--format json|stdout] [<app>]                      # List all run containers for an app
+run:list [--format json|stdout] <app>                        # List all run containers for an app
 run:logs <app|--container CONTAINER> [-t] [-n num] [-q]      # Display recent log output for run containers
 run:stop <app|--container CONTAINER>                         # Stops all run containers for an app or a specified run container
 ```
 
-Flags with a value can be given as `--flag value` or `--flag=value`. The `run:list`, `run:logs` and `run:stop` commands refuse unknown flags, flags without a value and two different app names.
+Flags with a value can be given as `--flag value` or `--flag=value`. The `run:list`, `run:logs` and `run:stop` commands refuse unknown flags, flags without a value and two different app names. The `run:stop` command also refuses an empty `--container` or `--app` value.
 
 The [official client](/docs/deployment/remote-commands.md#official-client) always sends the app of the current repository. To run one of these commands for another app, run it outside of that repository, or put `--app` first, as in `dokku --app other-app run:logs`.
 

@@ -45,6 +45,7 @@ cmd-ssh-keys-remove() {
   verify_ssh_key_file
   if [[ "$BY_FINGERPRINT" == "true" ]]; then
     [[ -z "$FINGERPRINT" ]] && dokku_log_fail "A fingerprint is required to remove a key, ie: dokku ssh-keys:remove --fingerprint FINGERPRINT"
+    [[ "$FINGERPRINT" == -* ]] && dokku_log_fail "Invalid fingerprint specified: $FINGERPRINT"
   elif [[ -z "$NAME" ]]; then
     dokku_log_fail "A name is required to remove a key, ie: dokku ssh-keys:remove <name>"
   fi

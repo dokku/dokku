@@ -156,6 +156,7 @@ cmd-run-list() {
         ;;
       --app)
         fn-require-flag-value "$1" "$(($# - 1))"
+        [[ -n "$2" ]] && fn-run-require-same-app "$APP" "$2"
         shift 2
         ;;
       -*)
@@ -215,6 +216,7 @@ cmd-run-logs() {
         ;;
       --app)
         fn-require-flag-value "$1" "$(($# - 1))"
+        [[ -n "$2" ]] && fn-run-require-same-app "$APP" "$2"
         shift 2
         ;;
       -*)
@@ -294,7 +296,8 @@ cmd-run-stop() {
         shift
         ;;
       --app)
-        fn-require-flag-value "$1" "$(($# - 1))"
+        fn-run-require-nonempty-flag-value "$1" "$(($# - 1))" "$2"
+        fn-run-require-same-app "$APP" "$2"
         shift 2
         ;;
       -*)

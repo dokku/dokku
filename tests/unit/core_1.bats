@@ -380,11 +380,43 @@ teardown() {
   assert_success
   assert_output "a-"
 
-  run timeout 30 /bin/bash -c "source '$PLUGIN_CORE_AVAILABLE_PATH/common/functions'; remove_val_from_list 5 \"\$(seq -s, 1 20000)\" | tr , '\n' | wc -l | tr -d ' '"
+  run timeout 30 /bin/bash -c "source '$PLUGIN_CORE_AVAILABLE_PATH/common/functions'; remove_val_from_list 5 \"\$(seq -s, 1 60000)\" | tr , '\n' | wc -l | tr -d ' '"
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output "19999"
+  assert_output "59999"
+}
+
+@test "(common) [lists] is_val_in_list compares only whole values" {
+  run is_val_in_list_results web web,web-admin
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "true"
+
+  run is_val_in_list_results web web-admin,worker
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "false"
+
+  run is_val_in_list_results 5000 "80 5000 " " "
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "true"
+
+  run is_val_in_list_results etc '*,web'
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "false"
+
+  run is_val_in_list_results '*' '*,web'
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "true"
 }
 
 @test "(core) cleanup missing app" {
@@ -400,4 +432,11 @@ parse_args_exports() {
 
   export PLUGIN_CORE_AVAILABLE_PATH
   /bin/bash -c 'set -eo pipefail; source "$PLUGIN_CORE_AVAILABLE_PATH/common/functions"; unset DOKKU_APP_NAME DOKKU_QUIET_OUTPUT DOKKU_TRACE DOKKU_APPS_FORCE_DELETE; parse_args "$@"; echo "[$DOKKU_APP_NAME|$DOKKU_QUIET_OUTPUT|$DOKKU_TRACE|$DOKKU_APPS_FORCE_DELETE]"' _ "$@"
+}
+
+is_val_in_list_results() {
+  declare desc="prints whether a value is in a list, from the root directory so that a glob would match its folders"
+
+  export PLUGIN_CORE_AVAILABLE_PATH
+  /bin/bash -c 'cd /; source "$PLUGIN_CORE_AVAILABLE_PATH/common/functions"; is_val_in_list "$@"' _ "$@"
 }

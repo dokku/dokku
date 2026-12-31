@@ -8,9 +8,10 @@ cmd-enter-default() {
   declare cmd="enter"
   [[ "$1" == "$cmd" ]] && shift 1
   declare APP="$1"
-  shift 1
 
+  [[ -z "$APP" ]] && dokku_log_fail "Please specify an app to run the command on"
   verify_app_name "$APP"
+  shift 1
 
   local CONTAINER_ID
   local CONTAINER_TYPE

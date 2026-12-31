@@ -21,7 +21,9 @@ to avoid SSH interpreting Dokku arguments for itself.
 --force                force flag. currently used in apps:destroy and other ":destroy" commands
 ```
 
-`run`, `run:detached`, `enter`, `storage:exec`, `backup:export` and `backup:import` only use these flags when they are given before the command name, as in `dokku --app node-js-app run ls`. Anything after the command name belongs to the command.
+Before the command name, the app can also be given as `--app=node-js-app`.
+
+`run`, `run:detached`, `enter` and `storage:exec` only use these flags when they are given before the command name, as in `dokku --app node-js-app run ls`. Anything after the command name belongs to the command. The same goes for `backup:export` and `backup:import`, except that they refuse `--app` before the command name. They have their own `--app` flag, which is given after it.
 
 ## Official Client
 
@@ -79,10 +81,12 @@ The client supports several environment variables:
 
 It also supports several flags (all flags unspecified here are passed as is to the server):
 
-- `--app`: Override the remote app in use.
+- `--app`: Override the remote app in use. Can be given as `--app node-js-app` or `--app=node-js-app`. An empty value is refused where the client reads this flag.
 - `--trace`: Enable trace mode.
 - `--remote`: Override the remote server.
 - `--global`: Unsets the "app" value. May not be supported for the specified command.
+
+The client reads these flags before the command name, or after it and before the first argument that does not start with `--`. It also stops reading them at a `--` after the command name. Anything after that is sent as is. For `backup:export` and `backup:import`, the client only reads them before the command name, refuses `--app` there, and does not send the app of the current repository. Give `--app` after the command name instead, as in `dokku backup:export --app node-js-app`.
 
 In addition, the following commands have special local side-effects:
 

@@ -128,6 +128,26 @@ teardown() {
   assert_output_contains "expected --container-id to have an argument"
 }
 
+@test "(enter) fails without an app" {
+  run /bin/bash -c "dokku enter"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Please specify an app to run the command on"
+
+  run /bin/bash -c "dokku enter '' web"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Please specify an app to run the command on"
+
+  run /bin/bash -c "dokku --app '' enter"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Please specify an app to run the command on"
+}
+
 start_container() {
   declare desc="starts a container that is not known to dokku and prints its id"
   docker container run --detach --label "com.dokku.app-name=$TEST_APP" busybox sleep 600
