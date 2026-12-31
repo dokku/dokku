@@ -98,6 +98,8 @@ The `cron` plugin provides a number of settings that can be used to managed depl
 | `maintenance`         | Whether to have cron running for the app or not.               | App and Global | `false`     |
 | `mailto`              | Sets the `MAILTO` variable in a cron file for cron reporting   | Global-only | empty string   |
 
+The `mailfrom` and `mailto` values must each be a single line without tabs or other control characters. The `mailto` value can be an email address, a local user, or a comma-separated list of either. A stored value that contains a control character is left out of the crontab with a warning, and cron uses its default for that variable until the value is changed.
+
 All settings can be set via the `cron:set` command. Using `maintenance` as an example:
 
 ```shell

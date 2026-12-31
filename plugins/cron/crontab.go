@@ -259,9 +259,7 @@ func writeCronTab() error {
 		return deleteCrontab()
 	}
 
-	mailfrom := common.PropertyGetDefault("cron", "--global", "mailfrom", DefaultProperties["mailfrom"])
-	mailto := common.PropertyGetDefault("cron", "--global", "mailto", DefaultProperties["mailto"])
-	data := cronTemplateData(tasks, mailfrom, mailto)
+	data := cronTemplateData(tasks, crontabMailValue("mailfrom"), crontabMailValue("mailto"))
 
 	t, err := getCronTemplate()
 	if err != nil {

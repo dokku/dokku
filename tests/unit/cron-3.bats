@@ -23,6 +23,8 @@ teardown() {
   # torn down cleanly without a cluster, and would otherwise leak into the next
   # test's cleanup_apps
   dokku scheduler:set "$TEST_APP" selected docker-local 2>/dev/null || true
+  dokku cron:set --global mailfrom 2>/dev/null || true
+  dokku cron:set --global mailto 2>/dev/null || true
   destroy_app
   global_teardown
   start_retire_timer
@@ -152,6 +154,51 @@ EOF
   echo "output: $output"
   echo "status: $status"
   assert_success
+}
+
+@test "(cron:set) --global mailfrom and mailto must be a single line" {
+  echo "echo '@daily;/bin/true'" >/var/lib/dokku/plugins/enabled/cron-entries/cron-entries
+  chmod +x /var/lib/dokku/plugins/enabled/cron-entries/cron-entries
+
+  for property in mailfrom mailto; do
+    run /bin/bash -c "dokku cron:set --global $property ops@example.com"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+
+    run dokku cron:set --global "$property" $'dev@example.com\nsecond line'
+    echo "output: $output"
+    echo "status: $status"
+    assert_failure
+    assert_output_contains "Invalid $property value, must be a single line without tabs or other control characters"
+
+    run /bin/bash -c "grep -cxF '${property^^}=ops@example.com' /var/spool/cron/crontabs/dokku"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+    assert_output "1"
+
+    printf 'dev@example.com\nsecond line' >"/var/lib/dokku/config/cron/--global/$property"
+    run /bin/bash -c "dokku plugin:trigger scheduler-cron-write"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+    assert_output_contains "Leaving $property out of the crontab"
+
+    run /bin/bash -c "cat /var/spool/cron/crontabs/dokku"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+    assert_output_contains "@daily /bin/true"
+    assert_output_not_contains "${property^^}="
+    assert_output_not_contains "second line"
+
+    run /bin/bash -c "dokku cron:set --global $property"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+    assert_output_not_contains "out of the crontab"
+  done
 }
 
 @test "(cron) invalid [command]" {
