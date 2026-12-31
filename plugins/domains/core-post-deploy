@@ -4,6 +4,17 @@ source "$PLUGIN_AVAILABLE_PATH/domains/functions"
 set -eo pipefail
 [[ $DOKKU_TRACE ]] && set -x
 
+fn-domains-served() {
+  declare desc="prints the domains of an app, or the global ones if vhosts are disabled for the app"
+  declare APP="$1"
+
+  if [[ "$(is_app_vhost_enabled "$APP")" == "false" ]]; then
+    get_global_vhosts
+  else
+    get_app_domains "$APP"
+  fi
+}
+
 trigger-domains-core-post-deploy() {
   declare desc="domains core-post-deploy plugin trigger"
   declare trigger="core-post-deploy"
@@ -19,7 +30,7 @@ trigger-domains-core-post-deploy() {
     return
   fi
 
-  get_app_domains | while read -r domain; do
+  while read -r domain; do
     if [[ "$domain" =~ $RE_IPV4 ]]; then
       dokku_log_warn "Detected IPv4 domain name with nginx proxy enabled."
       dokku_log_warn "Ensure the default nginx site is removed before continuing."
@@ -31,7 +42,7 @@ trigger-domains-core-post-deploy() {
       dokku_log_warn "Ensure the default nginx site is removed before continuing."
       break
     fi
-  done
+  done < <(fn-domains-served "$APP")
 }
 
 trigger-domains-core-post-deploy "$@"
