@@ -44,3 +44,18 @@ func DecodeCronID(id string) (appName string, command string, schedule string, o
 
 	return appName, command, schedule, true
 }
+
+// renameCronIDs returns the name of a property for another app. Every
+// dot-separated part that is the ID of a cron task of the old app is replaced
+// by the ID of the same task for the new app.
+func renameCronIDs(property string, oldAppName string, newAppName string) string {
+	parts := strings.Split(property, ".")
+	for i, part := range parts {
+		appName, command, schedule, ok := DecodeCronID(part)
+		if ok && appName == oldAppName {
+			parts[i] = EncodeCronID(newAppName, command, schedule)
+		}
+	}
+
+	return strings.Join(parts, ".")
+}

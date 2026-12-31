@@ -72,7 +72,8 @@ func CommandPropertySet(pluginName, appName, property, value string, validProper
 	}
 }
 
-// PropertyClone clones a set of properties from one app to another
+// PropertyClone clones a set of properties from one app to another. Settings of
+// a single cron task are stored for the ID the task has in the new app.
 func PropertyClone(pluginName string, oldAppName string, newAppName string) error {
 	properties, err := PropertyGetAll(pluginName, oldAppName)
 	if err != nil {
@@ -80,7 +81,7 @@ func PropertyClone(pluginName string, oldAppName string, newAppName string) erro
 	}
 
 	for property, value := range properties {
-		if err := PropertyWrite(pluginName, newAppName, property, value); err != nil {
+		if err := PropertyWrite(pluginName, newAppName, renameCronIDs(property, oldAppName, newAppName), value); err != nil {
 			return err
 		}
 	}

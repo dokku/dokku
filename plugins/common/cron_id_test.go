@@ -35,3 +35,33 @@ func TestDecodeCronIDRefusesOtherValues(t *testing.T) {
 		Expect(ok).To(BeFalse(), value)
 	}
 }
+
+func TestPropertyCloneUpdatesCronIDs(t *testing.T) {
+	setupPropertyMapTest(t)
+	otherID := EncodeCronID("other", "node index.js", "@daily")
+	longCommand := strings.Repeat("x", 200)
+
+	for property, value := range map[string]string{
+		cronID68 + ".limit.cpu":       "1",
+		"labels." + cronID68 + ".pod": "2",
+		"maintenance." + cronID68:     "3",
+		"maintenance." + otherID:      "4",
+		"web.limit.cpu":               "5",
+		"maintenance." + EncodeCronID("node-js-app", longCommand, "@daily"): "6",
+	} {
+		Expect(PropertyWrite(propertyTestPlugin, "node-js-app", property, value)).To(Succeed())
+	}
+	Expect(PropertyClone(propertyTestPlugin, "node-js-app", "web-2")).To(Succeed())
+
+	newID := EncodeCronID("web-2", "npm run send-email", "0 0 * * *")
+	cloned, err := PropertyGetAll(propertyTestPlugin, "web-2")
+	Expect(err).NotTo(HaveOccurred())
+	Expect(cloned).To(Equal(map[string]string{
+		newID + ".limit.cpu":       "1",
+		"labels." + newID + ".pod": "2",
+		"maintenance." + newID:     "3",
+		"maintenance." + otherID:   "4",
+		"web.limit.cpu":            "5",
+		"maintenance." + EncodeCronID("web-2", longCommand, "@daily"): "6",
+	}))
+}
