@@ -26,6 +26,8 @@ func main() {
 		err = builderpack.TriggerBackupGlobalExport(flag.Arg(0))
 	case "backup-global-import":
 		err = builderpack.TriggerBackupGlobalImport(flag.Arg(0))
+	case "builder-pack-validate-buildpacks":
+		err = builderpack.ValidateBuildpackLocations(flag.Arg(0), flag.Args()[min(1, flag.NArg()):])
 	case "report":
 		appName := flag.Arg(0)
 		err = builderpack.ReportSingleApp(appName, "", "")

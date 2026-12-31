@@ -77,6 +77,7 @@ trigger-builder-pack-builder-build() {
     fn-in-array "--clear-cache" "${PACK_ARGS[@]}" || PACK_ARGS+=("--clear-cache")
     fn-plugin-property-delete "builder-pack" "$APP" "clear-cache"
   fi
+  : | plugn trigger builder-pack-validate-buildpacks "$SOURCECODE_WORK_DIR" "${PACK_ARGS[@]}" || return 1
   fn-config-run-with-app-env "$APP" true pack build "$IMAGE" --builder "$DOKKU_CNB_BUILDER" --path "$SOURCECODE_WORK_DIR" --default-process web "${PACK_ARGS[@]}" "${ENV_ARGS[@]}"
   docker-image-labeler relabel --label=dokku --label=org.label-schema.schema-version=1.0 --label=org.label-schema.vendor=dokku --label=com.dokku.image-stage=build --label=com.dokku.builder-type=pack --label=com.dokku.app-name=$APP "$IMAGE"
 

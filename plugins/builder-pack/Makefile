@@ -1,4 +1,4 @@
-TRIGGERS = triggers/backup-app-export triggers/backup-app-import triggers/backup-global-export triggers/backup-global-import triggers/report
+TRIGGERS = triggers/builder-pack-validate-buildpacks triggers/backup-app-export triggers/backup-app-import triggers/backup-global-export triggers/backup-global-import triggers/report
 BUILD = report-subcommand triggers
 PLUGIN_NAME = builder-pack
 
