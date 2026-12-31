@@ -272,6 +272,36 @@ func RemoveDockerOptionFromProcessPhases(appName string, processTypes []string, 
 	})
 }
 
+// RemoveDockerOptionsFromPhases removes several options from the default scope
+// for the specified phases in one update. Options are matched as in
+// RemoveDockerOptionFromProcessPhases. Nothing is written without options.
+func RemoveDockerOptionsFromPhases(appName string, phases []string, options []string) error {
+	if len(options) == 0 {
+		return nil
+	}
+
+	removed := map[string]bool{}
+	for _, option := range options {
+		removed[optionKey(option)] = true
+	}
+
+	return updateDockerOptionsForProcessPhases(appName, nil, phases, func(stored []string) []string {
+		return slices.DeleteFunc(stored, func(option string) bool {
+			return removed[optionKey(option)]
+		})
+	})
+}
+
+// optionKey returns a key that two options share when optionsEqual matches them
+func optionKey(option string) string {
+	words, err := shellwords.Split(option)
+	if err != nil {
+		return option
+	}
+
+	return fmt.Sprintf("%q", words)
+}
+
 // GetSpecifiedDockerOptionsForPhase returns the docker options for the specified
 // phase (default scope) that are in the desiredOptions list. See
 // GetSpecifiedDockerOptionsForProcessPhase for how options are matched.

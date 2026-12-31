@@ -219,13 +219,12 @@ func migrateRestartPolicy(appName string) error {
 		}
 	}
 
+	restartOptions := []string{}
 	for _, option := range options {
-		if err := dockeroptions.RemoveDockerOptionFromPhases(appName, []string{"deploy"}, option.option); err != nil {
-			return err
-		}
+		restartOptions = append(restartOptions, option.option)
 	}
 
-	return nil
+	return dockeroptions.RemoveDockerOptionsFromPhases(appName, []string{"deploy"}, restartOptions)
 }
 
 func getProcessCount(appName string) (int, error) {

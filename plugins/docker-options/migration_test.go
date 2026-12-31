@@ -419,6 +419,60 @@ func TestRemoveDockerOptionFromPhases_MatchesNonCanonicalStoredOption(t *testing
 	}
 }
 
+// TestRemoveDockerOptionsFromPhases checks that removing options in one update
+// gives the same result as removing them one by one, and leaves the other
+// phases and scopes alone
+func TestRemoveDockerOptionsFromPhases(t *testing.T) {
+	stored := []string{"--restart always", "--restart 'always'", "--restart=always", "--restart 'always", "--memory 1g", "--restart a b", "--restart 'a b'"}
+	cases := map[string][]string{
+		"none":             {},
+		"one":              {"--restart always"},
+		"quoted":           {`--restart "always"`},
+		"several":          {"--restart=always", "--restart 'a b'", "--missing"},
+		"cannot be parsed": {"--restart 'always", "--memory 1g"},
+	}
+
+	for name, options := range cases {
+		for _, phase := range []string{"build", "deploy", "run"} {
+			t.Run(name+" "+phase, func(t *testing.T) {
+				setupMigrationEnv(t)
+				for _, appName := range []string{"alpha", "beta"} {
+					for _, property := range []string{"_default_.build", "_default_.deploy", "_default_.run", "web." + phase} {
+						if err := common.PropertyListWrite("docker-options", appName, property, stored); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+
+				if err := RemoveDockerOptionsFromPhases("alpha", []string{phase}, options); err != nil {
+					t.Fatal(err)
+				}
+				for _, option := range options {
+					if err := RemoveDockerOptionFromPhases("beta", []string{phase}, option); err != nil {
+						t.Fatal(err)
+					}
+				}
+
+				for _, scope := range []string{"_default_", "web"} {
+					for _, other := range []string{"build", "deploy", "run"} {
+						got, err := GetDockerOptionsForProcessPhase("alpha", scope, other)
+						if err != nil {
+							t.Fatal(err)
+						}
+						want, err := GetDockerOptionsForProcessPhase("beta", scope, other)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if !equalStrings(got, want) {
+							t.Errorf("%s.%s = %q, want %q", scope, other, got, want)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
 func equalStrings(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
