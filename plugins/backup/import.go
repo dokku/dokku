@@ -120,7 +120,7 @@ func CommandImport(backupFile string, appNames []string, serviceSpecs []string, 
 		}
 		if err != nil {
 			common.LogWarn(fmt.Sprintf("plugin reinstall failed: %v", err))
-			common.LogWarn("Run dokku plugin:install as root to finish installing the plugins, then import again")
+			common.LogWarn("Fix the errors above and import again. If an install trigger failed, run dokku plugin:install as root first")
 			failures = append(failures, "plugins")
 		}
 	}

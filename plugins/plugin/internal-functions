@@ -196,7 +196,7 @@ fn-plugin-backup-checkout() {
   declare desc="clones a git remote into an empty directory and checks out exactly the recorded commit or branch"
   declare DIR="$1" URL="$2" KIND="$3" COMMITTISH="$4"
 
-  GIT_ALLOW_PROTOCOL="file:git:http:https:ssh" git clone --no-local --origin origin --no-checkout -- "$URL" "$DIR" || return 1
+  GIT_ALLOW_PROTOCOL="file:git:http:https:ssh" git -C "$DIR" clone --no-local --origin origin --no-checkout -- "$URL" "$DIR" || return 1
   case "$KIND" in
     commit)
       git -C "$DIR" checkout -q --detach "$COMMITTISH^{commit}" || return 1
