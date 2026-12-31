@@ -2,6 +2,27 @@ package common
 
 import "testing"
 
+func TestNginxStatementRegexesReadsEveryTildeArgument(t *testing.T) {
+	cases := map[string][]string{
+		"proxy_redirect":      {"~^(.*)$", "/$1"},
+		"proxy_cookie_path":   {"~*^/(.*)$", "/"},
+		"valid_referers":      {"none", "~\\.example\\.com"},
+		"server_name":         {"a.example.com", "~^(x)$", "~^(y)$"},
+		"proxy_cookie_domain": {"~", "^(.*)$", "example.com"},
+	}
+	expected := map[string]int{"proxy_redirect": 1, "proxy_cookie_path": 1, "valid_referers": 1, "server_name": 2, "proxy_cookie_domain": 1}
+
+	for name, args := range cases {
+		if got := len(NginxStatementRegexes(name, args)); got != expected[name] {
+			t.Errorf("%s: expected %d regexes, got %d", name, expected[name], got)
+		}
+	}
+
+	if got := NginxStatementRegexes("proxy_cookie_path", []string{"~*^/(.*)$", "/"}); len(got) != 1 || !got[0].Caseless || got[0].Pattern != "^/(.*)$" {
+		t.Errorf("expected a caseless regex without its prefix, got %+v", got)
+	}
+}
+
 func TestNginxRegexGroupSafety(t *testing.T) {
 	cases := map[string]struct {
 		pattern  string

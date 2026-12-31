@@ -193,6 +193,18 @@ func (p appConfigPolicy) checkDirective(statement *nginxconfig.Statement, parent
 		return nil
 	}
 
+	if name == "server_name" {
+		if err := common.CheckNginxServerName(args); err != nil {
+			return err
+		}
+	}
+
+	if !common.NginxSkipsSlashArgCheck(name) {
+		if err := common.CheckNginxSlashArgs(name, args); err != nil {
+			return err
+		}
+	}
+
 	if common.NginxServeDirectives[name] {
 		return p.checkServePath(name, args[0])
 	}
@@ -385,11 +397,12 @@ func (p appConfigPolicy) checkAliasPrefix(value string) error {
 		return nil
 	}
 
-	if strings.HasSuffix(prefix, "/") != strings.HasSuffix(value, "/") {
-		return fmt.Errorf("alias %s must end in a slash exactly when its location prefix %s does", value, prefix)
+	static := common.WithoutNginxVariables(value, "")
+	if strings.HasSuffix(prefix, "/") != strings.HasSuffix(static, "/") {
+		return fmt.Errorf("alias %s must end in a slash exactly when its location prefix %s does, also when its variables are empty", value, prefix)
 	}
 
-	if !strings.HasSuffix(value, "/") && !isWithinAny(resolvePath(filepath.Dir(value)), p.ServeDirs, false) {
+	if !strings.HasSuffix(static, "/") && !isWithinAny(resolvePath(filepath.Dir(static)), p.ServeDirs, false) {
 		return fmt.Errorf("alias %s without a trailing slash must be inside an allowed directory, since its location prefix also matches longer names", value)
 	}
 

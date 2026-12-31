@@ -120,6 +120,11 @@ func NginxUriArgs(name string, args []string) []string {
 		return args[1:2]
 	case "try_files", "index":
 		return args
+	case "add_before_body", "add_after_body", "auth_request", "mirror":
+		if args[0] == "off" {
+			return nil
+		}
+		return args[:1]
 	case "error_page":
 		target := args[len(args)-1]
 		if isNginxRedirectTarget(target) {
@@ -154,7 +159,8 @@ type NginxPathRules struct {
 // CheckNginxUriVariables returns an error if a value has a . or .. segment, also when percent encoded or once its
 // variables are removed or replaced by a slash, or uses a variable or capture the rules do not allow
 func CheckNginxUriVariables(name string, value string, rules NginxPathRules) error {
-	for _, candidate := range []string{value, WithoutNginxVariables(value, ""), WithoutNginxVariables(value, "/")} {
+	path := NginxUriPath(value)
+	for _, candidate := range []string{path, WithoutNginxVariables(path, ""), WithoutNginxVariables(path, "/")} {
 		if hasNginxDotSegmentDecoded(candidate) {
 			return fmt.Errorf("%s may not use a . or .. path segment, also next to a variable", name)
 		}
@@ -182,6 +188,49 @@ func CheckNginxUriVariables(name string, value string, rules NginxPathRules) err
 	}
 
 	return nil
+}
+
+// NginxUriPath returns the part of a uri before its query string, which nginx splits off at the first ?
+func NginxUriPath(value string) string {
+	if index := strings.Index(value, "?"); index >= 0 {
+		return value[:index]
+	}
+	return value
+}
+
+// CheckNginxSlashArgs returns an error if an argument that starts with / has a . or .. segment before its query string,
+// also when percent encoded. It covers every directive that takes a uri, including ones the other rules do not know
+func CheckNginxSlashArgs(name string, args []string) error {
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "/") && hasNginxDotSegmentDecoded(NginxUriPath(arg)) {
+			return fmt.Errorf("%s may not use a . or .. path segment", name)
+		}
+	}
+	return nil
+}
+
+// CheckNginxServerName returns an error if a server_name argument contains a /, since nginx uses the
+// server name as $host for requests without a Host header
+func CheckNginxServerName(args []string) error {
+	for _, arg := range args {
+		if !strings.HasPrefix(arg, "~") && strings.Contains(arg, "/") {
+			return fmt.Errorf("server_name %s may not contain a /", arg)
+		}
+	}
+	return nil
+}
+
+// NginxSkipsSlashArgCheck returns whether a directive's arguments starting with / are not request uris: file
+// paths that other rules check, location and if patterns, and server names
+func NginxSkipsSlashArgCheck(name string) bool {
+	if NginxServeDirectives[name] || NginxReadDirectives[name] || NginxLogDirectives[name] || NginxCacheDirectives[name] {
+		return true
+	}
+	switch name {
+	case "include", "location", "if", "server_name", "auth_basic_user_file":
+		return true
+	}
+	return false
 }
 
 // WithoutNginxVariables returns a value with every variable, including numbered captures, replaced

@@ -116,17 +116,31 @@ func NginxStatementRegexes(name string, args []string) []NginxRegex {
 		if len(args) > 0 {
 			return []NginxRegex{{args[0], false}}
 		}
-	case "server_name":
-		regexes := []NginxRegex{}
-		for _, arg := range args {
-			if strings.HasPrefix(arg, "~") {
-				regexes = append(regexes, NginxRegex{arg[1:], false})
-			}
-		}
-		return regexes
 	}
 
-	return nil
+	return nginxTildeRegexes(args)
+}
+
+// nginxTildeRegexes returns every argument written as a regex with ~ or ~*, or following a lone ~ or ~*. Directives
+// such as server_name, proxy_redirect, proxy_cookie_path and valid_referers set numbered captures when such a regex
+// matches, so every one is treated as setting captures
+func nginxTildeRegexes(args []string) []NginxRegex {
+	regexes := []NginxRegex{}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "~" || arg == "~*":
+			if i+1 < len(args) {
+				regexes = append(regexes, NginxRegex{args[i+1], arg == "~*"})
+				i++
+			}
+		case strings.HasPrefix(arg, "~*"):
+			regexes = append(regexes, NginxRegex{arg[2:], true})
+		case strings.HasPrefix(arg, "~"):
+			regexes = append(regexes, NginxRegex{arg[1:], false})
+		}
+	}
+	return regexes
 }
 
 // NginxRegexGroupSafety returns, for each numbered group of a regex, whether the group can match

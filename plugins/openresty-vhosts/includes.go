@@ -103,6 +103,18 @@ func (c includeCheck) checkDirective(statement *nginxconfig.Statement, parent st
 		return fmt.Errorf("directive %q may not use a unix socket", name)
 	}
 
+	if name == "server_name" {
+		if err := common.CheckNginxServerName(args); err != nil {
+			return err
+		}
+	}
+
+	if !common.NginxSkipsSlashArgCheck(name) {
+		if err := common.CheckNginxSlashArgs(name, args); err != nil {
+			return err
+		}
+	}
+
 	if common.NginxLogDirectives[name] && len(args) > 0 {
 		return checkIncludeLogPath(name, args[0])
 	}
