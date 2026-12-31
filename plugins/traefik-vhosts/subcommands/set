@@ -47,6 +47,16 @@ cmd-traefik-set() {
     "$PLUGIN_CORE_AVAILABLE_PATH/common/common" validate-ip-list "$VALUE" || dokku_log_fail "Unable to set ${KEY}"
   fi
 
+  if [[ "$KEY" == "api-vhost" ]] && [[ -n "$VALUE" ]]; then
+    if ! [[ "$VALUE" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]; then
+      dokku_log_fail "Invalid value for ${KEY}: must be a host name made of letters, digits, dots and hyphens"
+    fi
+  fi
+
+  if [[ "$KEY" == "basic-auth-username" ]] && [[ -n "$VALUE" ]] && [[ "$VALUE" == *,* ]]; then
+    dokku_log_fail "Invalid value for ${KEY}: must not contain commas"
+  fi
+
   if [[ -n "$VALUE" ]]; then
     dokku_log_info2_quiet "Setting ${KEY} to ${VALUE}"
     fn-plugin-property-write "traefik" "$APP" "$KEY" "$VALUE"

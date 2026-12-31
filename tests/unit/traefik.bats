@@ -1086,6 +1086,37 @@ setup_traefik_healthcheck_invalid_scheme() {
   jq '.healthchecks.web[0].scheme = "tcp"' "$APP_REPO_DIR/app-readiness.json" >"$APP_REPO_DIR/app.json"
 }
 
+@test "(traefik:set) --global api-vhost validation" {
+  run /bin/bash -c "dokku traefik:set --global api-vhost 'traefik.example.com\`'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid value for api-vhost: must be a host name made of letters, digits, dots and hyphens"
+
+  run /bin/bash -c "dokku traefik:set --global api-vhost api.example.com"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku traefik:set --global api-vhost"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+}
+
+@test "(traefik:set) --global basic-auth-username validation" {
+  run /bin/bash -c "dokku traefik:set --global basic-auth-username 'one,two'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Invalid value for basic-auth-username: must not contain commas"
+
+  run /bin/bash -c "dokku traefik:set --global basic-auth-username 'one'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+}
+
 @test "(traefik:set) --global publish-addresses" {
   RESTORE_PUBLISH_ADDRESSES="$(dokku traefik:report --global --traefik-global-publish-addresses)"
 
