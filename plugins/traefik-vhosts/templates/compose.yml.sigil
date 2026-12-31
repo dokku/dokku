@@ -1,7 +1,7 @@
 ---
 services:
   traefik:
-    image: "{{ $.TRAEFIK_IMAGE }}"
+    image: {{ printf "%q" $.TRAEFIK_IMAGE }}
     command:
       - --entrypoints.http.address=:80
       {{ if $.TRAEFIK_LETSENCRYPT_EMAIL }}
@@ -10,23 +10,23 @@ services:
       - --entrypoints.https.address=:443
       {{ end }}
       {{ if and ($.TRAEFIK_API_ENTRY_POINT) ($.TRAEFIK_API_ENTRY_POINT_ADDRESS) }}
-      - --entrypoints.{{ $.TRAEFIK_API_ENTRY_POINT }}.address={{ $.TRAEFIK_API_ENTRY_POINT_ADDRESS }}
+      - {{ printf "--entrypoints.%s.address=%s" $.TRAEFIK_API_ENTRY_POINT $.TRAEFIK_API_ENTRY_POINT_ADDRESS | printf "%q" }}
       {{ end }}
       - --providers.docker
       - --providers.docker.exposedByDefault=false
-      - --api={{ $.TRAEFIK_API_ENABLED }}
-      - --api.dashboard={{ $.TRAEFIK_DASHBOARD_ENABLED }}
+      - {{ printf "--api=%s" $.TRAEFIK_API_ENABLED | printf "%q" }}
+      - {{ printf "--api.dashboard=%s" $.TRAEFIK_DASHBOARD_ENABLED | printf "%q" }}
 
-      - --log.level={{ $.TRAEFIK_LOG_LEVEL }}
+      - {{ printf "--log.level=%s" $.TRAEFIK_LOG_LEVEL | printf "%q" }}
       - --log.format=json
 
       {{ if $.TRAEFIK_LETSENCRYPT_EMAIL }}
-      - --certificatesresolvers.leresolver.acme.caserver={{ $.TRAEFIK_LETSENCRYPT_SERVER }}
-      - --certificatesresolvers.leresolver.acme.email={{ $.TRAEFIK_LETSENCRYPT_EMAIL }}
+      - {{ printf "--certificatesresolvers.leresolver.acme.caserver=%s" $.TRAEFIK_LETSENCRYPT_SERVER | printf "%q" }}
+      - {{ printf "--certificatesresolvers.leresolver.acme.email=%s" $.TRAEFIK_LETSENCRYPT_EMAIL | printf "%q" }}
       - --certificatesresolvers.leresolver.acme.storage=/data/acme.json
       {{ if and (eq $.TRAEFIK_CHALLENGE_MODE "dns") ($.TRAEFIK_DNS_PROVIDER) }}
       - --certificatesresolvers.leresolver.acme.dnschallenge=true
-      - --certificatesresolvers.leresolver.acme.dnschallenge.provider={{ $.TRAEFIK_DNS_PROVIDER }}
+      - {{ printf "--certificatesresolvers.leresolver.acme.dnschallenge.provider=%s" $.TRAEFIK_DNS_PROVIDER | printf "%q" }}
       {{ else }}
       - --certificatesresolvers.leresolver.acme.tlschallenge=true
       {{ end }}
@@ -39,7 +39,7 @@ services:
       {{ $env_key := index $env_parts 0 }}
       {{ $env_value := index $env_parts 1 }}
       {{ if $env_key }}
-      - {{ $env_key | replace "dns-provider-" "" | upper }}={{ $env_value }}
+      - {{ printf "%s=%s" ($env_key | replace "dns-provider-" "" | upper) $env_value | printf "%q" }}
       {{ end }}
       {{ end }}
     {{ end }}
@@ -53,14 +53,18 @@ services:
       {{ if eq $.TRAEFIK_API_ENABLED "true" }}
       # Dashboard
       - "traefik.enable=true"
-      - "traefik.http.routers.api.rule=Host(`{{ $.TRAEFIK_API_VHOST }}`)"
+      - {{ printf "traefik.http.routers.api.rule=Host(`%s`)" $.TRAEFIK_API_VHOST | printf "%q" }}
       - "traefik.http.routers.api.service=api@internal"
-      - "traefik.http.routers.api.entrypoints={{ if $.TRAEFIK_API_ENTRY_POINT }}{{ $.TRAEFIK_API_ENTRY_POINT }}{{ else if $.TRAEFIK_LETSENCRYPT_EMAIL }}https{{ else }}http{{ end }}"
+      {{ if $.TRAEFIK_API_ENTRY_POINT }}
+      - {{ printf "traefik.http.routers.api.entrypoints=%s" $.TRAEFIK_API_ENTRY_POINT | printf "%q" }}
+      {{ else }}
+      - "traefik.http.routers.api.entrypoints={{ if $.TRAEFIK_LETSENCRYPT_EMAIL }}https{{ else }}http{{ end }}"
+      {{ end }}
       {{ end }}
 
       {{ if $.TRAEFIK_BASIC_AUTH }}
       - "traefik.http.routers.api.middlewares=auth"
-      - "traefik.http.middlewares.auth.basicauth.users={{ $.TRAEFIK_BASIC_AUTH }}"
+      - {{ printf "traefik.http.middlewares.auth.basicauth.users=%s" $.TRAEFIK_BASIC_AUTH | printf "%q" }}
       {{ end }}
 
       {{ if and ($.TRAEFIK_LETSENCRYPT_EMAIL) (not $.TRAEFIK_API_ENTRY_POINT) }}
@@ -71,15 +75,15 @@ services:
 
     ports:
       {{ range $addr := $.TRAEFIK_PUBLISH_ADDRESSES | split "," }}
-      - "{{ if $addr }}{{ $addr }}:{{ end }}80:80"
+      - {{ if $addr }}{{ printf "%s:80:80" $addr | printf "%q" }}{{ else }}"80:80"{{ end }}
       {{ end }}
       {{ if $.TRAEFIK_LETSENCRYPT_EMAIL }}
       {{ range $addr := $.TRAEFIK_PUBLISH_ADDRESSES | split "," }}
-      - "{{ if $addr }}{{ $addr }}:{{ end }}443:443"
+      - {{ if $addr }}{{ printf "%s:443:443" $addr | printf "%q" }}{{ else }}"443:443"{{ end }}
       {{ end }}
       {{ end }}
       {{ if and ($.TRAEFIK_API_ENTRY_POINT) ($.TRAEFIK_API_ENTRY_POINT_ADDRESS) }}
-      - "{{ $.TRAEFIK_API_ENTRY_POINT_ADDRESS }}:{{ $.TRAEFIK_API_ENTRY_POINT_PORT }}"
+      - {{ printf "%s:%s" $.TRAEFIK_API_ENTRY_POINT_ADDRESS $.TRAEFIK_API_ENTRY_POINT_PORT | printf "%q" }}
       {{ end }}
 
     restart: unless-stopped

@@ -1339,3 +1339,27 @@ setup_openresty_readiness_healthcheck_headers() {
   echo "status: $status"
   assert_success
 }
+
+@test "(openresty:show-config) keeps special characters in a value" {
+  local value=$'INFO "a" \\ # b: c\n    hostname: example'
+  dokku openresty:set --global letsencrypt-email "$value"
+  dokku openresty:show-config >"$BATS_TEST_TMPDIR/compose.yml"
+  dokku openresty:set --global letsencrypt-email
+
+  run /bin/bash -c "docker compose -p openresty -f '$BATS_TEST_TMPDIR/compose.yml' config --format json >'$BATS_TEST_TMPDIR/compose.json'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run jq -r '.services.openresty.environment.OPENRESTY_LETSENCRYPT_EMAIL' "$BATS_TEST_TMPDIR/compose.json"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "$value"
+
+  run jq -r '.services.openresty | has("hostname")' "$BATS_TEST_TMPDIR/compose.json"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "false"
+}

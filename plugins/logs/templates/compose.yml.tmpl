@@ -1,7 +1,7 @@
 ---
 services:
   vector:
-    image: "{{ $.VectorImage }}"
+    image: {{ printf "%q" $.VectorImage }}
 
     command:
       - "--config"
@@ -16,7 +16,7 @@ services:
     {{- if $.VectorNetworks }}
     networks:
       {{- range $name := $.VectorNetworks }}
-      {{ $name }}: {}
+      {{ printf "%q" $name }}: {}
       {{- end }}
     {{- else }}
     network_mode: bridge
@@ -32,8 +32,8 @@ services:
 
 networks:
   {{- range $name := $.VectorNetworks }}
-  {{ $name }}:
-    name: {{ $name }}
+  {{ printf "%q" $name }}:
+    name: {{ printf "%q" $name }}
     external: true
   {{- end }}
 {{- end }}

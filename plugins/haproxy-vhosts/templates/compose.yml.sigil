@@ -1,18 +1,18 @@
 ---
 services:
   haproxy:
-    image: "{{ $.HAPROXY_IMAGE }}"
+    image: {{ printf "%q" $.HAPROXY_IMAGE }}
 
     environment:
       - EASYHAPROXY_DISCOVER=docker
       - EASYHAPROXY_LABEL_PREFIX=haproxy
-      - EASYHAPROXY_LOG_LEVEL={{ $.HAPROXY_LOG_LEVEL }}
-      - EASYHAPROXY_REFRESH_CONF={{ $.HAPROXY_REFRESH_CONF }}
-      - CERTBOT_LOG_LEVEL={{ $.HAPROXY_LOG_LEVEL }}
-      - HAPROXY_LOG_LEVEL={{ $.HAPROXY_LOG_LEVEL }}
+      - {{ printf "EASYHAPROXY_LOG_LEVEL=%s" $.HAPROXY_LOG_LEVEL | printf "%q" }}
+      - {{ printf "EASYHAPROXY_REFRESH_CONF=%s" $.HAPROXY_REFRESH_CONF | printf "%q" }}
+      - {{ printf "CERTBOT_LOG_LEVEL=%s" $.HAPROXY_LOG_LEVEL | printf "%q" }}
+      - {{ printf "HAPROXY_LOG_LEVEL=%s" $.HAPROXY_LOG_LEVEL | printf "%q" }}
       {{ if $.HAPROXY_LETSENCRYPT_EMAIL }}
-      - EASYHAPROXY_CERTBOT_EMAIL={{ $.HAPROXY_LETSENCRYPT_EMAIL }}
-      - EASYHAPROXY_CERTBOT_SERVER={{ $.HAPROXY_LETSENCRYPT_SERVER }}
+      - {{ printf "EASYHAPROXY_CERTBOT_EMAIL=%s" $.HAPROXY_LETSENCRYPT_EMAIL | printf "%q" }}
+      - {{ printf "EASYHAPROXY_CERTBOT_SERVER=%s" $.HAPROXY_LETSENCRYPT_SERVER | printf "%q" }}
       {{ end }}
       - HAPROXY_STATS_ENABLE=false
 
@@ -20,11 +20,11 @@ services:
 
     ports:
       {{ range $addr := $.HAPROXY_PUBLISH_ADDRESSES | split "," }}
-      - "{{ if $addr }}{{ $addr }}:{{ end }}80:80"
+      - {{ if $addr }}{{ printf "%s:80:80" $addr | printf "%q" }}{{ else }}"80:80"{{ end }}
       {{ end }}
       {{ if $.HAPROXY_LETSENCRYPT_EMAIL }}
       {{ range $addr := $.HAPROXY_PUBLISH_ADDRESSES | split "," }}
-      - "{{ if $addr }}{{ $addr }}:{{ end }}443:443"
+      - {{ if $addr }}{{ printf "%s:443:443" $addr | printf "%q" }}{{ else }}"443:443"{{ end }}
       {{ end }}
       {{ end }}
 
