@@ -10,11 +10,13 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/dokku/dokku/plugins/common"
 	"github.com/ryanuber/columnize"
@@ -1103,12 +1105,20 @@ func CommandClusterAdd(profileName string, role string, remoteHost string, serve
 		return fmt.Errorf("Unable to call apt-get install command over ssh: %w", err)
 	}
 
+	installerFolder, err := createInstallerFolder(ctx, remoteHost, incomingProfile.AllowUknownHosts, common.CallSshCommandWithContext)
+	if err != nil {
+		return err
+	}
+	defer removeInstallerFolder(installerFolder, remoteHost, incomingProfile.AllowUknownHosts, common.CallSshCommandWithContext)
+	installerPath := installerFolder + "/k3s-installer.sh"
+	executorPath := installerFolder + "/k3s-installer-executor.sh"
+
 	common.LogInfo2Quiet("Downloading k3s installer")
 	err = retrySshCommand(ctx, "download k3s installer", common.SshCommandInput{
 		Command: "curl",
 		Args: []string{
 			"-fsSL",
-			"-o /tmp/k3s-installer.sh",
+			"-o " + installerPath,
 			"https://get.k3s.io",
 		},
 		AllowUknownHosts: incomingProfile.AllowUknownHosts,
@@ -1124,7 +1134,7 @@ func CommandClusterAdd(profileName string, role string, remoteHost string, serve
 		Command: "chmod",
 		Args: []string{
 			"0755",
-			"/tmp/k3s-installer.sh",
+			installerPath,
 		},
 		AllowUknownHosts: incomingProfile.AllowUknownHosts,
 		RemoteHost:       remoteHost,
@@ -1152,20 +1162,14 @@ func CommandClusterAdd(profileName string, role string, remoteHost string, serve
 	}
 	defer os.Remove(tmpFile.Name())
 
-	scriptContent := fmt.Sprintf(`#!/usr/bin/env bash
-set -x
-export INSTALL_K3S_VERSION=%s
-
-/tmp/k3s-installer.sh "$@"`, lowestNodeVersion)
-
-	if _, err := tmpFile.WriteString(scriptContent); err != nil {
+	if _, err := tmpFile.WriteString(installerExecutorScript(installerPath, lowestNodeVersion)); err != nil {
 		return fmt.Errorf("failed to write to temporary file: %w", err)
 	}
 	tmpFile.Close()
 
 	sftpCopyCmd, err := common.CallSftpCopy(common.SftpCopyInput{
 		AllowUknownHosts: incomingProfile.AllowUknownHosts,
-		DestinationPath:  "/tmp/k3s-installer-executor.sh",
+		DestinationPath:  executorPath,
 		RemoteHost:       remoteHost,
 		SourcePath:       tmpFile.Name(),
 	})
@@ -1180,7 +1184,7 @@ export INSTALL_K3S_VERSION=%s
 		Command: "chmod",
 		Args: []string{
 			"0755",
-			"/tmp/k3s-installer-executor.sh",
+			executorPath,
 		},
 		AllowUknownHosts: incomingProfile.AllowUknownHosts,
 		RemoteHost:       remoteHost,
@@ -1217,7 +1221,7 @@ export INSTALL_K3S_VERSION=%s
 
 	common.LogInfo2Quiet(fmt.Sprintf("Adding %s k3s cluster", nodeName))
 	err = retrySshCommand(ctx, "run k3s installer", common.SshCommandInput{
-		Command:          "/tmp/k3s-installer-executor.sh",
+		Command:          executorPath,
 		Args:             args,
 		AllowUknownHosts: incomingProfile.AllowUknownHosts,
 		RemoteHost:       remoteHost,
@@ -1332,6 +1336,12 @@ func ensureK3sNotInstalled(ctx context.Context, remoteHost string, allowUnknownH
 		}
 	}
 
+	return fmt.Errorf("Unable to check for an existing k3s install on %s over ssh: %s", remoteHost, sshFailureDetail(result, err))
+}
+
+// sshFailureDetail describes why a command run over ssh did not give the
+// expected result
+func sshFailureDetail(result common.SshResult, err error) string {
 	detail := fmt.Sprintf("exit code %d", result.ExitCode)
 	if err != nil && strings.TrimSpace(err.Error()) != "" {
 		detail = strings.TrimSpace(err.Error())
@@ -1340,7 +1350,56 @@ func ensureK3sNotInstalled(ctx context.Context, remoteHost string, allowUnknownH
 	} else if err == nil && result.ExitCode == 0 {
 		detail = fmt.Sprintf("unexpected output %q", strings.TrimSpace(result.Stdout))
 	}
-	return fmt.Errorf("Unable to check for an existing k3s install on %s over ssh: %s", remoteHost, detail)
+	return detail
+}
+
+// installerFolderPattern matches the folder createInstallerFolder asks for
+var installerFolderPattern = regexp.MustCompile(`^/tmp/dokku-k3s-installer\.[A-Za-z0-9]{10}$`)
+
+// createInstallerFolder creates a new folder on a remote host for the k3s
+// installer files, which only the ssh user and root can access, and returns its
+// path. The path is the last line of stdout, as a login profile can print more.
+func createInstallerFolder(ctx context.Context, remoteHost string, allowUnknownHosts bool, run sshRunner) (string, error) {
+	result, err := run(ctx, common.SshCommandInput{
+		Command:          "mktemp",
+		Args:             []string{"-d", "/tmp/dokku-k3s-installer.XXXXXXXXXX"},
+		AllowUknownHosts: allowUnknownHosts,
+		RemoteHost:       remoteHost,
+	})
+	if err == nil && result.ExitCode == 0 {
+		if folder := lastOutputLine(result.Stdout); installerFolderPattern.MatchString(folder) {
+			return folder, nil
+		}
+	}
+	return "", fmt.Errorf("Unable to create a folder for the k3s installer on %s over ssh: %s", remoteHost, sshFailureDetail(result, err))
+}
+
+// removeInstallerFolder removes the folder made by createInstallerFolder. It
+// does not use the context of the command, so that it also runs after an
+// interrupt, and only warns on failure, as the node may have joined already.
+func removeInstallerFolder(folder string, remoteHost string, allowUnknownHosts bool, run sshRunner) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	result, err := run(ctx, common.SshCommandInput{
+		Command:          "rm",
+		Args:             []string{"-rf", folder},
+		AllowUknownHosts: allowUnknownHosts,
+		RemoteHost:       remoteHost,
+	})
+	if err != nil || result.ExitCode != 0 {
+		common.LogWarn(fmt.Sprintf("Unable to remove %s on %s: %s", folder, remoteHost, sshFailureDetail(result, err)))
+	}
+}
+
+// installerExecutorScript returns the script that runs the k3s installer at the
+// given path for a k3s version
+func installerExecutorScript(installerPath string, version string) string {
+	return fmt.Sprintf(`#!/usr/bin/env bash
+set -x
+export INSTALL_K3S_VERSION=%s
+
+%s "$@"`, version, installerPath)
 }
 
 // lastOutputLine returns the last non-empty line of command output, trimmed
