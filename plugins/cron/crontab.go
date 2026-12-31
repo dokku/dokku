@@ -259,7 +259,7 @@ func writeCronTab() error {
 		return deleteCrontab()
 	}
 
-	data := cronTemplateData(tasks, crontabMailValue("mailfrom"), crontabMailValue("mailto"))
+	data := cronTemplateData(withValidMailto(tasks), crontabMailValue("mailfrom"), crontabMailValue("mailto"))
 
 	t, err := getCronTemplate()
 	if err != nil {

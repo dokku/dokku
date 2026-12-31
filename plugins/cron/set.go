@@ -64,3 +64,19 @@ func crontabMailValue(key string) string {
 
 	return value
 }
+
+// withValidMailto returns the tasks to write to the crontab. A task's own mailto
+// that is not valid is left out with a warning, so that the task itself and the
+// rest of the crontab are still written.
+func withValidMailto(tasks []CronTask) []CronTask {
+	valid := make([]CronTask, 0, len(tasks))
+	for _, task := range tasks {
+		if err := validateMailValue("mailto", task.Mailto); err != nil {
+			common.LogWarn(fmt.Sprintf("Leaving the mailto of cron task %s out of the crontab: %s", task.ID, err.Error()))
+			task.Mailto = ""
+		}
+		valid = append(valid, task)
+	}
+
+	return valid
+}

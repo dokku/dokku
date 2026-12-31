@@ -1,6 +1,7 @@
 package cron
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -98,5 +99,35 @@ func TestCrontabMailValue(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestWithValidMailto(t *testing.T) {
+	tests := []struct {
+		name   string
+		mailto string
+		want   string
+	}{
+		{name: "address", mailto: "ops@example.com", want: "ops@example.com"},
+		{name: "list of addresses", mailto: "ops@example.com,root", want: "ops@example.com,root"},
+		{name: "empty quotes", mailto: `""`, want: `""`},
+		{name: "unset", mailto: "", want: ""},
+		{name: "leading underscore", mailto: "_ops@example.com", want: ""},
+		{name: "list with a space", mailto: "ops@example.com, dev@example.com", want: ""},
+		{name: "too long", mailto: strings.Repeat("a", maxMailValueLength+1), want: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			first := CronTask{ID: "first", Schedule: "@daily", AltCommand: "/bin/true", LogFile: "/var/log/dokku/first.log", Mailto: tt.mailto}
+			second := CronTask{ID: "second", Schedule: "@hourly", AltCommand: "/bin/false", Mailto: "dev@example.com"}
+			want := first
+			want.Mailto = tt.want
+
+			got := withValidMailto([]CronTask{first, second})
+			if !reflect.DeepEqual(got, []CronTask{want, second}) {
+				t.Errorf("withValidMailto() = %+v, want %+v", got, []CronTask{want, second})
+			}
+		})
 	}
 }
