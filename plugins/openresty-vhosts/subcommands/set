@@ -38,7 +38,7 @@ cmd-openresty-set() {
     "$PLUGIN_CORE_AVAILABLE_PATH/common/common" validate-ip-list "$VALUE" || dokku_log_fail "Unable to set ${KEY}"
   fi
 
-  if [[ -n "$VALUE" ]] && ! fn-in-array "$KEY" "${GLOBAL_ONLY_KEYS[@]}"; then
+  if [[ -n "$VALUE" ]] && { ! fn-in-array "$KEY" "${GLOBAL_ONLY_KEYS[@]}" || [[ "$KEY" == "allow-regex-captures" ]]; }; then
     "$PLUGIN_CORE_AVAILABLE_PATH/common/common" validate-nginx-property --log-root "$(fn-openresty-log-root)" -- "$KEY" "$VALUE" || dokku_log_fail "Unable to set ${KEY}"
   fi
 

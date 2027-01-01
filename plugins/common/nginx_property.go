@@ -26,6 +26,8 @@ var (
 	nginxLogPathRegex    = regexp.MustCompile(`^/[A-Za-z0-9._/-]+$`)
 	nginxLogFormatRegex  = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 	nginxUnsafeCharacter = regexp.MustCompile("[;{}'\"`#\\\\\\r\\n]")
+	nginxDNSName         = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
+	nginxStatusZone      = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 	nginxImageReference  = regexp.MustCompile(`^([a-z0-9][a-z0-9.-]*(:[0-9]+)?/)?[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?(@sha256:[a-f0-9]{64})?$`)
 )
 
@@ -83,6 +85,13 @@ func ValidateNginxPropertyValue(key string, value string) error {
 			return fmt.Errorf("Invalid value for %s: must be an absolute path", key)
 		}
 		return nil
+	case "dns-resolver":
+		return nginxValidateResolver(key, value)
+	case "dns-zone":
+		if len(value) > 253 || !nginxDNSName.MatchString(value) {
+			return fmt.Errorf("Invalid value for %s: must be a DNS name such as docker", key)
+		}
+		return nil
 	case "validation-image":
 		if !nginxImageReference.MatchString(value) {
 			return fmt.Errorf("Invalid value for %s: must be a docker image reference", key)
@@ -103,6 +112,78 @@ func ValidateNginxPropertyValue(key string, value string) error {
 	}
 
 	return nil
+}
+
+// nginxValidateResolver checks a dns-resolver value: one or more resolver addresses (an IP address or DNS name with an optional
+// port, with IPv6 addresses in brackets), followed by the valid, ipv4, ipv6 or status_zone options of the nginx resolver directive
+func nginxValidateResolver(key string, value string) error {
+	invalid := fmt.Errorf("Invalid value for %s: must be one or more resolver addresses such as 127.0.0.1:1053, optionally followed by valid=, ipv4=, ipv6= or status_zone= options", key)
+	addresses := 0
+	for _, field := range strings.Fields(value) {
+		if name, option, ok := strings.Cut(field, "="); ok {
+			var err error
+			switch name {
+			case "valid":
+				err = nginxMatchPropertyValue(key, option, nginxTimeRegex, "")
+			case "ipv4", "ipv6":
+				err = nginxOneOfPropertyValue(key, option, []string{"on", "off"})
+			case "status_zone":
+				err = nginxMatchPropertyValue(key, option, nginxStatusZone, "")
+			default:
+				err = invalid
+			}
+			if err != nil || addresses == 0 {
+				return invalid
+			}
+			continue
+		}
+
+		if !nginxResolverAddress(field) {
+			return invalid
+		}
+		addresses++
+	}
+
+	if addresses == 0 {
+		return invalid
+	}
+
+	return nil
+}
+
+// nginxResolverAddress reports whether a value is an IP address or DNS name with an optional port, with IPv6 addresses in brackets
+func nginxResolverAddress(value string) bool {
+	host, port := value, ""
+	if strings.HasPrefix(value, "[") {
+		end := strings.Index(value, "]")
+		if end < 0 {
+			return false
+		}
+		host, port = value[1:end], strings.TrimPrefix(value[end+1:], ":")
+		if value[end+1:] != "" && !strings.HasPrefix(value[end+1:], ":") {
+			return false
+		}
+		if ip := net.ParseIP(host); ip == nil || ip.To4() != nil {
+			return false
+		}
+	} else {
+		if before, after, ok := strings.Cut(value, ":"); ok {
+			host, port = before, after
+		}
+		if net.ParseIP(host) == nil && (len(host) > 253 || !nginxDNSName.MatchString(host)) {
+			return false
+		}
+	}
+
+	if port == "" {
+		return !strings.HasSuffix(value, ":")
+	}
+	if !nginxIntegerRegex.MatchString(port) || len(port) > 5 {
+		return false
+	}
+	number := 0
+	fmt.Sscanf(port, "%d", &number)
+	return number > 0 && number <= 65535
 }
 
 func nginxMatchPropertyValue(key string, value string, pattern *regexp.Regexp, description string) error {

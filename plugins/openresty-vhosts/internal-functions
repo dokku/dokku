@@ -323,6 +323,11 @@ fn-openresty-validate-properties() {
       fi
     done
   done
+
+  value="$(fn-plugin-property-get "openresty" "--global" "allow-regex-captures" "")"
+  if [[ -n "$value" ]] && ! "$PLUGIN_CORE_AVAILABLE_PATH/common/common" validate-nginx-property --log-root "$(fn-openresty-log-root)" -- "allow-regex-captures" "$value"; then
+    dokku_log_fail "Invalid openresty allow-regex-captures value for --global. Update it with: dokku openresty:set --global allow-regex-captures <value>"
+  fi
 }
 
 fn-openresty-check-include-file() {
