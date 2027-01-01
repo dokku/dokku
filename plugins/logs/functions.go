@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html/template"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"text/template"
 
 	"github.com/dokku/dokku/plugins/common"
 )
@@ -79,6 +80,19 @@ func getComposeFile() ([]byte, error) {
 	return contents, nil
 }
 
+// writeComposeFile renders the contents of a compose template with the given data
+func writeComposeFile(w io.Writer, contents []byte, data vectorTemplateData) error {
+	tmpl, err := template.New("compose.yml").Parse(string(contents))
+	if err != nil {
+		return fmt.Errorf("Unable to parse compose template: %s", err)
+	}
+	if err := tmpl.Execute(w, data); err != nil {
+		return fmt.Errorf("Unable to execute compose template: %s", err)
+	}
+
+	return nil
+}
+
 func startVectorContainer(vectorImage string) error {
 	if !common.IsComposeInstalled() {
 		return errors.New("Required docker compose plugin is not installed")
@@ -99,11 +113,6 @@ func startVectorContainer(vectorImage string) error {
 		return fmt.Errorf("Unable to read compose template: %s", err)
 	}
 
-	tmpl, err := template.New("compose.yml").Parse(string(contents))
-	if err != nil {
-		return fmt.Errorf("Unable to parse compose template: %s", err)
-	}
-
 	dokkuLibRoot := os.Getenv("DOKKU_LIB_HOST_ROOT")
 	if dokkuLibRoot == "" {
 		dokkuLibRoot = os.Getenv("DOKKU_LIB_ROOT")
@@ -121,8 +130,8 @@ func startVectorContainer(vectorImage string) error {
 		VectorNetworks: getVectorNetworks(),
 	}
 
-	if err := tmpl.Execute(tmpFile, data); err != nil {
-		return fmt.Errorf("Unable to execute compose template: %s", err)
+	if err := writeComposeFile(tmpFile, contents, data); err != nil {
+		return err
 	}
 
 	return common.ComposeUp(common.ComposeUpInput{
@@ -180,11 +189,6 @@ func stopVectorContainer() error {
 		return fmt.Errorf("Unable to read compose template: %s", err)
 	}
 
-	tmpl, err := template.New("compose.yml").Parse(string(contents))
-	if err != nil {
-		return fmt.Errorf("Unable to parse compose template: %s", err)
-	}
-
 	dokkuLibRoot := os.Getenv("DOKKU_LIB_HOST_ROOT")
 	if dokkuLibRoot == "" {
 		dokkuLibRoot = os.Getenv("DOKKU_LIB_ROOT")
@@ -202,8 +206,8 @@ func stopVectorContainer() error {
 		VectorNetworks: getVectorNetworks(),
 	}
 
-	if err := tmpl.Execute(tmpFile, data); err != nil {
-		return fmt.Errorf("Unable to execute compose template: %s", err)
+	if err := writeComposeFile(tmpFile, contents, data); err != nil {
+		return err
 	}
 
 	return common.ComposeDown(common.ComposeDownInput{

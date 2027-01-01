@@ -15,6 +15,7 @@ teardown() {
   if [[ -n "${RESTORE_PUBLISH_ADDRESSES+x}" ]]; then
     dokku caddy:set --global publish-addresses "$RESTORE_PUBLISH_ADDRESSES" >/dev/null || true
   fi
+  dokku caddy:set --global log-level >/dev/null || true
   global_teardown
   destroy_app
   dokku caddy:stop
@@ -856,4 +857,28 @@ setup_caddy_readiness_healthcheck_headers() {
   echo "status: $status"
   assert_success
   assert_output "127.0.0.1:80"
+}
+
+@test "(caddy:show-config) keeps special characters but not trailing spaces in a value" {
+  local value=$'INFO "a" \\ # b: c\n    hostname: example'
+  dokku caddy:set --global log-level "$value "
+  dokku caddy:show-config >"$BATS_TEST_TMPDIR/compose.yml"
+  dokku caddy:set --global log-level
+
+  run /bin/bash -c "docker compose -p caddy -f '$BATS_TEST_TMPDIR/compose.yml' config --format json >'$BATS_TEST_TMPDIR/compose.json'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run jq -r '.services.caddy.labels["caddy.log.level"]' "$BATS_TEST_TMPDIR/compose.json"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "${value^^}"
+
+  run jq -r '.services.caddy | has("hostname")' "$BATS_TEST_TMPDIR/compose.json"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "false"
 }

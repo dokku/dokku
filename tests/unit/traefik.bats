@@ -22,6 +22,7 @@ teardown() {
   if [[ -n "${RESTORE_PUBLISH_ADDRESSES+x}" ]]; then
     dokku traefik:set --global publish-addresses "$RESTORE_PUBLISH_ADDRESSES" >/dev/null || true
   fi
+  dokku traefik:set --global log-level >/dev/null || true
   global_teardown
   destroy_app
   dokku traefik:stop
@@ -1138,4 +1139,28 @@ setup_traefik_healthcheck_invalid_scheme() {
   echo "output: $output"
   echo "status: $status"
   assert_output "1"
+}
+
+@test "(traefik:show-config) keeps special characters but not trailing spaces in a value" {
+  local value=$'INFO "a" \\ # b: c\n    hostname: example'
+  dokku traefik:set --global log-level "$value "
+  dokku traefik:show-config >"$BATS_TEST_TMPDIR/compose.yml"
+  dokku traefik:set --global log-level
+
+  run /bin/bash -c "docker compose -p traefik -f '$BATS_TEST_TMPDIR/compose.yml' config --format json >'$BATS_TEST_TMPDIR/compose.json'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run jq -r '.services.traefik.command[] | select(startswith("--log.level="))' "$BATS_TEST_TMPDIR/compose.json"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "--log.level=${value^^}"
+
+  run jq -r '.services.traefik | has("hostname")' "$BATS_TEST_TMPDIR/compose.json"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "false"
 }

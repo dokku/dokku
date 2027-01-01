@@ -1,24 +1,24 @@
 ---
 services:
   openresty:
-    image: "{{ $.OPENRESTY_IMAGE }}"
+    image: {{ printf "%q" $.OPENRESTY_IMAGE }}
 
     environment:
       - OPENRESTY_LABEL_PREFIX=openresty.
       {{ if $.OPENRESTY_LETSENCRYPT_EMAIL }}
-      - OPENRESTY_LETSENCRYPT_EMAIL={{ $.OPENRESTY_LETSENCRYPT_EMAIL }}
-      - OPENRESTY_LETSENCRYPT_CA={{ $.OPENRESTY_LETSENCRYPT_SERVER }}
+      - {{ printf "OPENRESTY_LETSENCRYPT_EMAIL=%s" $.OPENRESTY_LETSENCRYPT_EMAIL | trim | printf "%q" }}
+      - {{ printf "OPENRESTY_LETSENCRYPT_CA=%s" $.OPENRESTY_LETSENCRYPT_SERVER | trim | printf "%q" }}
       {{ end }}
 
     network_mode: bridge
 
     ports:
       {{ range $addr := $.OPENRESTY_PUBLISH_ADDRESSES | split "," }}
-      - "{{ if $addr }}{{ $addr }}:{{ end }}80:80"
+      - {{ if $addr }}{{ printf "%s:80:80" $addr | printf "%q" }}{{ else }}"80:80"{{ end }}
       {{ end }}
       {{ if $.OPENRESTY_LETSENCRYPT_EMAIL }}
       {{ range $addr := $.OPENRESTY_PUBLISH_ADDRESSES | split "," }}
-      - "{{ if $addr }}{{ $addr }}:{{ end }}443:443"
+      - {{ if $addr }}{{ printf "%s:443:443" $addr | printf "%q" }}{{ else }}"443:443"{{ end }}
       {{ end }}
       {{ end }}
 

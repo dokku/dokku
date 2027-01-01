@@ -1,18 +1,18 @@
 ---
 services:
   caddy:
-    image: "{{ $.CADDY_IMAGE }}"
+    image: {{ printf "%q" $.CADDY_IMAGE }}
 
     environment:
       - CADDY_INGRESS_NETWORKS=bridge
-      - CADDY_DOCKER_POLLING_INTERVAL={{ $.CADDY_POLLING_INTERVAL }}
+      - {{ printf "CADDY_DOCKER_POLLING_INTERVAL=%s" $.CADDY_POLLING_INTERVAL | trim | printf "%q" }}
 
     labels: # Global options
       - caddy.log.format=json
-      - caddy.log.level={{ $.CADDY_LOG_LEVEL }}
+      - {{ printf "caddy.log.level=%s" $.CADDY_LOG_LEVEL | trim | printf "%q" }}
       {{ if $.CADDY_LETSENCRYPT_EMAIL }}
-      - "caddy.email={{ $.CADDY_LETSENCRYPT_EMAIL }}"
-      - "caddy.acme_ca={{ $.CADDY_LETSENCRYPT_SERVER }}"
+      - {{ printf "caddy.email=%s" $.CADDY_LETSENCRYPT_EMAIL | printf "%q" }}
+      - {{ printf "caddy.acme_ca=%s" $.CADDY_LETSENCRYPT_SERVER | printf "%q" }}
       {{ else }}
       - "caddy.auto_https=off"
       {{ end }}
@@ -21,11 +21,11 @@ services:
 
     ports:
       {{ range $addr := $.CADDY_PUBLISH_ADDRESSES | split "," }}
-      - "{{ if $addr }}{{ $addr }}:{{ end }}80:80"
+      - {{ if $addr }}{{ printf "%s:80:80" $addr | printf "%q" }}{{ else }}"80:80"{{ end }}
       {{ end }}
       {{ if $.CADDY_LETSENCRYPT_EMAIL }}
       {{ range $addr := $.CADDY_PUBLISH_ADDRESSES | split "," }}
-      - "{{ if $addr }}{{ $addr }}:{{ end }}443:443"
+      - {{ if $addr }}{{ printf "%s:443:443" $addr | printf "%q" }}{{ else }}"443:443"{{ end }}
       {{ end }}
       {{ end }}
 
