@@ -467,3 +467,14 @@ func TestCheckAppConfigTimeout(t *testing.T) {
 		t.Fatal("expected a check that runs out of time to fail")
 	}
 }
+
+func TestCheckAppConfigByteLimit(t *testing.T) {
+	tp := newTestPolicy(t)
+	config := "server { listen 80; }\n"
+	if err := tp.checkConfig(t, config+strings.Repeat("# padding\n", int(checkMaxBytes)/10)); err == nil {
+		t.Fatal("expected a config over the byte limit to be refused")
+	}
+	if err := tp.checkConfig(t, config); err != nil {
+		t.Fatalf("expected a small config to be allowed, got: %v", err)
+	}
+}

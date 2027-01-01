@@ -180,3 +180,22 @@ func TestCheckIncludeFileTimeout(t *testing.T) {
 		t.Fatal("expected a check that runs out of time to fail")
 	}
 }
+
+func TestCheckIncludeFileByteLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.conf")
+	small := "add_header X-Test 1;\n"
+	if err := os.WriteFile(path, []byte(small+strings.Repeat("# padding\n", int(checkMaxBytes)/10)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := CheckIncludeFile(path, "server", false, true, false); err == nil {
+		t.Fatal("expected an include file over the byte limit to be refused")
+	}
+
+	if err := os.WriteFile(path, []byte(small), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckIncludeFile(path, "server", false, true, false); err != nil {
+		t.Fatalf("expected a small include file to be allowed, got: %v", err)
+	}
+}

@@ -10,11 +10,22 @@ import (
 	"time"
 
 	"github.com/dokku/nginx-config-validator/presets"
+	"github.com/dokku/nginx-config-validator/rules"
 	validator "github.com/dokku/nginx-config-validator/validator"
 )
 
 // checkTimeout is the longest a check of one include file may take
 var checkTimeout = 60 * time.Second
+
+// checkMaxBytes is the most an include file may hold, which keeps the memory a check uses low
+var checkMaxBytes int64 = 1 << 20
+
+// checkLimits returns the validator's limits with dokku's smaller byte limit
+func checkLimits() validator.Limits {
+	limits := validator.DefaultLimits
+	limits.MaxBytes = checkMaxBytes
+	return limits
+}
 
 // includeBlocks are the blocks an include file can be placed in
 var includeBlocks = map[string]bool{
@@ -49,7 +60,7 @@ func CheckIncludeFile(path string, block string, allowScripting bool, allowVaria
 	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 	defer cancel()
 
-	report, err := validator.Check(ctx, validator.Input{
+	report, err := validator.CheckWith(ctx, validator.Input{
 		FS:       os.DirFS("/"),
 		Entry:    entry,
 		Context:  block,
@@ -58,7 +69,7 @@ func CheckIncludeFile(path string, block string, allowScripting bool, allowVaria
 		AllowScripting:        allowScripting,
 		AllowVariablePaths:    allowVariablePaths,
 		AllowFragmentCaptures: allowRegexCaptures,
-	}.Policy())
+	}.Policy(), rules.Catalog(), checkLimits())
 	if err != nil {
 		return fmt.Errorf("unable to check %s: %w", path, err)
 	}

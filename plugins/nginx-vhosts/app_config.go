@@ -12,11 +12,22 @@ import (
 
 	"github.com/dokku/dokku/plugins/common"
 	"github.com/dokku/nginx-config-validator/presets"
+	"github.com/dokku/nginx-config-validator/rules"
 	validator "github.com/dokku/nginx-config-validator/validator"
 )
 
 // checkTimeout is the longest a check of one app config may take
 var checkTimeout = 60 * time.Second
+
+// checkMaxBytes is the most an app config and the files it includes may hold in total, which keeps the memory a check uses low
+var checkMaxBytes int64 = 1 << 20
+
+// checkLimits returns the validator's limits with dokku's smaller byte limit
+func checkLimits() validator.Limits {
+	limits := validator.DefaultLimits
+	limits.MaxBytes = checkMaxBytes
+	return limits
+}
 
 // CheckAppConfig checks that a rendered app nginx config only uses allowed paths
 func CheckAppConfig(appName string, configPath string) error {
@@ -60,12 +71,12 @@ func checkAppConfig(app presets.DokkuApp, configPath string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 	defer cancel()
 
-	report, err := validator.Check(ctx, validator.Input{
+	report, err := validator.CheckWith(ctx, validator.Input{
 		FS:       os.DirFS("/"),
 		Entry:    entry,
 		Context:  "http",
 		ConfRoot: app.ConfRoot,
-	}, app.Policy())
+	}, app.Policy(), rules.Catalog(), checkLimits())
 	if err != nil {
 		return fmt.Errorf("unable to check %s: %w", configPath, err)
 	}
