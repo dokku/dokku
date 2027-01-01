@@ -106,7 +106,7 @@ func TestTemplate_HTTPOnlyBasicProxy(t *testing.T) {
 	mustContain(t, out, "proxy_pass  http://app-5000;")
 	mustContain(t, out, "upstream app-5000 {")
 	mustNotContain(t, out, "resolver ")
-	mustNotContain(t, out, "$dokku_upstream")
+	mustNotContain(t, out, "$request_uri;")
 	mustContain(t, out, "error_page 500 501 502 503")
 	mustContain(t, out, "server_name app.example.com;")
 	mustNotContain(t, out, "ssl_certificate")
@@ -130,8 +130,8 @@ func TestTemplate_HTTPOnlyBasicProxyWithResolver(t *testing.T) {
 	mustContain(t, out, "listen      [::]:80;")
 	mustContain(t, out, "resolver 127.0.0.1:1053 valid=10s ipv6=off;")
 	mustContain(t, out, "resolver_timeout 5s;")
-	mustContain(t, out, `set $dokku_upstream "app.web.bridge.docker:5000";`)
-	mustContain(t, out, "proxy_pass http://$dokku_upstream;")
+	mustContain(t, out, "proxy_pass http://app.web.bridge.docker:5000$request_uri;")
+	mustNotContain(t, out, "set $")
 	mustNotContain(t, out, "upstream app-5000 {")
 }
 
@@ -346,7 +346,7 @@ func TestTemplate_NoWebListenersReturns502(t *testing.T) {
 	v["DOKKU_APP_WEB_LISTENERS"] = ""
 	out := renderTemplate(t, v)
 	mustContain(t, out, "return 502;")
-	mustNotContain(t, out, "proxy_pass http://$dokku_upstream;")
+	mustNotContain(t, out, "$request_uri;")
 	mustNotContain(t, out, "proxy_pass  http://app-5000;")
 }
 
@@ -367,8 +367,7 @@ func TestTemplate_GRPCNoSSLWithResolver(t *testing.T) {
 	v["PROXY_UPSTREAM_PORTS"] = "50051"
 	out := renderTemplate(t, v)
 	mustContain(t, out, "resolver 127.0.0.1:1053 valid=10s ipv6=off;")
-	mustContain(t, out, `set $dokku_upstream "app.web.bridge.docker:50051";`)
-	mustContain(t, out, "grpc_pass grpc://$dokku_upstream;")
+	mustContain(t, out, "grpc_pass grpc://app.web.bridge.docker:50051$request_uri;")
 }
 
 func TestTemplate_GRPCS(t *testing.T) {
@@ -505,7 +504,7 @@ func TestTemplate_RouteUpstreamRenderedInResolverMode(t *testing.T) {
 	v["PROXY_ROUTES"] = "api|5001|/api/v0|0"
 	v["PROXY_ROUTE_LISTENERS"] = "api|5001|10.0.0.3:5001"
 	out := renderTemplate(t, v)
-	mustContain(t, out, "proxy_pass http://$dokku_upstream;")
+	mustContain(t, out, "proxy_pass http://app.web.bridge.docker:5000$request_uri;")
 	mustContain(t, out, "proxy_pass http://app-api-5001;")
 	mustContain(t, out, "upstream app-api-5001 {")
 	mustNotContain(t, out, "upstream app-5000 {")
