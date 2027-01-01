@@ -31,7 +31,7 @@ teardown() {
   echo "status: $status"
   assert_failure
   assert_output_contains "Custom nginx.conf.sigil failed validation"
-  assert_output_contains "include path $ROOT_ONLY_FILE is not readable"
+  assert_output_contains "include path $ROOT_ONLY_FILE is not in an allowed directory"
   assert_output_not_contains "$ROOT_ONLY_VALUE"
 }
 
@@ -41,7 +41,7 @@ teardown() {
   echo "status: $status"
   assert_failure
   assert_output_contains "Custom nginx.conf.sigil failed validation"
-  assert_output_contains "access_log path $UNLISTED_LOG_FILE is not in an allowed directory"
+  assert_output_contains "access_log path $UNLISTED_LOG_FILE is not allowed: it is not in an allowed directory"
 
   run /bin/bash -c "test -e $UNLISTED_LOG_FILE"
   echo "output: $output"
@@ -55,7 +55,7 @@ teardown() {
   echo "status: $status"
   assert_failure
   assert_output_contains "Custom nginx.conf.sigil failed validation"
-  assert_output_contains "proxy_cache_path path $UNLISTED_CACHE_DIR is not in an allowed directory"
+  assert_output_contains "proxy_cache_path path $UNLISTED_CACHE_DIR is not allowed: it is not in an allowed directory"
 
   run /bin/bash -c "stat -c %U $UNLISTED_CACHE_DIR"
   echo "output: $output"
@@ -84,7 +84,7 @@ teardown() {
   echo "status: $status"
   assert_failure
   assert_output_contains "Custom nginx.conf.sigil failed validation"
-  assert_output_contains "alias path /var/log/nginx/ is not in an allowed directory"
+  assert_output_contains "alias path /var/log/nginx/ is not allowed: it is not in an allowed directory"
 }
 
 @test "(nginx-vhosts) app nginx.conf.sigil rewrite with request variable" {
@@ -93,7 +93,7 @@ teardown() {
   echo "status: $status"
   assert_failure
   assert_output_contains "Custom nginx.conf.sigil failed validation"
-  assert_output_contains "rewrite may not use variables or regex captures unless allow-variable-paths is enabled"
+  assert_output_contains 'rewrite /$arg_p may not use the $arg_p variable'
 }
 
 @test "(nginx-vhosts) app nginx.conf.sigil rewrite with request variable and allow-variable-paths" {
@@ -107,7 +107,7 @@ teardown() {
   echo "status: $status"
   assert_failure
   assert_output_contains "Custom nginx.conf.sigil failed validation"
-  assert_output_contains 'rewrite may not use the $arg_p variable'
+  assert_output_contains 'rewrite /$arg_p may not use the $arg_p variable'
 }
 
 @test "(nginx-vhosts) app nginx.conf.sigil dot segment next to a variable" {
@@ -121,7 +121,7 @@ teardown() {
   echo "status: $status"
   assert_failure
   assert_output_contains "Custom nginx.conf.sigil failed validation"
-  assert_output_contains "try_files may not use a . or .. path segment"
+  assert_output_contains 'try_files /..$uri may not use the . or .. segment ..'
 }
 
 @test "(nginx-vhosts) app nginx.conf.sigil script handlers" {
@@ -130,7 +130,7 @@ teardown() {
   echo "status: $status"
   assert_failure
   assert_output_contains "Custom nginx.conf.sigil failed validation"
-  assert_output_contains "the content_by_lua_block directive is not allowed unless allow-scripting is enabled"
+  assert_output_contains "the content_by_lua_block directive runs code in nginx worker processes, which needs the allow-scripting nginx property"
 }
 
 @test "(nginx-vhosts) app nginx.conf.sigil script handlers with allow-scripting" {
@@ -142,7 +142,7 @@ teardown() {
   run deploy_app python "dokku@$DOKKU_DOMAIN:$TEST_APP" script_handler_callback
   echo "output: $output"
   echo "status: $status"
-  assert_output_not_contains "is not allowed unless allow-scripting is enabled"
+  assert_output_not_contains "needs the allow-scripting nginx property"
 }
 
 @test "(nginx-vhosts) app nginx.conf.sigil socket upstream" {
@@ -151,7 +151,7 @@ teardown() {
   echo "status: $status"
   assert_failure
   assert_output_contains "Custom nginx.conf.sigil failed validation"
-  assert_output_contains "proxy_pass may not use a unix socket"
+  assert_output_contains "proxy_pass http://unix:/var/run/docker.sock:/ may not use a unix socket"
 }
 
 @test "(nginx-vhosts) app nginx.conf.sigil with allowed serve paths" {

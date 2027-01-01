@@ -70,20 +70,6 @@ func TestValidateNginxPropertyValue(t *testing.T) {
 	}
 }
 
-func TestIsDisallowedNginxDirective(t *testing.T) {
-	for _, name := range []string{"perl_modules", "perl_require", "init_by_lua_block", "init_by_lua_file", "load_module", "ssl_engine"} {
-		if !IsDisallowedNginxDirective(name) {
-			t.Errorf("expected %s to be disallowed", name)
-		}
-	}
-
-	for _, name := range []string{"location", "proxy_pass", "add_header", "content_by_lua_block", "client_max_body_size"} {
-		if IsDisallowedNginxDirective(name) {
-			t.Errorf("expected %s to be allowed", name)
-		}
-	}
-}
-
 func TestValidateNginxLogPath(t *testing.T) {
 	for _, value := range []string{"", "off", "/dev/null", "/dev/stdout", "/dev/stderr", "/var/log/nginx/app-access.log", "/var/log/nginx/apps/app.log"} {
 		if err := ValidateNginxLogPath("access-log-path", value, "/var/log/nginx"); err != nil {
@@ -94,91 +80,6 @@ func TestValidateNginxLogPath(t *testing.T) {
 	for _, value := range []string{"/var/log/nginx", "/var/log/nginx/", "/var/log/nginx/../app.log", "/var/log/nginx/./app.log", "/var/log/nginx-other/app.log", "/home/dokku/app/ENV", "relative.log", "/var/log/nginx/app.log;"} {
 		if err := ValidateNginxLogPath("access-log-path", value, "/var/log/nginx"); err == nil {
 			t.Errorf("expected %q to be rejected", value)
-		}
-	}
-}
-
-func TestIsScriptingNginxDirective(t *testing.T) {
-	for _, name := range []string{"content_by_lua_block", "access_by_lua_file", "set_by_lua", "header_filter_by_lua_block", "js_content", "js_set", "js_import"} {
-		if !IsScriptingNginxDirective(name) {
-			t.Errorf("expected %s to be a scripting directive", name)
-		}
-	}
-
-	for _, name := range []string{"location", "proxy_pass", "lua_shared_dict", "root"} {
-		if IsScriptingNginxDirective(name) {
-			t.Errorf("expected %s not to be a scripting directive", name)
-		}
-	}
-}
-
-func TestNginxDirectiveTargetsUnixSocket(t *testing.T) {
-	cases := []struct {
-		name     string
-		args     []string
-		parent   string
-		expected bool
-	}{
-		{"proxy_pass", []string{"http://unix:/var/run/docker.sock:/"}, "location", true},
-		{"fastcgi_pass", []string{"unix:/run/php/php-fpm.sock"}, "location", true},
-		{"uwsgi_pass", []string{"UNIX:/tmp/app.sock"}, "location", true},
-		{"server", []string{"unix:/tmp/app.sock"}, "upstream", true},
-		{"proxy_pass", []string{"http://127.0.0.1:5000"}, "location", false},
-		{"server", []string{"unix:/tmp/app.sock"}, "http", false},
-		{"add_header", []string{"X-Socket", "unix:/tmp/app.sock"}, "server", false},
-	}
-
-	for _, c := range cases {
-		if actual := NginxDirectiveTargetsUnixSocket(c.name, c.args, c.parent); actual != c.expected {
-			t.Errorf("expected %s %v in %s to return %v", c.name, c.args, c.parent, c.expected)
-		}
-	}
-}
-
-func TestNginxVariables(t *testing.T) {
-	names := NginxVariables("/srv/$host/${uri}/$1.html")
-	expected := []string{"host", "uri", "1"}
-	if len(names) != len(expected) {
-		t.Fatalf("expected %v, got %v", expected, names)
-	}
-	for i := range expected {
-		if names[i] != expected[i] {
-			t.Fatalf("expected %v, got %v", expected, names)
-		}
-	}
-
-	for _, name := range []string{"host", "uri", "document_uri", "1", "9"} {
-		if !IsSafeNginxPathVariable(name) {
-			t.Errorf("expected %s to be safe", name)
-		}
-	}
-
-	for _, name := range []string{"arg_p", "request_uri", "http_host", "args", "server_name", "10"} {
-		if IsSafeNginxPathVariable(name) {
-			t.Errorf("expected %s not to be safe", name)
-		}
-	}
-}
-
-func TestNginxUriArgs(t *testing.T) {
-	cases := []struct {
-		name     string
-		args     []string
-		expected int
-	}{
-		{"rewrite", []string{"^", "/$arg_p", "break"}, 1},
-		{"rewrite", []string{"^", "https://$host$request_uri?", "permanent"}, 0},
-		{"rewrite", []string{"^", "$scheme://$host$request_uri"}, 0},
-		{"rewrite", []string{"^/(.*)$", "/x/$request_uri", "redirect"}, 0},
-		{"error_page", []string{"404", "/$arg_p"}, 1},
-		{"error_page", []string{"404", "https://example.com/$request_uri"}, 0},
-		{"try_files", []string{"$uri", "/index.html"}, 2},
-		{"return", []string{"301", "/$arg_p"}, 0},
-	}
-
-	for _, c := range cases {
-		if actual := len(NginxUriArgs(c.name, c.args)); actual != c.expected {
-			t.Errorf("expected %s %v to have %d uri args, got %d", c.name, c.args, c.expected, actual)
 		}
 	}
 }

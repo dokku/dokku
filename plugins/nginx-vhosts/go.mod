@@ -4,7 +4,8 @@ go 1.27.4
 
 require (
 	github.com/dokku/dokku/plugins/common v0.0.0-00010101000000-000000000000
-	github.com/dokku/nginx-config-parser v0.1.2
+	github.com/dokku/nginx-config-parser v0.2.0
+	github.com/dokku/nginx-config-validator v0.1.0
 	github.com/gliderlabs/sigil v0.13.0
 	github.com/spf13/pflag v1.1.0
 )
@@ -22,7 +23,7 @@ require (
 	github.com/jmespath/go-jmespath v0.4.0 // indirect
 	github.com/joho/godotenv v1.5.1 // indirect
 	github.com/kr/fs v0.1.0 // indirect
-	github.com/mattn/go-colorable v0.1.14 // indirect
+	github.com/mattn/go-colorable v0.1.16 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/melbahja/goph v1.5.2 // indirect
 	github.com/mgood/go-posix v0.0.0-20150821180505-948c005421f5 // indirect

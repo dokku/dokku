@@ -132,12 +132,3 @@ func nginxHasParentSegment(value string) bool {
 
 	return false
 }
-
-// IsDisallowedNginxDirective returns whether a directive loads code or modules into the nginx master process
-func IsDisallowedNginxDirective(name string) bool {
-	if strings.HasPrefix(name, "perl") || strings.HasPrefix(name, "init_by_lua") {
-		return true
-	}
-
-	return name == "load_module" || name == "ssl_engine"
-}

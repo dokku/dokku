@@ -417,10 +417,10 @@ Any user that can run `nginx:set` for an app can enable this property for it. In
 
 #### Allowing variable paths
 
-An app-supplied `nginx.conf.sigil` may not use variables or regex captures in the paths nginx serves files from (`root`, `alias` and the `*_store` directives), in `rewrite` replacements, or in `try_files`, `index` and `error_page` targets. Static paths, such as those in the default template, are allowed, and redirects to an `http://`, `https://` or `$scheme://` url are not checked. Variables can be allowed per app or globally via the `allow-variable-paths` property.
+An app-supplied `nginx.conf.sigil` may not use variables in the paths nginx serves files from (`root`, `alias` and the `*_store` directives), in `rewrite` replacements, or in `try_files`, `index`, `error_page` and other uri targets. Static paths, such as those in the default template, are allowed, and redirects to an `http://`, `https://` or `$scheme://` url are not checked. Variables can be allowed per app or globally via the `allow-variable-paths` property. Regex captures such as `$1` stay refused in those paths and targets either way.
 
 ```shell
-# allow variables and regex captures in file paths and uri targets for an app
+# allow variables in file paths and uri targets for an app
 dokku nginx:set node-js-app allow-variable-paths true
 
 # allow them for all apps
@@ -430,7 +430,7 @@ dokku nginx:set --global allow-variable-paths true
 dokku nginx:set node-js-app allow-variable-paths false
 ```
 
-When enabled, the variables and captures must still follow the rules in the [nginx.conf.sigil documentation](/docs/appendices/file-formats/nginx-conf-sigil.md), which keep them from reaching files outside the allowed directories. Those rules are a best effort, so only enable this property for apps whose `nginx.conf.sigil` is trusted. Any user that can run `nginx:set` for an app can enable this property for it.
+When enabled, the variables must still follow the rules in the [nginx.conf.sigil documentation](/docs/appendices/file-formats/nginx-conf-sigil.md#paths-in-app-templates), which keep them from reaching files outside the allowed directories. Those rules are a best effort, so only enable this property for apps whose `nginx.conf.sigil` is trusted. Any user that can run `nginx:set` for an app can enable this property for it.
 
 #### Available template variables
 
@@ -552,7 +552,7 @@ An empty value always unsets the property. When an app uses the `k3s` scheduler,
 | access-log-format         | empty string                          | string  | Name of custom log format to use (log format must be specified elsewhere)           |
 | access-log-path           | `${NGINX_LOG_ROOT}/${APP}-access.log` | string  | Log path for nginx access logs (set to `off` to disable)                            |
 | allow-scripting           | `false`                               | boolean | Allows Lua and njs handlers in an app-supplied `nginx.conf.sigil`                   |
-| allow-variable-paths      | `false`                               | boolean | Allows variables and regex captures in file paths and uri targets of an app-supplied `nginx.conf.sigil` |
+| allow-variable-paths      | `false`                               | boolean | Allows variables in file paths and uri targets of an app-supplied `nginx.conf.sigil` |
 | bind-address-ipv4         | `0.0.0.0`                             | string  | Default IPv4 address, or comma-separated list of addresses, to bind to              |
 | bind-address-ipv6         | `[::]`                                | string  | Default IPv6 address, or comma-separated list of addresses, to bind to              |
 | client-max-body-size      | `1m`                                  | string  | Size (with units) of client request body (usually modified for file uploads)        |
@@ -843,7 +843,7 @@ All nginx-vhosts properties are settable at both the app and global scope.
 | `access-log-format` | app + global | none | `--nginx-access-log-format`, `--nginx-global-access-log-format`, `--nginx-computed-access-log-format` | Custom nginx `log_format` directive used for the access log |
 | `access-log-path` | app + global | _`{nginx-log-root}/{app}-access.log`_ | `--nginx-access-log-path`, `--nginx-global-access-log-path`, `--nginx-computed-access-log-path` | Path inside the nginx container where access logs are written |
 | `allow-scripting` | app + global | `false` | `--nginx-allow-scripting`, `--nginx-global-allow-scripting`, `--nginx-computed-allow-scripting` | When `true`, allows Lua and njs handlers in an app-supplied `nginx.conf.sigil` |
-| `allow-variable-paths` | app + global | `false` | `--nginx-allow-variable-paths`, `--nginx-global-allow-variable-paths`, `--nginx-computed-allow-variable-paths` | When `true`, allows variables and regex captures in file paths and uri targets of an app-supplied `nginx.conf.sigil` |
+| `allow-variable-paths` | app + global | `false` | `--nginx-allow-variable-paths`, `--nginx-global-allow-variable-paths`, `--nginx-computed-allow-variable-paths` | When `true`, allows variables in file paths and uri targets of an app-supplied `nginx.conf.sigil` |
 | `bind-address-ipv4` | app + global | none | `--nginx-bind-address-ipv4`, `--nginx-global-bind-address-ipv4`, `--nginx-computed-bind-address-ipv4` | IPv4 address, or comma-separated list of addresses, the nginx server block binds to |
 | `bind-address-ipv6` | app + global | `::` | `--nginx-bind-address-ipv6`, `--nginx-global-bind-address-ipv6`, `--nginx-computed-bind-address-ipv6` | IPv6 address, or comma-separated list of addresses, the nginx server block binds to |
 | `client-body-timeout` | app + global | `60s` | `--nginx-client-body-timeout`, `--nginx-global-client-body-timeout`, `--nginx-computed-client-body-timeout` | Time allowed to read the request body from the client |

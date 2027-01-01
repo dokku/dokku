@@ -320,31 +320,14 @@ fn-openresty-validate-properties() {
   done
 }
 
-fn-openresty-include-context-files() {
-  declare desc="lists the include files that share requests with an include file: those in its directory and in the matching http or location include directory"
-  declare FILE="$1"
-  local dir context_dir context_file
-  local -a context_dirs=()
-
-  dir="$(dirname "$FILE")"
-  context_dirs=("$dir")
-  for context_dir in "${dir/http-location-includes/http-includes}" "${dir/http-includes/http-location-includes}" "${dir/openresty-location-includes/openresty-http-includes}" "${dir/openresty-http-includes/openresty-location-includes}"; do
-    [[ "$context_dir" != "$dir" ]] && [[ -d "$context_dir" ]] && context_dirs+=("$context_dir")
-  done
-
-  for context_dir in "${context_dirs[@]}"; do
-    for context_file in "$context_dir"/*.conf; do
-      [[ -f "$context_file" ]] && [[ ! -L "$context_file" ]] || continue
-      echo "$context_file"
-    done
-  done
-}
-
 fn-openresty-check-include-file() {
-  declare desc="fails if an app-supplied include file uses a directive that is not allowed, reading regex captures from the app's other include files"
+  declare desc="fails if an app-supplied include file uses a directive that is not allowed"
   declare APP="$1" FILE="$2"
-  local allow_scripting="false" allow_variable_paths="false" context_file
-  local -a context_args=()
+  local allow_scripting="false" allow_variable_paths="false" block="server"
+
+  if [[ "$(basename "$(dirname "$FILE")")" == *location-includes* ]]; then
+    block="location"
+  fi
 
   if [[ "$(fn-openresty-computed-allow-scripting "$APP")" == "true" ]]; then
     allow_scripting="true"
@@ -354,11 +337,7 @@ fn-openresty-check-include-file() {
     allow_variable_paths="true"
   fi
 
-  for context_file in $(fn-openresty-include-context-files "$FILE"); do
-    context_args+=("--context=$context_file")
-  done
-
-  if ! "$PLUGIN_AVAILABLE_PATH/openresty-vhosts/include-check" "--allow-scripting=$allow_scripting" "--allow-variable-paths=$allow_variable_paths" "${context_args[@]}" -- "$FILE"; then
+  if ! "$PLUGIN_AVAILABLE_PATH/openresty-vhosts/include-check" "--block=$block" "--allow-scripting=$allow_scripting" "--allow-variable-paths=$allow_variable_paths" -- "$FILE"; then
     dokku_log_fail "Aborting deploy: include file is not allowed: $(basename "$FILE")"
   fi
 }

@@ -5,11 +5,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/dokku/nginx-config-validator/presets"
 )
 
 // testPolicy holds a policy pointing at temporary directories along with those directories
 type testPolicy struct {
-	policy   appConfigPolicy
+	policy   presets.DokkuApp
 	confRoot string
 	confD    string
 	logDir   string
@@ -22,7 +25,12 @@ type testPolicy struct {
 // newTestPolicy creates temporary directories and a policy that uses them
 func newTestPolicy(t *testing.T) testPolicy {
 	t.Helper()
-	base := t.TempDir()
+	return newTestPolicyAt(t, t.TempDir())
+}
+
+// newTestPolicyAt creates the directories of a test policy under base and a policy that uses them
+func newTestPolicyAt(t *testing.T, base string) testPolicy {
+	t.Helper()
 	tp := testPolicy{
 		confRoot: filepath.Join(base, "etc-nginx"),
 		confD:    filepath.Join(base, "home", "app", "nginx.conf.d"),
@@ -38,7 +46,7 @@ func newTestPolicy(t *testing.T) testPolicy {
 		}
 	}
 
-	tp.policy = appConfigPolicy{
+	tp.policy = presets.DokkuApp{
 		ConfRoot:    tp.confRoot,
 		IncludeDirs: []string{tp.confRoot, tp.confD},
 		LogDir:      tp.logDir,
@@ -61,7 +69,7 @@ func writeFile(t *testing.T, path string, contents string, mode os.FileMode) str
 func (tp testPolicy) checkConfig(t *testing.T, contents string) error {
 	t.Helper()
 	path := writeFile(t, filepath.Join(t.TempDir(), "nginx.conf"), contents, 0644)
-	return tp.policy.check(path)
+	return checkAppConfig(tp.policy, path)
 }
 
 func TestCheckAppConfigDefaultTemplate(t *testing.T) {
@@ -95,17 +103,28 @@ func TestCheckAppConfigDefaultTemplate(t *testing.T) {
 func TestCheckAppConfigAllowed(t *testing.T) {
 	tp := newTestPolicy(t)
 	tp.policy.AllowVariablePaths = true
+	for name, config := range allowedAppConfigs(t, tp) {
+		t.Run(name, func(t *testing.T) {
+			if err := tp.checkConfig(t, config); err != nil {
+				t.Fatalf("expected config to pass, got: %v", err)
+			}
+		})
+	}
+}
+
+// allowedAppConfigs writes the files the allowed configs refer to and returns the configs, by name
+func allowedAppConfigs(t *testing.T, tp testPolicy) map[string]string {
+	t.Helper()
 	writeFile(t, filepath.Join(tp.confRoot, "mime.types"), "types { text/html html; }\n", 0644)
 	writeFile(t, filepath.Join(tp.confD, "a.conf"), "add_header X-A 1;\n", 0644)
 	readable := writeFile(t, filepath.Join(tp.outside, "server.crt"), "crt", 0644)
 
-	configs := map[string]string{
+	return map[string]string{
 		"include from conf root":          "include " + filepath.Join(tp.confRoot, "mime.types") + ";",
 		"relative include":                "include mime.types;",
 		"glob include":                    "server { include " + tp.confD + "/*.conf; }",
 		"glob include without matches":    "server { include " + tp.confD + "/*.missing; }",
 		"readable certificate":            "server { ssl_certificate " + readable + "; }",
-		"certificate with variable":       "server { ssl_certificate /etc/$ssl_server_name.crt; }",
 		"inline certificate":              "server { ssl_certificate data:abc; }",
 		"log in log dir":                  "server { access_log " + filepath.Join(tp.logDir, "app.log") + " combined; }",
 		"log with variable in log dir":    "server { access_log " + tp.logDir + "/$host.log; }",
@@ -117,17 +136,14 @@ func TestCheckAppConfigAllowed(t *testing.T) {
 		"root in serve dir":               "server { root " + tp.serveDir + "; }",
 		"alias in mount dir":              "server { location /static/ { alias " + tp.mountDir + "/; autoindex on; } }",
 		"root with host variable":         "server { root " + tp.mountDir + "/$host; }",
-		"alias with uri capture":          "server { location ~ ^/s/([a-z0-9_-]+)$ { alias " + tp.mountDir + "/$1; } }",
-		"alias with file name capture":    "server { location ~* ^/i/([a-z0-9_-]+\\.(?:png|jpg))$ { alias " + tp.mountDir + "/$1; } }",
-		"alias with two captures":         "server { location ~ ^/s/([a-z]+)/([0-9]+)$ { alias " + tp.mountDir + "/$1/$2; } }",
 		"store in mount dir":              "server { location / { proxy_store " + tp.mountDir + "/$uri; proxy_pass http://127.0.0.1:5000; } }",
 		"store on":                        "server { location / { proxy_store on; } }",
-		"rewrite with uri":                "server { rewrite ^/old/([a-z0-9_-]+)$ /new/$1 last; rewrite ^ /$uri break; }",
+		"rewrite with uri":                "server { rewrite ^ /$uri break; }",
+		"redirect with dots":              "server { return 302 /../x; }",
 		"redirect with any capture":       "server { rewrite ^/old(.*)$ /new$1 permanent; }",
 		"try files":                       "server { try_files $uri $uri/ /index.html =404; }",
 		"error page":                      "server { error_page 404 /404.html; error_page 500 =200 @fallback; }",
 		"proxy to loopback":               "upstream app { server 127.0.0.1:5000; } server { location / { proxy_pass http://app; } }",
-		"if capture from host":            "server { if ($host ~ ^([a-z0-9-]+)\\.example\\.com$) { set $x 1; } root " + tp.mountDir + "/$1; }",
 		"if regex without capture use":    "server { if ($http_user_agent ~* bot) { return 403; } }",
 		"map body":                        "map $host $x { default /etc/shadow; access_log /tmp/x; }",
 		"location with absolute uri arg":  "server { location /etc/shadow { return 301 /etc/shadow; } }",
@@ -138,19 +154,25 @@ func TestCheckAppConfigAllowed(t *testing.T) {
 		"alias of a file without slashes": "server { location /favicon.ico { alias " + tp.mountDir + "/favicon.ico; } }",
 		"exact location alias":            "server { location = /robots.txt { alias " + tp.mountDir + "/robots.txt; } }",
 	}
-
-	for name, config := range configs {
-		t.Run(name, func(t *testing.T) {
-			if err := tp.checkConfig(t, config); err != nil {
-				t.Fatalf("expected config to pass, got: %v", err)
-			}
-		})
-	}
 }
 
 func TestCheckAppConfigRejected(t *testing.T) {
 	tp := newTestPolicy(t)
 	tp.policy.AllowVariablePaths = true
+	for name, config := range rejectedAppConfigs(t, tp) {
+		t.Run(name, func(t *testing.T) {
+			err := tp.checkConfig(t, config)
+			if err == nil {
+				t.Fatalf("expected config to be rejected: %s", config)
+			}
+			t.Log(err)
+		})
+	}
+}
+
+// rejectedAppConfigs writes the files and links the rejected configs refer to and returns the configs, by name
+func rejectedAppConfigs(t *testing.T, tp testPolicy) map[string]string {
+	t.Helper()
 	outsideConf := writeFile(t, filepath.Join(tp.outside, "evil.conf"), "add_header X 1;\n", 0644)
 	writeFile(t, filepath.Join(tp.confD, "nested.conf"), "access_log /etc/cron.d/x;\n", 0644)
 	if err := os.Symlink(outsideConf, filepath.Join(tp.confRoot, "link.conf")); err != nil {
@@ -160,7 +182,13 @@ func TestCheckAppConfigRejected(t *testing.T) {
 		t.Fatalf("symlink: %v", err)
 	}
 
-	configs := map[string]string{
+	return map[string]string{
+		"certificate with variable":        "server { ssl_certificate /etc/$ssl_server_name.crt; }",
+		"alias with uri capture":           "server { location ~ ^/s/([a-z0-9_-]+)$ { alias " + tp.mountDir + "/$1; } }",
+		"alias with file name capture":     "server { location ~* ^/i/([a-z0-9_-]+\\.(?:png|jpg))$ { alias " + tp.mountDir + "/$1; } }",
+		"alias with two captures":          "server { location ~ ^/s/([a-z]+)/([0-9]+)$ { alias " + tp.mountDir + "/$1/$2; } }",
+		"if capture from host":             "server { if ($host ~ ^([a-z0-9-]+)\\.example\\.com$) { set $x 1; } root " + tp.mountDir + "/$1; }",
+		"rewrite with a capture":           "server { rewrite ^/old/([a-z0-9_-]+)$ /new/$1 last; }",
 		"include outside allowed dirs":     "server { include " + outsideConf + "; }",
 		"include traversing out":           "server { include " + tp.confRoot + "/../outside/evil.conf; }",
 		"relative include traversing":      "server { include ../outside/evil.conf; }",
@@ -262,7 +290,6 @@ func TestCheckAppConfigRejected(t *testing.T) {
 		"add after body with dots":         "server { location / { add_after_body /a/%2e%2e/b; } }",
 		"auth request with dots":           "server { location / { auth_request /../x; } }",
 		"mirror with dots":                 "server { location / { mirror /../x; } }",
-		"return with dots":                 "server { return 302 /../x; }",
 		"query hides dot segment":          "server { rewrite ^ /..? break; }",
 		"query hides dots next to uri":     "server { rewrite ^ $uri/..? break; }",
 		"server name with a slash":         "server { server_name /..; root " + tp.mountDir + "; }",
@@ -272,16 +299,6 @@ func TestCheckAppConfigRejected(t *testing.T) {
 		"captures in log after redirect":   "server { location ~ ^/([a-z]+)$ { proxy_pass http://127.0.0.1:5000; proxy_redirect ~^(.*)$ /$1; access_log " + tp.logDir + "/$1.log; } }",
 		"alias ends in an empty variable":  "server { location /x { alias " + tp.mountDir + "/$host; } }",
 		"alias ends in an empty capture":   "server { if ($uri ~ \"^/y([a-z]*)$\") { set $z 1; } location /x { alias " + tp.mountDir + "/$1; } }",
-	}
-
-	for name, config := range configs {
-		t.Run(name, func(t *testing.T) {
-			err := tp.checkConfig(t, config)
-			if err == nil {
-				t.Fatalf("expected config to be rejected: %s", config)
-			}
-			t.Log(err)
-		})
 	}
 }
 
@@ -315,8 +332,8 @@ func TestCheckAppConfigIncludeCycle(t *testing.T) {
 	b := filepath.Join(tp.confD, "b.conf")
 	writeFile(t, a, "include "+b+";\n", 0644)
 	writeFile(t, b, "include "+a+";\n", 0644)
-	if err := tp.checkConfig(t, "include "+a+";"); err != nil {
-		t.Fatalf("expected included files to be checked once, got: %v", err)
+	if err := tp.checkConfig(t, "include "+a+";"); err == nil || !strings.Contains(err.Error(), "include cycle") {
+		t.Fatalf("expected an include cycle to be refused, got: %v", err)
 	}
 }
 
@@ -406,5 +423,28 @@ func TestCheckAppConfigVariablePathsNeedTheProperty(t *testing.T) {
 				t.Fatalf("expected config to be rejected for needing allow-variable-paths, got: %v", err)
 			}
 		})
+	}
+}
+
+func TestCheckAppConfigCaptureMessageNamesNoPolicySetting(t *testing.T) {
+	tp := newTestPolicy(t)
+	tp.policy.AllowVariablePaths = true
+	err := tp.checkConfig(t, "server { location ~ ^/s/([a-z]+)$ { alias "+tp.mountDir+"/$1; } }")
+	if err == nil || !strings.Contains(err.Error(), "may not use $1") {
+		t.Fatalf("expected a capture in a path to be rejected, got: %v", err)
+	}
+	if strings.Contains(err.Error(), "allow.") {
+		t.Fatalf("expected the message to name no validator policy setting, got: %v", err)
+	}
+}
+
+func TestCheckAppConfigTimeout(t *testing.T) {
+	tp := newTestPolicy(t)
+	previous := checkTimeout
+	checkTimeout = time.Nanosecond
+	t.Cleanup(func() { checkTimeout = previous })
+
+	if err := tp.checkConfig(t, "server { listen 80; }"); err == nil {
+		t.Fatal("expected a check that runs out of time to fail")
 	}
 }
