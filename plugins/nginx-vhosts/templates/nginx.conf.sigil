@@ -73,7 +73,7 @@ server {
 {{ $route_path := index $r 2 }}
 {{ $route_strip := index $r 3 }}
   location {{ $route_path }} {
-    proxy_pass http://dokku-{{ $.APP }}-{{ $route_proc }}-{{ $route_port }}{{ if eq $route_strip "1" }}/{{ end }};
+    proxy_pass http://dokku_{{ $.APP }}_{{ $route_proc }}_{{ $route_port }}{{ if eq $route_strip "1" }}/{{ end }};
     proxy_http_version 1.1;
     proxy_connect_timeout {{ $.PROXY_CONNECT_TIMEOUT }};
     proxy_read_timeout {{ $.PROXY_READ_TIMEOUT }};
@@ -103,7 +103,7 @@ server {
     gzip_vary on;
     gzip_comp_level  6;
 
-    proxy_pass  http://dokku-{{ $.APP }}-{{ $upstream_port }};
+    proxy_pass  http://dokku_{{ $.APP }}_{{ $upstream_port }};
     {{ if and $is_ssl (eq $.HTTP2_ENABLED "true") (eq $.HTTP2_PUSH_SUPPORTED "true") }}http2_push_preload on; {{ end }}
     proxy_http_version {{ $.PROXY_HTTP_VERSION }};
     proxy_connect_timeout {{ $.PROXY_CONNECT_TIMEOUT }};
@@ -242,7 +242,7 @@ server {
   {{ end }}
 
   location    / {
-    grpc_pass  grpc://dokku-{{ $.APP }}-{{ $upstream_port }};
+    grpc_pass  grpc://dokku_{{ $.APP }}_{{ $upstream_port }};
   }
 
   client_max_body_size {{ $.CLIENT_MAX_BODY_SIZE }};
@@ -254,10 +254,10 @@ server {
 
 {{ if $.DOKKU_APP_WEB_LISTENERS }}
 {{ range $upstream_port := $.PROXY_UPSTREAM_PORTS | split " " }}
-upstream dokku-{{ $.APP }}-{{ $upstream_port }} {
+upstream dokku_{{ $.APP }}_{{ $upstream_port }} {
 {{ if $.PROXY_KEEPALIVE }}  keepalive {{ $.PROXY_KEEPALIVE }};{{ end }}
 {{ if $.NGINX_DNS_RESOLVER }}
-  zone dokku-{{ $.APP }}-{{ $upstream_port }} {{ if $.NGINX_UPSTREAM_ZONE_SIZE }}{{ $.NGINX_UPSTREAM_ZONE_SIZE }}{{ else }}64k{{ end }};
+  zone dokku_{{ $.APP }}_{{ $upstream_port }} {{ if $.NGINX_UPSTREAM_ZONE_SIZE }}{{ $.NGINX_UPSTREAM_ZONE_SIZE }}{{ else }}64k{{ end }};
   resolver {{ $.NGINX_DNS_RESOLVER }} valid=10s ipv6=off;
   resolver_timeout {{ $.NGINX_DNS_RESOLVER_TIMEOUT }};
   server {{ $.DOKKU_APP_WEB_LISTENER_HOST }}:{{ $upstream_port }} resolve;
@@ -276,7 +276,7 @@ upstream dokku-{{ $.APP }}-{{ $upstream_port }} {
 {{ $route_proc := index $e 0 }}
 {{ $route_port := index $e 1 }}
 {{ $route_csv := index $e 2 }}
-upstream dokku-{{ $.APP }}-{{ $route_proc }}-{{ $route_port }} {
+upstream dokku_{{ $.APP }}_{{ $route_proc }}_{{ $route_port }} {
 {{ if $.PROXY_KEEPALIVE }}  keepalive {{ $.PROXY_KEEPALIVE }};{{ end }}
 {{ range $listener := $route_csv | split "," }}
 {{ $listener_list := $listener | split ":" }}

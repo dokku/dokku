@@ -12,9 +12,11 @@ import (
 const nginxMaxPropertyLength = 1024
 
 // nginxStrictStoredProperties are the properties whose stored values are checked against their full format when a config is built,
-// since they are new in 0.39.0 or name files, commands or resolvers
+// since they are new in 0.39.0, name files, commands or resolvers, or set listen addresses that every app shares
 var nginxStrictStoredProperties = map[string]bool{
 	"access-log-path":       true,
+	"bind-address-ipv4":     true,
+	"bind-address-ipv6":     true,
 	"dns-resolver":          true,
 	"dns-resolver-timeout":  true,
 	"dns-zone":              true,
@@ -181,6 +183,10 @@ func nginxResolverAddress(value string) bool {
 		if ip := net.ParseIP(host); ip == nil || ip.To4() == nil {
 			return false
 		}
+	}
+
+	if ip := net.ParseIP(host); ip.IsUnspecified() || ip.IsMulticast() || ip.Equal(net.IPv4bcast) {
+		return false
 	}
 
 	if port == "" {

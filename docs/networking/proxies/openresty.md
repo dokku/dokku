@@ -193,7 +193,7 @@ Snippets may not use directives that load code or modules into the OpenResty mas
 - `proxy_pass`, `fastcgi_pass`, `uwsgi_pass`, `scgi_pass`, `grpc_pass`, `memcached_pass`, `server` entries in `upstream` blocks and `resolver` addresses may not use a `unix:` socket. A `*_pass` target with a variable is allowed only when the text before the variable fixes its host.
 - Directives that run Lua or njs code in worker processes, such as `content_by_lua_block`, `access_by_lua_file` and `js_content`, are not allowed unless the `allow-scripting` property is `true`.
 
-A deploy fails if a snippet does not follow these rules or cannot be parsed.
+A deploy fails if a snippet does not follow these rules, cannot be parsed, or is larger than 1 MiB.
 
 Lua and njs handlers in snippets can be allowed per app or globally with the `allow-scripting` property. Any user that can run `openresty:set` for an app can enable it for that app.
 
