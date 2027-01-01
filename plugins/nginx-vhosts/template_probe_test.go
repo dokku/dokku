@@ -76,7 +76,7 @@ var templateEdgeValues = map[string][]string{
 	"client-body-timeout":     {"0", "1ms", "999999d"},
 	"client-header-timeout":   {"0", "999999d"},
 	"client-max-body-size":    {"0", "1", "999999g"},
-	"dns-resolver":            {"127.0.0.11", "[::1]:53", "8.8.8.8 valid=30s", "resolver.internal 10.0.0.1:5353 ipv6=off status_zone=dns"},
+	"dns-resolver":            {"127.0.0.11", "[::1]:53", "8.8.8.8 1.1.1.1", "[fe80::1] 10.0.0.1:5353"},
 	"dns-resolver-timeout":    {"0", "999999d"},
 	"dns-zone":                {"docker", "a", "internal.example", "a-b.c0"},
 	"error-log-path":          {"off", "/dev/stderr", "/var/log/nginx/a.log"},

@@ -15,13 +15,18 @@ func main() {
 	global := args.Bool("global", false, "global: inspect global property")
 	computed := args.Bool("computed", false, "computed: inspect computed property")
 	validate := args.Bool("validate", false, "validate: check a property value")
+	validateStored := args.Bool("validate-stored", false, "validate-stored: check a stored property value when a config is built")
 	err := args.Parse(os.Args[1:])
 	if err != nil {
 		os.Exit(1)
 	}
 
-	if *validate {
-		if err := nginx_vhosts.ValidatePropertyValue(args.Arg(0), args.Arg(1)); err != nil {
+	if *validate || *validateStored {
+		check := nginx_vhosts.ValidatePropertyValue
+		if *validateStored {
+			check = nginx_vhosts.ValidateStoredPropertyValue
+		}
+		if err := check(args.Arg(0), args.Arg(1)); err != nil {
 			fmt.Fprintln(os.Stderr, err.Error())
 			os.Exit(1)
 		}

@@ -203,6 +203,18 @@ is_http2_directive_supported() {
   echo $HAS_SUPPORT
 }
 
+fn-nginx-upstream-zone-size() {
+  declare desc="outputs the shared memory size for a resolving upstream zone: 16 memory pages, and at least 64k"
+  local PAGE_SIZE_KB
+
+  PAGE_SIZE_KB="$("$PLUGIN_CORE_AVAILABLE_PATH/nginx-vhosts/pagesize" 2>/dev/null)"
+  if ! [[ "$PAGE_SIZE_KB" =~ ^[0-9]+$ ]] || [[ "$PAGE_SIZE_KB" -lt 4 ]]; then
+    PAGE_SIZE_KB=4
+  fi
+
+  echo "$((PAGE_SIZE_KB * 16))k"
+}
+
 is_upstream_resolve_supported() {
   declare desc="detects whether the installed nginx version can re-resolve upstream server names with server ... resolve"
   local NGINX_VERSION="$1"
@@ -441,9 +453,10 @@ fn-nginx-vhosts-render-template() {
   local NGINX_DNS_RESOLVER="$(fn-nginx-computed-dns-resolver "$APP")"
   local NGINX_DNS_RESOLVER_TIMEOUT="$(fn-nginx-computed-dns-resolver-timeout "$APP")"
   local NGINX_DNS_ZONE="$(fn-nginx-computed-dns-zone "$APP")"
-  if [[ -n "$NGINX_DNS_RESOLVER" ]] && grep -q NGINX_DNS_RESOLVER "$NGINX_TEMPLATE" && [[ "$(is_upstream_resolve_supported "$NGINX_VERSION")" != "true" ]]; then
-    dokku_log_fail "The dns-resolver nginx property needs nginx 1.27.3 or newer, and nginx $NGINX_VERSION is installed. Upgrade nginx, or unset the property with: dokku nginx:set --global dns-resolver"
+  if [[ -n "$NGINX_DNS_RESOLVER" ]] && grep -rqs -- NGINX_DNS_RESOLVER "$NGINX_TEMPLATE" ${NGINX_INCLUDES_DIR:+"$NGINX_INCLUDES_DIR"} && [[ "$(is_upstream_resolve_supported "$NGINX_VERSION")" != "true" ]]; then
+    dokku_log_fail "The dns-resolver nginx property needs nginx 1.27.3 or newer, and nginx $NGINX_VERSION is installed. Upgrade nginx, or unset the property with 'dokku nginx:set --global dns-resolver' and 'dokku nginx:set $APP dns-resolver'"
   fi
+  local NGINX_UPSTREAM_ZONE_SIZE="$(fn-nginx-upstream-zone-size)"
   local NGINX_UNDERSCORE_IN_HEADERS="$(fn-nginx-computed-underscore-in-headers "$APP")"
   local PROXY_X_FORWARDED_FOR="$(fn-nginx-computed-x-forwarded-for-value "$APP")"
   local PROXY_X_FORWARDED_PORT="$(fn-nginx-computed-x-forwarded-port-value "$APP")"
@@ -473,6 +486,7 @@ fn-nginx-vhosts-render-template() {
     NGINX_DNS_RESOLVER="$NGINX_DNS_RESOLVER"
     NGINX_DNS_RESOLVER_TIMEOUT="$NGINX_DNS_RESOLVER_TIMEOUT"
     NGINX_DNS_ZONE="$NGINX_DNS_ZONE"
+    NGINX_UPSTREAM_ZONE_SIZE="$NGINX_UPSTREAM_ZONE_SIZE"
     HTTP2_DIRECTIVE_SUPPORTED="$HTTP2_DIRECTIVE_SUPPORTED"
     HTTP2_ENABLED="$HTTP2_ENABLED"
     HTTP2_PUSH_SUPPORTED="$HTTP2_PUSH_SUPPORTED"

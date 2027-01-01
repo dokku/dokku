@@ -20,6 +20,19 @@ func ValidatePropertyValue(key string, value string) error {
 	return nil
 }
 
+// ValidateStoredPropertyValue checks a stored nginx property value when a config is built, keeping values earlier releases accepted
+func ValidateStoredPropertyValue(key string, value string) error {
+	if err := common.ValidateStoredNginxPropertyValue(key, value); err != nil {
+		return err
+	}
+
+	if value != "" && (key == "access-log-path" || key == "error-log-path") {
+		return validateLogPath(key, value, getLogRoot())
+	}
+
+	return nil
+}
+
 // validateLogPath checks that a log path is a special target or a file inside the log directory, after following symlinks
 func validateLogPath(key string, value string, logRoot string) error {
 	if err := common.ValidateNginxLogPath(key, value, logRoot); err != nil {

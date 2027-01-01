@@ -76,7 +76,7 @@ teardown() {
   assert_success
   assert_output_not_contains "resolver "
   assert_output_not_contains " resolve;"
-  assert_output_contains "upstream ${TEST_APP}-"
+  assert_output_contains "upstream dokku-${TEST_APP}-"
 }
 
 @test "(nginx-vhosts) generated nginx.conf resolves the upstream host name when dns-resolver is set" {
@@ -95,11 +95,12 @@ teardown() {
   echo "status: $status"
   assert_success
   assert_output_contains "resolver 127.0.0.1:1053 valid=10s ipv6=off"
-  assert_output_contains "upstream ${TEST_APP}-"
-  assert_output_contains "zone ${TEST_APP}-"
+  assert_output_contains "upstream dokku-${TEST_APP}-"
+  assert_output_contains "zone dokku-${TEST_APP}-"
+  assert_output_contains " $(($(getconf PAGESIZE) / 1024 * 16))k;"
   assert_output_contains "server ${TEST_APP}.web.bridge.docker:"
   assert_output_contains " resolve;"
-  assert_output_contains "proxy_pass  http://${TEST_APP}-"
+  assert_output_contains "proxy_pass  http://dokku-${TEST_APP}-"
   assert_output_not_contains "\$request_uri;"
   assert_output_not_contains "\$dokku_upstream"
 
@@ -169,7 +170,7 @@ teardown() {
   assert_success
   assert_output_not_contains "resolver 127.0.0.1:1053"
   assert_output_not_contains " resolve;"
-  assert_output_contains "upstream ${TEST_APP}-"
+  assert_output_contains "upstream dokku-${TEST_APP}-"
 }
 
 @test "(nginx-vhosts) vendored nginx.conf.sigil renders IP-based upstream regardless of dns-resolver" {
@@ -189,7 +190,7 @@ teardown() {
   assert_success
   assert_output_not_contains "resolver 127.0.0.1:1053"
   assert_output_not_contains " resolve;"
-  assert_output_contains "upstream ${TEST_APP}-"
+  assert_output_contains "upstream dokku-${TEST_APP}-"
 }
 
 @test "(nginx-vhosts) nginx keeps the last resolved address when coredns-docker is stopped" {

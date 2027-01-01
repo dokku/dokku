@@ -39,7 +39,7 @@ Dokku can resolve nginx upstreams through [coredns-docker](https://github.com/do
 
 No `systemd-resolved` or `/etc/resolv.conf` change is required - nginx talks to `coredns-docker` directly via the `resolver` directive in each app's `nginx.conf`.
 
-This uses the `resolve` parameter of `upstream` servers, which needs nginx 1.27.3 or newer. The nginx packages in Ubuntu 22.04 and 24.04 and Debian 12 are older, so install nginx from [nginx.org](https://nginx.org/en/linux_packages.html) first. When `dns-resolver` is set on an older nginx, building the config fails with an error.
+This uses the `resolve` parameter of `upstream` servers, which needs nginx 1.27.3 or newer. The nginx packages in Ubuntu 22.04 and 24.04 and Debian 12 are older, so install nginx from [nginx.org](https://nginx.org/en/linux_packages.html) first. When `dns-resolver` is set on an older nginx, building the config fails with an error. The Docker image of Dokku ships the Ubuntu nginx package, so it cannot use resolver-based upstreams. The nginx version is read from the host's nginx, so an image set with `validation-image` must use the same nginx version as the host.
 
 To enable resolver-based upstreams:
 
@@ -57,7 +57,7 @@ dokku proxy:build-config --all
 
 The behavior is controlled by three nginx properties, each settable per app or globally:
 
-- `dns-resolver` (default: none) - the resolver address nginx talks to, such as `127.0.0.1:1053`. More than one address may be given, followed by the `valid=`, `ipv4=`, `ipv6=` or `status_zone=` options of nginx's `resolver` directive. Resolver-based upstreams are only rendered when this is set.
+- `dns-resolver` (default: none) - the resolver address nginx talks to, such as `127.0.0.1:1053`. It takes one or more IP addresses, each with an optional port and with IPv6 addresses in brackets. Host names and resolver options are not accepted, since the template sets the options itself. Resolver-based upstreams are only rendered when this is set.
 - `dns-resolver-timeout` (default: `5s`) - how long nginx waits for each DNS lookup.
 - `dns-zone` (default: `docker`) - the suffix appended to `<app>.<process-type>.<network>` when constructing the upstream hostname. It must be a DNS name.
 

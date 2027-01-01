@@ -318,8 +318,8 @@ fn-openresty-validate-properties() {
       if [[ "$key" == bind-address-ipv* ]] && [[ "$value" == *,* ]]; then
         dokku_log_fail "Invalid openresty ${key} value for ${scope}: only a single address is supported. Update it with: dokku openresty:set ${scope} ${key} <value>"
       fi
-      if ! "$PLUGIN_CORE_AVAILABLE_PATH/common/common" validate-nginx-property --log-root "$(fn-openresty-log-root)" -- "$key" "$value"; then
-        dokku_log_fail "Invalid openresty ${key} value for ${scope}. Update it with: dokku openresty:set ${scope} ${key} <value>"
+      if ! "$PLUGIN_CORE_AVAILABLE_PATH/common/common" validate-stored-nginx-property --log-root "$(fn-openresty-log-root)" -- "$key" "$value"; then
+        dokku_log_fail "Invalid openresty ${key} value for ${scope}. Update it with 'dokku openresty:set ${scope} ${key} <value>', or unset it with 'dokku openresty:set ${scope} ${key}'"
       fi
     done
   done

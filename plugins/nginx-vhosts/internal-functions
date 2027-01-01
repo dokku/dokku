@@ -517,14 +517,18 @@ fn-nginx-vhosts-validate-properties() {
   declare desc="fails if a stored app or global nginx property value is not valid for its key"
   declare APP="$1"
   local key scope value
+  local GLOBAL_ONLY_KEYS=("allow-regex-captures" "nginx-service-command" "validation-image")
   local KEYS=("access-log-format" "access-log-path" "allow-regex-captures" "allow-scripting" "allow-variable-paths" "bind-address-ipv4" "bind-address-ipv6" "client-body-timeout" "client-header-timeout" "client-max-body-size" "disable-custom-config" "dns-resolver" "dns-resolver-timeout" "dns-zone" "error-log-path" "hsts" "hsts-include-subdomains" "hsts-preload" "hsts-max-age" "http2" "http3" "keepalive-timeout" "lingering-timeout" "nginx-conf-sigil-path" "nginx-service-command" "proxy-buffer-size" "proxy-buffering" "proxy-buffers" "proxy-busy-buffers-size" "proxy-http-version" "proxy-connect-timeout" "proxy-read-timeout" "proxy-send-timeout" "proxy-keepalive" "send-timeout" "underscore-in-headers" "validation-image" "x-forwarded-for-value" "x-forwarded-port-value" "x-forwarded-proto-value" "x-forwarded-ssl")
 
   for scope in "$APP" "--global"; do
     for key in "${KEYS[@]}"; do
+      if [[ "$scope" != "--global" ]] && fn-in-array "$key" "${GLOBAL_ONLY_KEYS[@]}"; then
+        continue
+      fi
       value="$(fn-plugin-property-get "nginx" "$scope" "$key" "")"
       [[ -z "$value" ]] && continue
-      if ! "$PLUGIN_CORE_AVAILABLE_PATH/nginx-vhosts/nginx-property" --validate "$key" "$value"; then
-        dokku_log_fail "Invalid nginx ${key} value for ${scope}. Update it with: dokku nginx:set ${scope} ${key} <value>"
+      if ! "$PLUGIN_CORE_AVAILABLE_PATH/nginx-vhosts/nginx-property" --validate-stored "$key" "$value"; then
+        dokku_log_fail "Invalid nginx ${key} value for ${scope}. Update it with 'dokku nginx:set ${scope} ${key} <value>', or unset it with 'dokku nginx:set ${scope} ${key}'"
       fi
     done
   done

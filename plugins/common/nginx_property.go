@@ -11,6 +11,19 @@ import (
 // nginxMaxPropertyLength is the longest free-form property value, well below the 2048 bytes nginx reads as one token
 const nginxMaxPropertyLength = 1024
 
+// nginxStrictStoredProperties are the properties whose stored values are checked against their full format when a config is built,
+// since they are new in 0.39.0 or name files, commands or resolvers
+var nginxStrictStoredProperties = map[string]bool{
+	"access-log-path":       true,
+	"dns-resolver":          true,
+	"dns-resolver-timeout":  true,
+	"dns-zone":              true,
+	"error-log-path":        true,
+	"nginx-conf-sigil-path": true,
+	"nginx-service-command": true,
+	"validation-image":      true,
+}
+
 // nginxSingleValueProperties are free-form properties rendered as one directive argument, so they may not hold whitespace
 var nginxSingleValueProperties = map[string]bool{
 	"x-forwarded-for-value":   true,
@@ -27,7 +40,6 @@ var (
 	nginxLogFormatRegex  = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 	nginxUnsafeCharacter = regexp.MustCompile("[;{}'\"`#\\\\\\r\\n]")
 	nginxDNSName         = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
-	nginxStatusZone      = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 	nginxImageReference  = regexp.MustCompile(`^([a-z0-9][a-z0-9.-]*(:[0-9]+)?/)?[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?(@sha256:[a-f0-9]{64})?$`)
 )
 
@@ -99,6 +111,22 @@ func ValidateNginxPropertyValue(key string, value string) error {
 		return nil
 	}
 
+	return nginxValidateFreeForm(key, value)
+}
+
+// ValidateStoredNginxPropertyValue checks a stored value when a config is built. Values that earlier releases accepted keep working:
+// only the properties in nginxStrictStoredProperties get their full check, and the rest are refused only when they could change the
+// config around them.
+func ValidateStoredNginxPropertyValue(key string, value string) error {
+	if value == "" || nginxStrictStoredProperties[key] {
+		return ValidateNginxPropertyValue(key, value)
+	}
+
+	return nginxValidateFreeForm(key, value)
+}
+
+// nginxValidateFreeForm refuses values that could change the config around the place they are rendered
+func nginxValidateFreeForm(key string, value string) error {
 	if nginxUnsafeCharacter.MatchString(value) {
 		return fmt.Errorf("Invalid value for %s: must not contain semicolons, braces, quotes, backslashes, # or newlines", key)
 	}
@@ -114,44 +142,24 @@ func ValidateNginxPropertyValue(key string, value string) error {
 	return nil
 }
 
-// nginxValidateResolver checks a dns-resolver value: one or more resolver addresses (an IP address or DNS name with an optional
-// port, with IPv6 addresses in brackets), followed by the valid, ipv4, ipv6 or status_zone options of the nginx resolver directive
+// nginxValidateResolver checks a dns-resolver value: one or more resolver addresses, each an IP address with an optional port, with
+// IPv6 addresses in brackets. Host names are refused since nginx resolves them whenever it loads its config. The template sets the
+// resolver options itself.
 func nginxValidateResolver(key string, value string) error {
-	invalid := fmt.Errorf("Invalid value for %s: must be one or more resolver addresses such as 127.0.0.1:1053, optionally followed by valid=, ipv4=, ipv6= or status_zone= options", key)
-	addresses := 0
-	for _, field := range strings.Fields(value) {
-		if name, option, ok := strings.Cut(field, "="); ok {
-			var err error
-			switch name {
-			case "valid":
-				err = nginxMatchPropertyValue(key, option, nginxTimeRegex, "")
-			case "ipv4", "ipv6":
-				err = nginxOneOfPropertyValue(key, option, []string{"on", "off"})
-			case "status_zone":
-				err = nginxMatchPropertyValue(key, option, nginxStatusZone, "")
-			default:
-				err = invalid
-			}
-			if err != nil || addresses == 0 {
-				return invalid
-			}
-			continue
-		}
-
-		if !nginxResolverAddress(field) {
-			return invalid
-		}
-		addresses++
+	fields := strings.Fields(value)
+	if len(fields) == 0 || len(value) > nginxMaxPropertyLength {
+		return fmt.Errorf("Invalid value for %s: must be one or more resolver addresses such as 127.0.0.1:1053", key)
 	}
-
-	if addresses == 0 {
-		return invalid
+	for _, field := range fields {
+		if !nginxResolverAddress(field) {
+			return fmt.Errorf("Invalid value for %s: must be one or more resolver addresses such as 127.0.0.1:1053", key)
+		}
 	}
 
 	return nil
 }
 
-// nginxResolverAddress reports whether a value is an IP address or DNS name with an optional port, with IPv6 addresses in brackets
+// nginxResolverAddress reports whether a value is an IP address with an optional port, with IPv6 addresses in brackets
 func nginxResolverAddress(value string) bool {
 	host, port := value, ""
 	if strings.HasPrefix(value, "[") {
@@ -170,7 +178,7 @@ func nginxResolverAddress(value string) bool {
 		if before, after, ok := strings.Cut(value, ":"); ok {
 			host, port = before, after
 		}
-		if net.ParseIP(host) == nil && (len(host) > 253 || !nginxDNSName.MatchString(host)) {
+		if ip := net.ParseIP(host); ip == nil || ip.To4() == nil {
 			return false
 		}
 	}

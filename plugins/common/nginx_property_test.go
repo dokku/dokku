@@ -15,7 +15,7 @@ func TestValidateNginxPropertyValue(t *testing.T) {
 		"client-body-timeout":     {"60s", "30", "1m"},
 		"client-max-body-size":    {"1m", "10M", "0"},
 		"disable-custom-config":   {"true", "false"},
-		"dns-resolver":            {"127.0.0.1:1053", "8.8.8.8 valid=30s", "[::1]:53", "resolver.internal 10.0.0.1:5353 ipv6=off status_zone=dns"},
+		"dns-resolver":            {"127.0.0.1:1053", "8.8.8.8 1.1.1.1", "[::1]:53", "[fe80::1] 10.0.0.1:5353"},
 		"dns-zone":                {"docker", "internal.example"},
 		"error-log-path":          {"off", "/dev/stderr"},
 		"hsts-max-age":            {"15724800"},
@@ -49,7 +49,7 @@ func TestValidateNginxPropertyValue(t *testing.T) {
 		"client-body-timeout":     {"60s;", "forever"},
 		"client-max-body-size":    {"1m\n"},
 		"disable-custom-config":   {"yes"},
-		"dns-resolver":            {"127.0.0.1; include x", "127.0.0.1 #", strings.Repeat("a", 1025), "unix:/dev/log", "valid=10s", "127.0.0.1:99999", "127.0.0.1:", "[::1", "10.0.0.1 resolve=on", "a_b"},
+		"dns-resolver":            {"127.0.0.1; include x", "127.0.0.1 #", strings.Repeat("a", 1025), "unix:/dev/log", "valid=10s", "127.0.0.1:99999", "127.0.0.1:", "[::1", "10.0.0.1 resolve=on", "a_b", "8.8.8.8 valid=30s", "127.0.0.1 ipv4=off", "127.0.0.1 status_zone=dns", "resolver.internal", "localhost:53", "::1", strings.TrimSpace(strings.Repeat("10.0.0.1 ", 120))},
 		"dns-zone":                {"$host", "a b", "docker/x", "docker?", "user@docker", "-docker"},
 		"hsts-max-age":            {"-1"},
 		"nginx-conf-sigil-path":   {"/etc/nginx/nginx.conf", "../other/nginx.conf.sigil"},
@@ -82,6 +82,44 @@ func TestValidateNginxLogPath(t *testing.T) {
 	for _, value := range []string{"/var/log/nginx", "/var/log/nginx/", "/var/log/nginx/../app.log", "/var/log/nginx/./app.log", "/var/log/nginx-other/app.log", "/home/dokku/app/ENV", "relative.log", "/var/log/nginx/app.log;"} {
 		if err := ValidateNginxLogPath("access-log-path", value, "/var/log/nginx"); err == nil {
 			t.Errorf("expected %q to be rejected", value)
+		}
+	}
+}
+
+func TestValidateStoredNginxPropertyValue(t *testing.T) {
+	kept := map[string][]string{
+		"access-log-format":  {"json-combined"},
+		"keepalive-timeout":  {"75s 60s"},
+		"proxy-read-timeout": {"1h30m"},
+		"http2":              {"on"},
+		"dns-resolver":       {""},
+	}
+	for key, values := range kept {
+		for _, value := range values {
+			if err := ValidateStoredNginxPropertyValue(key, value); err != nil {
+				t.Errorf("%s=%q: expected a stored value to be kept, got %v", key, value, err)
+			}
+		}
+	}
+
+	refused := map[string][]string{
+		"access-log-format":       {"main; include /etc/passwd", "a#b"},
+		"keepalive-timeout":       {"75s;", "1{"},
+		"x-forwarded-for-value":   {"a b"},
+		"dns-resolver":            {"unix:/dev/log", "resolver.internal"},
+		"dns-zone":                {"a b"},
+		"nginx-conf-sigil-path":   {"/etc/nginx/nginx.conf"},
+		"nginx-service-command":   {"nginx"},
+		"validation-image":        {"Nginx Latest"},
+		"dns-resolver-timeout":    {"5 s"},
+		"proxy-buffer-size":       {strings.Repeat("a", 1025)},
+		"x-forwarded-proto-value": {"$scheme\n"},
+	}
+	for key, values := range refused {
+		for _, value := range values {
+			if err := ValidateStoredNginxPropertyValue(key, value); err == nil {
+				t.Errorf("%s=%q: expected a stored value to be refused", key, value)
+			}
 		}
 	}
 }
