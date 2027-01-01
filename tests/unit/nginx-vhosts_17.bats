@@ -2,6 +2,14 @@
 
 load test_helper
 
+setup_file() {
+  install_mainline_nginx
+}
+
+teardown_file() {
+  restore_distro_nginx
+}
+
 setup() {
   global_setup
   [[ -f "$DOKKU_ROOT/VHOST" ]] && cp -fp "$DOKKU_ROOT/VHOST" "$DOKKU_ROOT/VHOST.bak"
@@ -67,11 +75,11 @@ teardown() {
   echo "status: $status"
   assert_success
   assert_output_not_contains "resolver "
-  assert_output_not_contains "\$request_uri;"
+  assert_output_not_contains " resolve;"
   assert_output_contains "upstream ${TEST_APP}-"
 }
 
-@test "(nginx-vhosts) generated nginx.conf uses resolver and variable-based proxy_pass when dns-resolver is set" {
+@test "(nginx-vhosts) generated nginx.conf resolves the upstream host name when dns-resolver is set" {
   run /bin/bash -c "dokku nginx:set --global dns-resolver 127.0.0.1:1053"
   echo "output: $output"
   echo "status: $status"
@@ -87,10 +95,15 @@ teardown() {
   echo "status: $status"
   assert_success
   assert_output_contains "resolver 127.0.0.1:1053 valid=10s ipv6=off"
-  assert_output_contains "proxy_pass http://${TEST_APP}.web.bridge.docker:"
-  assert_output_contains "\$request_uri;"
+  assert_output_contains "upstream ${TEST_APP}-"
+  assert_output_contains "zone ${TEST_APP}-"
+  assert_output_contains "server ${TEST_APP}.web.bridge.docker:"
+  assert_output_contains " resolve;"
+  assert_output_contains "proxy_pass  http://${TEST_APP}-"
+  assert_output_not_contains "\$request_uri;"
   assert_output_not_contains "\$dokku_upstream"
-  assert_output_not_contains "upstream ${TEST_APP}-"
+
+  assert_http_localhost_response http "$TEST_APP.$DOKKU_DOMAIN" 80 / "" 200
 }
 
 @test "(nginx-vhosts) dns-resolver upstream uses the app's initial-network" {
@@ -118,7 +131,7 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output_contains "proxy_pass http://${TEST_APP}.web.${TEST_NETWORK}.docker:"
+  assert_output_contains "server ${TEST_APP}.web.${TEST_NETWORK}.docker:"
 
   assert_http_localhost_response http "$TEST_APP.$DOKKU_DOMAIN" 80 / "" 200
 }
@@ -155,6 +168,7 @@ teardown() {
   echo "status: $status"
   assert_success
   assert_output_not_contains "resolver 127.0.0.1:1053"
+  assert_output_not_contains " resolve;"
   assert_output_contains "upstream ${TEST_APP}-"
 }
 
@@ -174,11 +188,11 @@ teardown() {
   echo "status: $status"
   assert_success
   assert_output_not_contains "resolver 127.0.0.1:1053"
-  assert_output_not_contains "\$request_uri;"
+  assert_output_not_contains " resolve;"
   assert_output_contains "upstream ${TEST_APP}-"
 }
 
-@test "(nginx-vhosts) nginx returns 502 when coredns-docker is stopped" {
+@test "(nginx-vhosts) nginx keeps the last resolved address when coredns-docker is stopped" {
   run /bin/bash -c "dokku nginx:set --global dns-resolver 127.0.0.1:1053"
   echo "output: $output"
   echo "status: $status"
@@ -189,15 +203,16 @@ teardown() {
   echo "status: $status"
   assert_success
 
+  assert_http_localhost_response http "$TEST_APP.$DOKKU_DOMAIN" 80 / "" 200
+
   run sudo systemctl stop coredns-docker
   echo "output: $output"
   echo "status: $status"
   assert_success
 
-  run curl --connect-to "$TEST_APP.$DOKKU_DOMAIN:80:localhost:80" -kSso /dev/null -w "%{http_code}" -m 10 "http://$TEST_APP.$DOKKU_DOMAIN/"
-  echo "output: $output"
-  echo "status: $status"
-  assert_output "502"
+  sleep 15
+
+  assert_http_localhost_response http "$TEST_APP.$DOKKU_DOMAIN" 80 / "" 200
 
   run sudo systemctl start coredns-docker
   echo "output: $output"
@@ -229,7 +244,7 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
-  assert_output_contains "\$request_uri;"
+  assert_output_contains " resolve;"
 
   assert_http_localhost_response http "$TEST_APP.$DOKKU_DOMAIN" 80 / "" 502
 
@@ -238,5 +253,15 @@ teardown() {
   echo "status: $status"
   assert_success
 
+  sleep 15
+
   assert_http_localhost_response http "$TEST_APP.$DOKKU_DOMAIN" 80 / "" 200
+}
+
+@test "(nginx-vhosts) dns-resolver needs nginx 1.27.3 or newer" {
+  run /bin/bash -c "export $(dokku_env); source $PLUGIN_CORE_AVAILABLE_PATH/nginx-vhosts/functions && for version in 1.18.0 1.24.0 1.26.3 1.27.2 1.27.3 1.28.0 1.31.11 2.0.0; do echo \"\$version=\$(is_upstream_resolve_supported \$version)\"; done"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "$(printf '%s\n' 1.18.0=false 1.24.0=false 1.26.3=false 1.27.2=false 1.27.3=true 1.28.0=true 1.31.11=true 2.0.0=true)"
 }

@@ -33,11 +33,13 @@ Nginx will proxy the requests in a [round-robin balancing fashion](http://nginx.
 > [!IMPORTANT]
 > New as of 0.39.0
 
-Dokku can resolve nginx upstreams through [coredns-docker](https://github.com/dokku/coredns-docker), a CoreDNS plugin that watches the Docker daemon and serves fresh `A` records keyed off container labels. When enabled, the nginx `resolver` directive points at coredns-docker's local socket (`127.0.0.1:1053`) and the rendered upstream is a variable-based `proxy_pass`, which forces nginx to re-resolve at request time honoring DNS TTL. This is how nginx avoids serving the wrong vhost after a host reboot, after `apt upgrade docker`, or after a single container restarts mid-runtime: the on-disk nginx config no longer pins a stale IP. This behavior is opt-in, and nginx uses IP-based `upstream` blocks by default.
+Dokku can resolve nginx upstreams through [coredns-docker](https://github.com/dokku/coredns-docker), a CoreDNS plugin that watches the Docker daemon and serves fresh `A` records keyed off container labels. When enabled, each app's `upstream` block names the app's host instead of its container IPs, and nginx re-resolves that name through coredns-docker's local socket (`127.0.0.1:1053`) while it runs. This is how nginx avoids serving the wrong vhost after a host reboot, after `apt upgrade docker`, or after a single container restarts mid-runtime: the on-disk nginx config no longer pins a stale IP. This behavior is opt-in, and nginx uses IP-based `upstream` blocks by default.
 
 `coredns-docker` (>= `0.9.0`) is installed automatically as a transitive `Depends:` of the `dokku` Debian package, so `apt install dokku` and `apt upgrade dokku` pull it in without operator action. The shipped `/etc/coredns/Corefile` already binds `127.0.0.1:1053`, serves the `docker.` zone, and synthesizes `<app>.<process-type>.<network>.docker` and `<app>.<network>.docker` `A` records from Dokku's existing `com.dokku.app-name` and `com.dokku.process-type` container labels, one per Docker network the container is attached to. Each name resolves to the container's IP on that network. Multiple containers for the same process type collapse onto one multi-A record set, so scaled apps load-balance across instances via DNS without any per-container configuration. The bundled Docker image of Dokku ships coredns-docker preinstalled and runs it under runit on the same port.
 
 No `systemd-resolved` or `/etc/resolv.conf` change is required - nginx talks to `coredns-docker` directly via the `resolver` directive in each app's `nginx.conf`.
+
+This uses the `resolve` parameter of `upstream` servers, which needs nginx 1.27.3 or newer. The nginx packages in Ubuntu 22.04 and 24.04 and Debian 12 are older, so install nginx from [nginx.org](https://nginx.org/en/linux_packages.html) first. When `dns-resolver` is set on an older nginx, building the config fails with an error.
 
 To enable resolver-based upstreams:
 
@@ -55,14 +57,16 @@ dokku proxy:build-config --all
 
 The behavior is controlled by three nginx properties, each settable per app or globally:
 
-- `dns-resolver` (default: none) - the resolver address nginx talks to. Resolver-based upstreams are only rendered when this is set.
-- `dns-resolver-timeout` (default: `5s`) - how long nginx waits for a DNS response before giving up and returning 502. The default is short so requests fail fast when coredns-docker is unreachable rather than hanging on the nginx built-in default (30s).
-- `dns-zone` (default: `docker`) - the suffix appended to `<app>.<process-type>.<network>` when constructing the upstream hostname.
+- `dns-resolver` (default: none) - the resolver address nginx talks to, such as `127.0.0.1:1053`. More than one address may be given, followed by the `valid=`, `ipv4=`, `ipv6=` or `status_zone=` options of nginx's `resolver` directive. Resolver-based upstreams are only rendered when this is set.
+- `dns-resolver-timeout` (default: `5s`) - how long nginx waits for each DNS lookup.
+- `dns-zone` (default: `docker`) - the suffix appended to `<app>.<process-type>.<network>` when constructing the upstream hostname. It must be a DNS name.
 
 The upstream hostname uses the app's computed `initial-network`, or `bridge` when it is unset, which is the same network the IP-based upstream uses. For example, an app named `node-js-app` resolves through `node-js-app.web.bridge.docker` by default, and through `node-js-app.web.my-network.docker` after `dokku network:set node-js-app initial-network my-network`. Networks attached with `attach-post-create` or `attach-post-deploy` are not used for the upstream. An app whose `initial-network` is `host` uses `127.0.0.1`.
 
+nginx looks the name up again every 10 seconds. When coredns-docker cannot be reached, nginx keeps using the addresses it found last, and when the name no longer resolves, for example because every container of the process is stopped, nginx returns 502 until it resolves again.
+
 > [!NOTE]
-> When `dns-resolver` is set, no `upstream` block is rendered for the `web` process, so `proxy-keepalive` has no effect on it. Upstreams for [proxy routes](/docs/networking/proxy-management.md#path-based-routing-to-non-web-processes) to other process types remain IP-based.
+> Upstreams for [proxy routes](/docs/networking/proxy-management.md#path-based-routing-to-non-web-processes) to other process types remain IP-based.
 
 See [the `nginx.conf.sigil` reference](/docs/appendices/file-formats/nginx-conf-sigil.md) for the sigil variables that drive the resolver-based render, and how vendored templates can adopt or skip it.
 

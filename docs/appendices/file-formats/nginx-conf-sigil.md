@@ -7,7 +7,7 @@ The `nginx.conf.sigil` file is used to configure the nginx server for an applica
 A custom `nginx.conf.sigil` is pre-validated at the start of every deploy, immediately after it is extracted from the source tree and before the build phase runs. Pre-validation renders the template via sigil with the same parameters used at deploy time, wraps the rendered config in a minimal `events`/`http` scaffold, and runs `nginx -t` against the result. The deploy is aborted if either the sigil render or the `nginx -t` check fails, so build work is not wasted on a syntactically invalid template. When no app listeners exist yet (typical for first deploys), pre-validation injects placeholders so the rendered config parses cleanly under `nginx -t`:
 
 - `DOKKU_APP_WEB_LISTENERS` is set to `127.0.0.1:5000` so the legacy `upstream` block has a static server entry.
-- `DOKKU_APP_WEB_LISTENER_HOST` is set to `127.0.0.1` so the resolver-based `proxy_pass` line renders to a syntactically valid value.
+- `DOKKU_APP_WEB_LISTENER_HOST` is set to `127.0.0.1` so the resolver-based upstream `server` line renders to a syntactically valid value.
 
 Pre-validation is skipped when the proxy type is not `nginx` or when `disable-custom-config` is set to `true` for the app.
 
@@ -45,7 +45,7 @@ The preset also refuses:
 - Regex captures such as `$1` in file paths and uri targets, since a `map` in another app's config can set them inside this app's requests, unless the global `allow-regex-captures` property is `true` and the app also has `allow-variable-paths` enabled. See [Allowing regex captures](/docs/networking/proxies/nginx.md#allowing-regex-captures) ([unsafe-regex-capture](https://github.com/dokku/nginx-config-validator/blob/v0.1.0/docs/rules/unsafe-regex-capture.md)). Use `$uri`, or a `location` per path, instead.
 - `.` and `..` segments in file paths and uris, also when written as `%2e` or when a variable next to them is empty ([dot-segment-in-path](https://github.com/dokku/nginx-config-validator/blob/v0.1.0/docs/rules/dot-segment-in-path.md)). Redirects to an `http://`, `https://` or `$scheme://` url are not checked.
 - A `server_name` that is not a host name or one of nginx's wildcard forms ([server-name-form](https://github.com/dokku/nginx-config-validator/blob/v0.1.0/docs/rules/server-name-form.md)).
-- `unix:` sockets in `proxy_pass` and the other `*_pass` directives, in `upstream` servers and in `resolver` addresses. A `*_pass` target with a variable is allowed only when the text before the variable fixes its host, as in `proxy_pass http://app.web.docker:5000$request_uri;` ([unix-socket-upstream](https://github.com/dokku/nginx-config-validator/blob/v0.1.0/docs/rules/unix-socket-upstream.md)). Addresses on the host's loopback interface are still allowed.
+- `unix:` sockets in `proxy_pass` and the other `*_pass` directives, in `upstream` servers and in `resolver` addresses. A `*_pass` target with a variable is allowed only when the text before the variable fixes its host. To re-resolve an upstream's host name, use an `upstream` block as shown in [DNS-based upstream](#dns-based-upstream-resolver-path) instead ([unix-socket-upstream](https://github.com/dokku/nginx-config-validator/blob/v0.1.0/docs/rules/unix-socket-upstream.md)). Addresses on the host's loopback interface are still allowed.
 
 The default template and templates supplied by a plugin through the [`nginx-app-template-source`](/docs/development/plugin-triggers.md#nginx-app-template-source) trigger are not checked. A config that was built before these checks existed is checked the next time it is built, for example during a deploy or a `dokku proxy:build-config` run.
 
@@ -165,23 +165,29 @@ This path renders the IP that Dokku saw when the config was last built. After a 
 
 ### DNS-based upstream (resolver path)
 
-The new variables (`DOKKU_APP_<PROC>_LISTENER_HOST` + `NGINX_DNS_RESOLVER` + `NGINX_DNS_RESOLVER_TIMEOUT` + `NGINX_DNS_ZONE`) describe a single hostname per process type of the form `<app>.<proctype>.<network>.<dns-zone>` (for example, `myapp.web.bridge.docker`), where `<network>` is the app's computed `initial-network` or `bridge` when it is unset. An app whose `initial-network` is `host` gets `127.0.0.1`. The hostname is served by [coredns-docker](https://github.com/dokku/coredns-docker) (>= `0.9.0`), which watches Docker events and collapses every running instance of the process type onto one multi-A record set. Combined with an nginx `resolver` directive and a variable-based `proxy_pass`, the upstream re-resolves at request time honoring DNS TTL - which gives runtime IP refresh on container restarts and DNS round-robin across scaled instances.
+The new variables (`DOKKU_APP_<PROC>_LISTENER_HOST` + `NGINX_DNS_RESOLVER` + `NGINX_DNS_RESOLVER_TIMEOUT` + `NGINX_DNS_ZONE`) describe a single hostname per process type of the form `<app>.<proctype>.<network>.<dns-zone>` (for example, `myapp.web.bridge.docker`), where `<network>` is the app's computed `initial-network` or `bridge` when it is unset. An app whose `initial-network` is `host` gets `127.0.0.1`. The hostname is served by [coredns-docker](https://github.com/dokku/coredns-docker) (>= `0.9.0`), which watches Docker events and collapses every running instance of the process type onto one multi-A record set. Combined with an `upstream` block whose `server` has the `resolve` parameter, nginx re-resolves the name while it runs - which gives runtime IP refresh on container restarts and round-robin across scaled instances. The `resolve` parameter and the `resolver` directive inside `upstream` need nginx 1.27.3 or newer, and Dokku fails the config build on older nginx when `dns-resolver` is set.
 
-The bundled template emits this snippet:
+The bundled template emits this upstream block, and its `proxy_pass` and `grpc_pass` lines use the upstream's name in both paths:
 
 ```nginx
+upstream {{ $.APP }}-{{ $upstream_port }} {
 {{ if $.NGINX_DNS_RESOLVER }}
-resolver {{ $.NGINX_DNS_RESOLVER }} valid=10s ipv6=off;
-resolver_timeout {{ $.NGINX_DNS_RESOLVER_TIMEOUT }};
-proxy_pass http://{{ $.DOKKU_APP_WEB_LISTENER_HOST }}:{{ $upstream_port }}$request_uri;
+  zone {{ $.APP }}-{{ $upstream_port }} 64k;
+  resolver {{ $.NGINX_DNS_RESOLVER }} valid=10s ipv6=off;
+  resolver_timeout {{ $.NGINX_DNS_RESOLVER_TIMEOUT }};
+  server {{ $.DOKKU_APP_WEB_LISTENER_HOST }}:{{ $upstream_port }} resolve;
 {{ else }}
-proxy_pass http://{{ $.APP }}-{{ $upstream_port }};
+{{ range $listeners := $.DOKKU_APP_WEB_LISTENERS | split " " }}
+{{ $listener_list := $listeners | split ":" }}
+{{ $listener_ip := index $listener_list 0 }}
+  server {{ $listener_ip }}:{{ $upstream_port }};{{ end }}
 {{ end }}
+}
 ```
 
-The `$request_uri` variable makes nginx build the upstream url, and resolve its host, at request time, while the host itself stays literal. App templates may not put a variable in the host part of a `proxy_pass` or `grpc_pass` target, such as the `set $dokku_upstream "..."; proxy_pass http://$dokku_upstream;` form earlier releases shipped, since nginx accepts a unix socket there. `$request_uri` always starts with `/`, so it passes the original request uri and cannot change the host or port before it.
+nginx does not resolve a `server` with the `resolve` parameter when it loads the config. It looks the name up while it runs, at the `valid` interval, and keeps the last addresses it found while the resolver cannot be reached. Rewrites, internal redirects and `proxy-keepalive` work the same way in both paths. App templates may not put a variable in the host part of a `proxy_pass` or `grpc_pass` target, such as `set $dokku_upstream "..."; proxy_pass http://$dokku_upstream;`, since a `map` in another app's config can change the variable and nginx accepts a unix socket there.
 
-`NGINX_DNS_RESOLVER` is empty by default, `NGINX_DNS_RESOLVER_TIMEOUT` defaults to `5s`, and `NGINX_DNS_ZONE` defaults to `docker`; all three are configurable via `dokku nginx:set --global dns-resolver ...`, `dokku nginx:set --global dns-resolver-timeout ...`, and `dokku nginx:set --global dns-zone ...`. The bundled template only renders the resolver branch when `NGINX_DNS_RESOLVER` is set, for example to `127.0.0.1:1053`. Unsetting `dns-resolver` switches the bundled template back to the IP-based upstream. The short default `dns-resolver-timeout` keeps clients from waiting on nginx's built-in 30s timeout when coredns-docker is unreachable; nginx returns 502 after the configured interval instead.
+`NGINX_DNS_RESOLVER` is empty by default, `NGINX_DNS_RESOLVER_TIMEOUT` defaults to `5s`, and `NGINX_DNS_ZONE` defaults to `docker`; all three are configurable via `dokku nginx:set --global dns-resolver ...`, `dokku nginx:set --global dns-resolver-timeout ...`, and `dokku nginx:set --global dns-zone ...`. The bundled template only renders the resolver branch when `NGINX_DNS_RESOLVER` is set, for example to `127.0.0.1:1053`. Unsetting `dns-resolver` switches the bundled template back to the IP-based upstream. `dns-resolver-timeout` is how long nginx waits for each lookup.
 
 ### Choosing between the two
 

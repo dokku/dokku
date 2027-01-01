@@ -128,11 +128,15 @@ func TestTemplate_HTTPOnlyBasicProxyWithResolver(t *testing.T) {
 	v["NGINX_DNS_RESOLVER"] = "127.0.0.1:1053"
 	out := renderTemplate(t, v)
 	mustContain(t, out, "listen      [::]:80;")
+	mustContain(t, out, "upstream app-5000 {")
+	mustContain(t, out, "zone app-5000 64k;")
 	mustContain(t, out, "resolver 127.0.0.1:1053 valid=10s ipv6=off;")
 	mustContain(t, out, "resolver_timeout 5s;")
-	mustContain(t, out, "proxy_pass http://app.web.bridge.docker:5000$request_uri;")
+	mustContain(t, out, "server app.web.bridge.docker:5000 resolve;")
+	mustContain(t, out, "proxy_pass  http://app-5000;")
+	mustNotContain(t, out, "$request_uri;")
 	mustNotContain(t, out, "set $")
-	mustNotContain(t, out, "upstream app-5000 {")
+	mustNotContain(t, out, "server 10.0.0.1:5000;")
 }
 
 func TestTemplate_HTTPSEmitsPushPreloadWhenSupported(t *testing.T) {
@@ -367,7 +371,9 @@ func TestTemplate_GRPCNoSSLWithResolver(t *testing.T) {
 	v["PROXY_UPSTREAM_PORTS"] = "50051"
 	out := renderTemplate(t, v)
 	mustContain(t, out, "resolver 127.0.0.1:1053 valid=10s ipv6=off;")
-	mustContain(t, out, "grpc_pass grpc://app.web.bridge.docker:50051$request_uri;")
+	mustContain(t, out, "server app.web.bridge.docker:50051 resolve;")
+	mustContain(t, out, "grpc_pass  grpc://app-50051;")
+	mustNotContain(t, out, "$request_uri")
 }
 
 func TestTemplate_GRPCS(t *testing.T) {
@@ -436,16 +442,22 @@ func TestTemplate_UpstreamBlock(t *testing.T) {
 	mustContain(t, out, "server 10.0.0.2:5001;")
 }
 
-func TestTemplate_UpstreamBlockOmittedInResolverMode(t *testing.T) {
+func TestTemplate_UpstreamResolvesInResolverMode(t *testing.T) {
 	v := defaultVars()
 	v["NGINX_DNS_RESOLVER"] = "127.0.0.1:1053"
 	v["PROXY_PORT_MAP"] = "http:80:5000 http:8080:5001"
 	v["PROXY_UPSTREAM_PORTS"] = "5000 5001"
 	v["DOKKU_APP_WEB_LISTENERS"] = "10.0.0.1:5000 10.0.0.2:5000"
+	v["PROXY_KEEPALIVE"] = "16"
 	out := renderTemplate(t, v)
-	mustNotContain(t, out, "upstream app-5000 {")
-	mustNotContain(t, out, "upstream app-5001 {")
+	mustContain(t, out, "upstream app-5000 {")
+	mustContain(t, out, "upstream app-5001 {")
+	mustContain(t, out, "zone app-5001 64k;")
+	mustContain(t, out, "server app.web.bridge.docker:5000 resolve;")
+	mustContain(t, out, "server app.web.bridge.docker:5001 resolve;")
+	mustContain(t, out, "keepalive 16;")
 	mustNotContain(t, out, "server 10.0.0.1:5000;")
+	mustNotContain(t, out, "server 10.0.0.2:5000;")
 }
 
 func TestTemplate_UpstreamWithKeepalive(t *testing.T) {
@@ -504,10 +516,11 @@ func TestTemplate_RouteUpstreamRenderedInResolverMode(t *testing.T) {
 	v["PROXY_ROUTES"] = "api|5001|/api/v0|0"
 	v["PROXY_ROUTE_LISTENERS"] = "api|5001|10.0.0.3:5001"
 	out := renderTemplate(t, v)
-	mustContain(t, out, "proxy_pass http://app.web.bridge.docker:5000$request_uri;")
+	mustContain(t, out, "proxy_pass  http://app-5000;")
+	mustContain(t, out, "server app.web.bridge.docker:5000 resolve;")
 	mustContain(t, out, "proxy_pass http://app-api-5001;")
 	mustContain(t, out, "upstream app-api-5001 {")
-	mustNotContain(t, out, "upstream app-5000 {")
+	mustContain(t, out, "server 10.0.0.3:5001;")
 }
 
 func TestTemplate_RouteStripPrefix(t *testing.T) {

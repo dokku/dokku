@@ -203,6 +203,28 @@ is_http2_directive_supported() {
   echo $HAS_SUPPORT
 }
 
+is_upstream_resolve_supported() {
+  declare desc="detects whether the installed nginx version can re-resolve upstream server names with server ... resolve"
+  local NGINX_VERSION="$1"
+  local MAJOR_VERSION MINOR_VERSION PATCH_VERSION
+  local HAS_SUPPORT=false
+
+  MAJOR_VERSION=$(echo "$NGINX_VERSION" | awk '{split($0,a,"."); print a[1]}')
+  MINOR_VERSION=$(echo "$NGINX_VERSION" | awk '{split($0,a,"."); print a[2]}')
+  PATCH_VERSION=$(echo "$NGINX_VERSION" | awk '{split($0,a,"."); print a[3]}')
+  if [[ "$MAJOR_VERSION" -ge "2" ]]; then
+    HAS_SUPPORT=true
+  elif [[ "$MAJOR_VERSION" -eq "1" ]]; then
+    if [[ "$MINOR_VERSION" -eq "27" ]] && [[ "$PATCH_VERSION" -ge "3" ]]; then
+      HAS_SUPPORT=true
+    elif [[ "$MINOR_VERSION" -ge "28" ]]; then
+      HAS_SUPPORT=true
+    fi
+  fi
+
+  echo $HAS_SUPPORT
+}
+
 fn-nginx-vhosts-warn-http2-listener-scope() {
   declare desc="warns when http2 is disabled for an app on an nginx version that scopes http2 to the listen socket"
   declare APP="$1" SSL_INUSE="$2"
@@ -419,6 +441,9 @@ fn-nginx-vhosts-render-template() {
   local NGINX_DNS_RESOLVER="$(fn-nginx-computed-dns-resolver "$APP")"
   local NGINX_DNS_RESOLVER_TIMEOUT="$(fn-nginx-computed-dns-resolver-timeout "$APP")"
   local NGINX_DNS_ZONE="$(fn-nginx-computed-dns-zone "$APP")"
+  if [[ -n "$NGINX_DNS_RESOLVER" ]] && grep -q NGINX_DNS_RESOLVER "$NGINX_TEMPLATE" && [[ "$(is_upstream_resolve_supported "$NGINX_VERSION")" != "true" ]]; then
+    dokku_log_fail "The dns-resolver nginx property needs nginx 1.27.3 or newer, and nginx $NGINX_VERSION is installed. Upgrade nginx, or unset the property with: dokku nginx:set --global dns-resolver"
+  fi
   local NGINX_UNDERSCORE_IN_HEADERS="$(fn-nginx-computed-underscore-in-headers "$APP")"
   local PROXY_X_FORWARDED_FOR="$(fn-nginx-computed-x-forwarded-for-value "$APP")"
   local PROXY_X_FORWARDED_PORT="$(fn-nginx-computed-x-forwarded-port-value "$APP")"
@@ -723,6 +748,7 @@ nginx_build_config() {
         fi
       fi
 
+      fn-nginx-vhosts-validate-properties "$APP"
       fn-nginx-vhosts-validate-log-paths "$APP"
       xargs -i echo "-----> Configuring {}...(using $NGINX_TEMPLATE_SOURCE template)" <<<"$(echo "${SSL_VHOSTS}" "${NONSSL_VHOSTS}" | tr ' ' '\n' | sort -u)"
       fn-nginx-vhosts-warn-http2-listener-scope "$APP" "$SSL_INUSE"

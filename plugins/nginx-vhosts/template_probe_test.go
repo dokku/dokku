@@ -62,8 +62,6 @@ var templateUnusedProperties = map[string]string{
 
 // templateFreeFormProperties are the properties whose values are only checked for the characters nginx_property.go refuses
 var templateFreeFormProperties = map[string]bool{
-	"dns-resolver":            true,
-	"dns-zone":                true,
 	"x-forwarded-for-value":   true,
 	"x-forwarded-port-value":  true,
 	"x-forwarded-proto-value": true,
@@ -78,7 +76,9 @@ var templateEdgeValues = map[string][]string{
 	"client-body-timeout":     {"0", "1ms", "999999d"},
 	"client-header-timeout":   {"0", "999999d"},
 	"client-max-body-size":    {"0", "1", "999999g"},
+	"dns-resolver":            {"127.0.0.11", "[::1]:53", "8.8.8.8 valid=30s", "resolver.internal 10.0.0.1:5353 ipv6=off status_zone=dns"},
 	"dns-resolver-timeout":    {"0", "999999d"},
+	"dns-zone":                {"docker", "a", "internal.example", "a-b.c0"},
 	"error-log-path":          {"off", "/dev/stderr", "/var/log/nginx/a.log"},
 	"http2":                   {"true", "false"},
 	"http3":                   {"true", "false"},
@@ -100,8 +100,6 @@ var templateEdgeValues = map[string][]string{
 
 // freeFormBaselines are ordinary values of the free-form properties, which the probes are compared with
 var freeFormBaselines = map[string]string{
-	"dns-resolver":            "127.0.0.11",
-	"dns-zone":                "docker",
 	"x-forwarded-for-value":   "$remote_addr",
 	"x-forwarded-port-value":  "$server_port",
 	"x-forwarded-proto-value": "$scheme",
@@ -180,6 +178,9 @@ func TestTemplatePropertyProbes(t *testing.T) {
 	for key, variable := range templatePropertyVars {
 		values := templateEdgeValues[key]
 		expected := defaultNames
+		if key == "dns-zone" {
+			expected = strings.Join(directiveNames(t, renderTemplate(t, withDNSZone(baseVars(), "docker"))), " ")
+		}
 		if templateFreeFormProperties[key] {
 			values = freeFormProbes
 			vars := baseVars()
@@ -199,6 +200,9 @@ func TestTemplatePropertyProbes(t *testing.T) {
 				value = filepath.Join(tp.logDir, filepath.Base(value))
 			}
 			vars[variable] = value
+			if key == "dns-zone" {
+				vars = withDNSZone(vars, value)
+			}
 			rendered := renderTemplate(t, vars)
 			names := strings.Join(directiveNames(t, rendered), " ")
 			if names != expected && (templateFreeFormProperties[key] || !templateChangesDirectives(key, value)) {
@@ -215,12 +219,21 @@ func TestTemplatePropertyProbes(t *testing.T) {
 // templateChangesDirectives returns whether a property value turns template directives on or off on purpose
 func templateChangesDirectives(key string, value string) bool {
 	switch key {
-	case "access-log-format", "http2", "http3", "proxy-keepalive", "bind-address-ipv4", "bind-address-ipv6", "x-forwarded-ssl":
+	case "access-log-format", "dns-resolver", "http2", "http3", "proxy-keepalive", "bind-address-ipv4", "bind-address-ipv6", "x-forwarded-ssl":
 		return true
 	case "access-log-path", "error-log-path":
 		return value == "off"
 	}
 	return false
+}
+
+// withDNSZone turns on resolver mode and sets the upstream host name the way the nginx-vhosts plugin builds it from a dns-zone value,
+// since the zone reaches the template only through DOKKU_APP_WEB_LISTENER_HOST
+func withDNSZone(vars map[string]interface{}, zone string) map[string]interface{} {
+	vars["NGINX_DNS_RESOLVER"] = "127.0.0.11"
+	vars["NGINX_DNS_ZONE"] = zone
+	vars["DOKKU_APP_WEB_LISTENER_HOST"] = "app.web.bridge." + zone
+	return vars
 }
 
 // shorten returns a value cut to a length that fits a test message
