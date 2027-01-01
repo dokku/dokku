@@ -48,7 +48,7 @@ func TestValidateNginxPropertyValue(t *testing.T) {
 		"client-body-timeout":     {"60s;", "forever"},
 		"client-max-body-size":    {"1m\n"},
 		"disable-custom-config":   {"yes"},
-		"dns-resolver":            {"127.0.0.1; include x"},
+		"dns-resolver":            {"127.0.0.1; include x", "127.0.0.1 #", strings.Repeat("a", 1025)},
 		"hsts-max-age":            {"-1"},
 		"nginx-conf-sigil-path":   {"/etc/nginx/nginx.conf", "../other/nginx.conf.sigil"},
 		"nginx-service-command":   {"relative-command"},
@@ -58,7 +58,7 @@ func TestValidateNginxPropertyValue(t *testing.T) {
 		"proxy-http-version":      {"3"},
 		"underscore-in-headers":   {"true"},
 		"validation-image":        {"--privileged", "Ubuntu:24.04", "ubuntu 24.04", "ubuntu:24.04;id", "-v/:/host"},
-		"x-forwarded-for-value":   {"$remote_addr;\n  return 200", "a{b}", "a'b", "a\"b", "a\\b"},
+		"x-forwarded-for-value":   {"$remote_addr;\n  return 200", "a{b}", "a'b", "a\"b", "a\\b", "#", "a b", "a\tb"},
 		"x-forwarded-ssl":         {"true"},
 	}
 	for key, values := range invalid {

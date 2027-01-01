@@ -188,7 +188,7 @@ assert_nginx_property_set_get() {
   echo "output: $output"
   echo "status: $status"
   assert_failure
-  assert_output_contains "Invalid value for x-forwarded-for-value: must not contain semicolons, braces, quotes, backslashes or newlines"
+  assert_output_contains "Invalid value for x-forwarded-for-value: must not contain semicolons, braces, quotes, backslashes, # or newlines"
 
   run /bin/bash -c "dokku nginx:report $TEST_APP --format json | jq -r '.\"proxy-read-timeout\"'"
   echo "output: $output"

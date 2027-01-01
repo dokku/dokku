@@ -8,6 +8,16 @@ import (
 	"strings"
 )
 
+// nginxMaxPropertyLength is the longest free-form property value, well below the 2048 bytes nginx reads as one token
+const nginxMaxPropertyLength = 1024
+
+// nginxSingleValueProperties are free-form properties rendered as one directive argument, so they may not hold whitespace
+var nginxSingleValueProperties = map[string]bool{
+	"x-forwarded-for-value":   true,
+	"x-forwarded-port-value":  true,
+	"x-forwarded-proto-value": true,
+}
+
 var (
 	nginxTimeRegex       = regexp.MustCompile(`^[0-9]+(ms|s|m|h|d|w|M|y)?$`)
 	nginxSizeRegex       = regexp.MustCompile(`^[0-9]+[kKmMgG]?$`)
@@ -15,7 +25,7 @@ var (
 	nginxIntegerRegex    = regexp.MustCompile(`^[0-9]+$`)
 	nginxLogPathRegex    = regexp.MustCompile(`^/[A-Za-z0-9._/-]+$`)
 	nginxLogFormatRegex  = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
-	nginxUnsafeCharacter = regexp.MustCompile("[;{}'\"`\\\\\\r\\n]")
+	nginxUnsafeCharacter = regexp.MustCompile("[;{}'\"`#\\\\\\r\\n]")
 	nginxImageReference  = regexp.MustCompile(`^([a-z0-9][a-z0-9.-]*(:[0-9]+)?/)?[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?(@sha256:[a-f0-9]{64})?$`)
 )
 
@@ -81,7 +91,15 @@ func ValidateNginxPropertyValue(key string, value string) error {
 	}
 
 	if nginxUnsafeCharacter.MatchString(value) {
-		return fmt.Errorf("Invalid value for %s: must not contain semicolons, braces, quotes, backslashes or newlines", key)
+		return fmt.Errorf("Invalid value for %s: must not contain semicolons, braces, quotes, backslashes, # or newlines", key)
+	}
+
+	if len(value) > nginxMaxPropertyLength {
+		return fmt.Errorf("Invalid value for %s: must be at most %d characters", key, nginxMaxPropertyLength)
+	}
+
+	if nginxSingleValueProperties[key] && strings.ContainsAny(value, " \t") {
+		return fmt.Errorf("Invalid value for %s: must not contain spaces or tabs", key)
 	}
 
 	return nil
