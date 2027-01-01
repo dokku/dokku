@@ -142,6 +142,41 @@ assert_nginx_property_set_get() {
   assert_success
 }
 
+@test "(nginx:set) allow-regex-captures is global only" {
+  run /bin/bash -c "dokku nginx:set $TEST_APP allow-regex-captures true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "The key 'allow-regex-captures' can only be set globally"
+
+  run /bin/bash -c "dokku nginx:report $TEST_APP --format json | jq -r '.\"computed-allow-regex-captures\"'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "false"
+
+  run /bin/bash -c "dokku nginx:set --global allow-regex-captures yes"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "dokku nginx:set --global allow-regex-captures true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku nginx:report $TEST_APP --format json | jq -r '.\"computed-allow-regex-captures\"'"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "true"
+
+  run /bin/bash -c "dokku nginx:set --global allow-regex-captures"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+}
+
 @test "(nginx:set) validation-image is global only" {
   run /bin/bash -c "dokku nginx:set $TEST_APP validation-image ubuntu:24.04"
   echo "output: $output"

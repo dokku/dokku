@@ -74,7 +74,7 @@ func TestCheckIncludeFile(t *testing.T) {
 					t.Fatal(err)
 				}
 
-				err := CheckIncludeFile(path, block, false, true)
+				err := CheckIncludeFile(path, block, false, true, false)
 				if tt.wantErr && err == nil {
 					t.Errorf("expected an error for %q", tt.content)
 				}
@@ -92,7 +92,7 @@ func TestCheckIncludeFileUnknownBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := CheckIncludeFile(path, "http", false, true); err == nil {
+	if err := CheckIncludeFile(path, "http", false, true, false); err == nil {
 		t.Fatal("expected an unknown include block to be rejected")
 	}
 }
@@ -104,7 +104,7 @@ func TestCheckIncludeFileAllowScripting(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := CheckIncludeFile(path, "server", true, true); err != nil {
+	if err := CheckIncludeFile(path, "server", true, true, false); err != nil {
 		t.Fatalf("expected scripting directives to be allowed, got %v", err)
 	}
 
@@ -112,7 +112,7 @@ func TestCheckIncludeFileAllowScripting(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := CheckIncludeFile(path, "server", true, true); err == nil {
+	if err := CheckIncludeFile(path, "server", true, true, false); err == nil {
 		t.Fatal("expected init_by_lua_block to be rejected even when scripting is allowed")
 	}
 }
@@ -124,27 +124,45 @@ func TestCheckIncludeFileVariablesNeedTheProperty(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := CheckIncludeFile(path, "server", false, false); err == nil || !strings.Contains(err.Error(), "allow-variable-paths") {
+	if err := CheckIncludeFile(path, "server", false, false, false); err == nil || !strings.Contains(err.Error(), "allow-variable-paths") {
 		t.Fatalf("expected a variable to need allow-variable-paths, got %v", err)
 	}
 
-	if err := CheckIncludeFile(path, "server", false, true); err != nil {
+	if err := CheckIncludeFile(path, "server", false, true, false); err != nil {
 		t.Fatalf("expected a variable to pass with allow-variable-paths, got %v", err)
 	}
 }
 
-func TestCheckIncludeFileCaptureMessageNamesNoPolicySetting(t *testing.T) {
+func TestCheckIncludeFileCaptureMessageNamesTheProperty(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.conf")
 	if err := os.WriteFile(path, []byte("location ~ ^/s/([a-z]+)$ {\n  try_files /$1 =404;\n}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	err := CheckIncludeFile(path, "location", false, true)
+	err := CheckIncludeFile(path, "location", false, true, false)
 	if err == nil || !strings.Contains(err.Error(), "may not use $1") {
 		t.Fatalf("expected a capture in a path to be rejected, got %v", err)
 	}
-	if strings.Contains(err.Error(), "allow.") {
-		t.Fatalf("expected the message to name no validator policy setting, got %v", err)
+	if strings.Contains(err.Error(), "allow.") || !strings.Contains(err.Error(), "global allow-regex-captures openresty property") {
+		t.Fatalf("expected the message to name the allow-regex-captures property and no validator policy setting, got %v", err)
+	}
+}
+
+func TestCheckIncludeFileAllowRegexCaptures(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.conf")
+	if err := os.WriteFile(path, []byte("location ~ ^/s/([a-z]+)$ {\n  try_files /$1 =404;\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := CheckIncludeFile(path, "location", false, true, true); err != nil {
+		t.Fatalf("expected a safe capture to pass with allow-regex-captures, got %v", err)
+	}
+
+	if err := os.WriteFile(path, []byte("location ~ ^/s/(.*)$ {\n  try_files /$1 =404;\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckIncludeFile(path, "location", false, true, true); err == nil {
+		t.Fatal("expected a capture that can hold a / to be rejected even with allow-regex-captures")
 	}
 }
 
@@ -158,7 +176,7 @@ func TestCheckIncludeFileTimeout(t *testing.T) {
 	checkTimeout = time.Nanosecond
 	t.Cleanup(func() { checkTimeout = previous })
 
-	if err := CheckIncludeFile(path, "server", false, true); err == nil {
+	if err := CheckIncludeFile(path, "server", false, true, false); err == nil {
 		t.Fatal("expected a check that runs out of time to fail")
 	}
 }

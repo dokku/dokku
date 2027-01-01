@@ -28,11 +28,15 @@ var policySettings = map[string]string{
 	"allow.variable_paths": "the allow-variable-paths openresty property",
 }
 
-// fragmentCapturesAdvice is the part of a validator message that names a policy setting dokku never sets, since include files share an http block with other apps
+// fragmentCapturesAdvice is the part of a validator message that names the policy setting the global allow-regex-captures property sets
 const fragmentCapturesAdvice = "; set allow.fragment_captures only when every such config is trusted"
 
-// CheckIncludeFile checks an app-supplied openresty include file, placed in the given block, against the dokku-openresty-include preset
-func CheckIncludeFile(path string, block string, allowScripting bool, allowVariablePaths bool) error {
+// fragmentCapturesHint replaces fragmentCapturesAdvice in messages shown to dokku users
+const fragmentCapturesHint = "; set the global allow-regex-captures openresty property only when every app's include files are trusted"
+
+// CheckIncludeFile checks an app-supplied openresty include file, placed in the given block, against the dokku-openresty-include preset.
+// allowRegexCaptures keeps safe regex captures usable in uri targets, for installs where every app's include files are trusted.
+func CheckIncludeFile(path string, block string, allowScripting bool, allowVariablePaths bool, allowRegexCaptures bool) error {
 	if !includeBlocks[block] {
 		return fmt.Errorf("unknown include block %q", block)
 	}
@@ -51,8 +55,9 @@ func CheckIncludeFile(path string, block string, allowScripting bool, allowVaria
 		Context:  block,
 		ConfRoot: filepath.Dir(entry),
 	}, presets.DokkuOpenRestyInclude{
-		AllowScripting:     allowScripting,
-		AllowVariablePaths: allowVariablePaths,
+		AllowScripting:        allowScripting,
+		AllowVariablePaths:    allowVariablePaths,
+		AllowFragmentCaptures: allowRegexCaptures,
 	}.Policy())
 	if err != nil {
 		return fmt.Errorf("unable to check %s: %w", path, err)
@@ -67,7 +72,7 @@ func CheckIncludeFile(path string, block string, allowScripting bool, allowVaria
 		if finding.Action != "refuse" {
 			continue
 		}
-		message := strings.ReplaceAll(finding.Message, fragmentCapturesAdvice, "")
+		message := strings.ReplaceAll(finding.Message, fragmentCapturesAdvice, fragmentCapturesHint)
 		for setting, property := range policySettings {
 			message = strings.ReplaceAll(message, setting, property)
 		}

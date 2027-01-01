@@ -48,6 +48,8 @@ func appValue(appName string, property string) string {
 		value = nginx_vhosts.AppAccessLogFormat(appName)
 	case "access-log-path":
 		value = nginx_vhosts.AppAccessLogPath(appName)
+	case "allow-regex-captures":
+		value = nginx_vhosts.AppAllowRegexCaptures(appName)
 	case "allow-scripting":
 		value = nginx_vhosts.AppAllowScripting(appName)
 	case "allow-variable-paths":
@@ -136,6 +138,8 @@ func computedValue(appName string, property string) string {
 		value = nginx_vhosts.ComputedAccessLogFormat(appName)
 	case "access-log-path":
 		value = nginx_vhosts.ComputedAccessLogPath(appName)
+	case "allow-regex-captures":
+		value = nginx_vhosts.ComputedAllowRegexCaptures(appName)
 	case "allow-scripting":
 		value = nginx_vhosts.ComputedAllowScripting(appName)
 	case "allow-variable-paths":
@@ -224,6 +228,8 @@ func globalValue(appName string, property string) string {
 		value = nginx_vhosts.GlobalAccessLogFormat()
 	case "access-log-path":
 		value = nginx_vhosts.GlobalAccessLogPath()
+	case "allow-regex-captures":
+		value = nginx_vhosts.GlobalAllowRegexCaptures()
 	case "allow-scripting":
 		value = nginx_vhosts.GlobalAllowScripting()
 	case "allow-variable-paths":

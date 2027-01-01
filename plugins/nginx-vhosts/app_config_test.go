@@ -426,15 +426,34 @@ func TestCheckAppConfigVariablePathsNeedTheProperty(t *testing.T) {
 	}
 }
 
-func TestCheckAppConfigCaptureMessageNamesNoPolicySetting(t *testing.T) {
+func TestCheckAppConfigCaptureMessageNamesTheProperty(t *testing.T) {
 	tp := newTestPolicy(t)
 	tp.policy.AllowVariablePaths = true
 	err := tp.checkConfig(t, "server { location ~ ^/s/([a-z]+)$ { alias "+tp.mountDir+"/$1; } }")
 	if err == nil || !strings.Contains(err.Error(), "may not use $1") {
 		t.Fatalf("expected a capture in a path to be rejected, got: %v", err)
 	}
-	if strings.Contains(err.Error(), "allow.") {
-		t.Fatalf("expected the message to name no validator policy setting, got: %v", err)
+	if strings.Contains(err.Error(), "allow.") || !strings.Contains(err.Error(), "global allow-regex-captures nginx property") {
+		t.Fatalf("expected the message to name the allow-regex-captures property and no validator policy setting, got: %v", err)
+	}
+}
+
+func TestCheckAppConfigAllowRegexCaptures(t *testing.T) {
+	tp := newTestPolicy(t)
+	tp.policy.AllowVariablePaths = true
+	tp.policy.AllowFragmentCaptures = true
+
+	if err := tp.checkConfig(t, "server { location ~ ^/s/([a-z]+)$ { alias "+tp.mountDir+"/$1; } }"); err != nil {
+		t.Fatalf("expected a safe capture to pass with allow-regex-captures, got: %v", err)
+	}
+
+	if err := tp.checkConfig(t, "server { location ~ ^/s/(.*)$ { alias "+tp.mountDir+"/$1; } }"); err == nil {
+		t.Fatal("expected a capture that can hold a / to be rejected even with allow-regex-captures")
+	}
+
+	tp.policy.AllowVariablePaths = false
+	if err := tp.checkConfig(t, "server { location ~ ^/s/([a-z]+)$ { alias "+tp.mountDir+"/$1; } }"); err == nil || !strings.Contains(err.Error(), "allow-variable-paths") {
+		t.Fatalf("expected a capture to still need allow-variable-paths, got: %v", err)
 	}
 }
 

@@ -454,6 +454,26 @@ func GlobalNginxServiceCommand() string {
 	return common.PropertyGet("nginx", "--global", "nginx-service-command")
 }
 
+// AppAllowRegexCaptures returns the allow-regex-captures value stored for an app, which is never read since the property is global only
+func AppAllowRegexCaptures(appName string) string {
+	return common.PropertyGet("nginx", appName, "allow-regex-captures")
+}
+
+// ComputedAllowRegexCaptures returns whether regex captures are allowed in the paths of every app's nginx config, which is only
+// read from the global scope and defaults to false
+func ComputedAllowRegexCaptures(appName string) string {
+	if value := GlobalAllowRegexCaptures(); value != "" {
+		return value
+	}
+
+	return "false"
+}
+
+// GlobalAllowRegexCaptures returns the global allow-regex-captures value
+func GlobalAllowRegexCaptures() string {
+	return common.PropertyGet("nginx", "--global", "allow-regex-captures")
+}
+
 func AppValidationImage(appName string) string {
 	return common.PropertyGet("nginx", appName, "validation-image")
 }

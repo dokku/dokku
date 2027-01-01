@@ -188,7 +188,7 @@ Snippets may not use directives that load code or modules into the OpenResty mas
 - `include`, `root`, `alias`, `autoindex`, the `*_store` directives, the `*_cache_path` and `*_temp_path` directives, and directives that load files when the config is loaded, such as `ssl_certificate`, `ssl_certificate_key` and `js_import`, are not allowed.
 - `access_log` and `error_log` may only write to `/var/log/nginx`, or to `off`, `stderr`, `syslog:`, `memory:`, `/dev/null`, `/dev/stdout` and `/dev/stderr`.
 - Variables in `rewrite` replacements, and `try_files`, `index`, `error_page` and other uri targets, are not allowed unless the `allow-variable-paths` property is `true`. When allowed, and in log paths, variables may only be `$host`, `$uri`, `$document_uri` and a few variables that hold the root ([unsafe-path-variable](https://github.com/dokku/nginx-config-validator/blob/v0.1.0/docs/rules/unsafe-path-variable.md)).
-- Regex captures such as `$1` are not allowed in uri targets or log paths, with or without `allow-variable-paths`, since a `map` in another app's config can set them inside this app's requests ([unsafe-regex-capture](https://github.com/dokku/nginx-config-validator/blob/v0.1.0/docs/rules/unsafe-regex-capture.md)).
+- Regex captures such as `$1` are not allowed in log paths, nor in uri targets unless the global `allow-regex-captures` property and the app's `allow-variable-paths` property are both `true`, since a `map` in another app's config can set them inside this app's requests ([unsafe-regex-capture](https://github.com/dokku/nginx-config-validator/blob/v0.1.0/docs/rules/unsafe-regex-capture.md)).
 - `.` and `..` segments are not allowed in uri targets and other paths, also when written as `%2e` or when a variable next to them is empty, and `server_name` must be a host name or one of nginx's wildcard forms.
 - `proxy_pass`, `fastcgi_pass`, `uwsgi_pass`, `scgi_pass`, `grpc_pass`, `memcached_pass`, `server` entries in `upstream` blocks and `resolver` addresses may not use a `unix:` socket. A `*_pass` target with a variable is allowed only when the text before the variable fixes its host.
 - Directives that run Lua or njs code in worker processes, such as `content_by_lua_block`, `access_by_lua_file` and `js_content`, are not allowed unless the `allow-scripting` property is `true`.
@@ -207,6 +207,12 @@ Variables in uri targets can be allowed per app or globally with the `allow-vari
 ```shell
 dokku openresty:set node-js-app allow-variable-paths true
 dokku openresty:set --global allow-variable-paths true
+```
+
+Installations where every app's snippets are trusted can also allow regex captures such as `$1` in uri targets with the global-only `allow-regex-captures` property.
+
+```shell
+dokku openresty:set --global allow-regex-captures true
 ```
 
 > [!IMPORTANT]
@@ -400,6 +406,7 @@ App-or-global properties expose three report flags: `--openresty-<property>` ret
 | --- | --- | --- | --- | --- |
 | `access-log-format` | app or global | none | `--openresty-access-log-format`, `--openresty-global-access-log-format`, `--openresty-computed-access-log-format` | Custom nginx `log_format` directive used for the access log |
 | `access-log-path` | app or global | _`/var/log/nginx/{app}-access.log`_ | `--openresty-access-log-path`, `--openresty-global-access-log-path`, `--openresty-computed-access-log-path` | Path inside the openresty container where access logs are written |
+| `allow-regex-captures` | global only | `false` | `--openresty-global-allow-regex-captures`, `--openresty-computed-allow-regex-captures` | When `true`, snippets from every app that has `allow-variable-paths` enabled may use regex captures in uri targets |
 | `allow-scripting` | app or global | `false` | `--openresty-allow-scripting`, `--openresty-global-allow-scripting`, `--openresty-computed-allow-scripting` | When `true`, snippets from the app may use Lua and njs handlers |
 | `allow-variable-paths` | app or global | `false` | `--openresty-allow-variable-paths`, `--openresty-global-allow-variable-paths`, `--openresty-computed-allow-variable-paths` | When `true`, snippets from the app may use variables in uri targets |
 | `allowed-letsencrypt-domains-func-base64` | global only | _allow-all stub_ | `--openresty-global-allowed-letsencrypt-domains-func-base64`, `--openresty-computed-allowed-letsencrypt-domains-func-base64` | Base64-encoded Lua function deciding which domains may request a letsencrypt certificate |

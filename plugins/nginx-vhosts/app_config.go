@@ -39,13 +39,14 @@ func CheckAppConfig(appName string, configPath string) error {
 	serveDirs = append(serveDirs, mountDirs...)
 
 	return checkAppConfig(presets.DokkuApp{
-		ConfRoot:           confRoot,
-		IncludeDirs:        []string{confRoot, filepath.Join(dokkuRoot, appName, "nginx.conf.d")},
-		LogDir:             getLogRoot(),
-		CacheDirs:          cacheDirs,
-		ServeDirs:          serveDirs,
-		AllowScripting:     ComputedAllowScripting(appName) == "true",
-		AllowVariablePaths: ComputedAllowVariablePaths(appName) == "true",
+		ConfRoot:              confRoot,
+		IncludeDirs:           []string{confRoot, filepath.Join(dokkuRoot, appName, "nginx.conf.d")},
+		LogDir:                getLogRoot(),
+		CacheDirs:             cacheDirs,
+		ServeDirs:             serveDirs,
+		AllowScripting:        ComputedAllowScripting(appName) == "true",
+		AllowVariablePaths:    ComputedAllowVariablePaths(appName) == "true",
+		AllowFragmentCaptures: ComputedAllowRegexCaptures(appName) == "true",
 	}, configPath)
 }
 
@@ -78,8 +79,11 @@ var policySettings = map[string]string{
 	"allow.variable_paths": "allow-variable-paths",
 }
 
-// fragmentCapturesAdvice is the part of a validator message that names a policy setting dokku never sets, since app configs share an http block
+// fragmentCapturesAdvice is the part of a validator message that names the policy setting the global allow-regex-captures property sets
 const fragmentCapturesAdvice = "; set allow.fragment_captures only when every such config is trusted"
+
+// fragmentCapturesHint replaces fragmentCapturesAdvice in messages shown to dokku users
+const fragmentCapturesHint = "; set the global allow-regex-captures %s property only when every app's config is trusted"
 
 // reportError returns an error listing every refused finding of a report, or nil when the config is allowed.
 // Policy settings in the messages are replaced by the property of the given proxy plugin that sets them.
@@ -93,7 +97,7 @@ func reportError(report *validator.Report, plugin string) error {
 		if finding.Action != "refuse" {
 			continue
 		}
-		message := strings.ReplaceAll(finding.Message, fragmentCapturesAdvice, "")
+		message := strings.ReplaceAll(finding.Message, fragmentCapturesAdvice, fmt.Sprintf(fragmentCapturesHint, plugin))
 		for setting, property := range policySettings {
 			message = strings.ReplaceAll(message, setting, "the "+property+" "+plugin+" property")
 		}

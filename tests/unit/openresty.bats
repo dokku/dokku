@@ -423,7 +423,7 @@ teardown() {
 }
 
 @test "(openresty) global-only keys" {
-  for key in allowed-letsencrypt-domains-func-base64 image log-level letsencrypt-email letsencrypt-server; do
+  for key in allow-regex-captures allowed-letsencrypt-domains-func-base64 image log-level letsencrypt-email letsencrypt-server; do
     run /bin/bash -c "dokku openresty:set $TEST_APP $key somevalue"
     echo "key: $key"
     echo "output: $output"

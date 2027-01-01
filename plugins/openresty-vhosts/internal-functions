@@ -289,6 +289,11 @@ fn-openresty-computed-allow-variable-paths() {
   echo "$value"
 }
 
+fn-openresty-computed-allow-regex-captures() {
+  declare desc="get the effective allow-regex-captures value, which is only read from the global scope"
+  fn-plugin-property-get "openresty" "--global" "allow-regex-captures" "false"
+}
+
 fn-openresty-computed-disable-custom-config() {
   declare desc="get the effective disable-custom-config value"
   declare APP="$1"
@@ -323,7 +328,7 @@ fn-openresty-validate-properties() {
 fn-openresty-check-include-file() {
   declare desc="fails if an app-supplied include file uses a directive that is not allowed"
   declare APP="$1" FILE="$2"
-  local allow_scripting="false" allow_variable_paths="false" block="server"
+  local allow_regex_captures="false" allow_scripting="false" allow_variable_paths="false" block="server"
 
   if [[ "$(basename "$(dirname "$FILE")")" == *location-includes* ]]; then
     block="location"
@@ -337,7 +342,11 @@ fn-openresty-check-include-file() {
     allow_variable_paths="true"
   fi
 
-  if ! "$PLUGIN_AVAILABLE_PATH/openresty-vhosts/include-check" "--block=$block" "--allow-scripting=$allow_scripting" "--allow-variable-paths=$allow_variable_paths" -- "$FILE"; then
+  if [[ "$(fn-openresty-computed-allow-regex-captures)" == "true" ]]; then
+    allow_regex_captures="true"
+  fi
+
+  if ! "$PLUGIN_AVAILABLE_PATH/openresty-vhosts/include-check" "--block=$block" "--allow-scripting=$allow_scripting" "--allow-variable-paths=$allow_variable_paths" "--allow-regex-captures=$allow_regex_captures" -- "$FILE"; then
     dokku_log_fail "Aborting deploy: include file is not allowed: $(basename "$FILE")"
   fi
 }
