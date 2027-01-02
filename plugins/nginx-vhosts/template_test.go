@@ -42,7 +42,6 @@ func defaultVars() map[string]interface{} {
 		"NGINX_DNS_RESOLVER_TIMEOUT":       "5s",
 		"NGINX_DNS_ZONE":                   "docker",
 		"NGINX_UPSTREAM_RESOLVE_SUPPORTED": "true",
-		"NGINX_VARIABLE_PREFIX":            "dokku_app__",
 		"NGINX_ACCESS_LOG_PATH":            "/var/log/nginx/app-access.log",
 		"NGINX_ACCESS_LOG_FORMAT":          "",
 		"NGINX_ERROR_LOG_PATH":             "/var/log/nginx/app-error.log",
@@ -386,8 +385,8 @@ func TestTemplate_GRPCNoSSLWithResolverOnOlderNginx(t *testing.T) {
 	v["PROXY_UPSTREAM_PORTS"] = "50051"
 	out := renderTemplate(t, v)
 	mustContain(t, out, "resolver 127.0.0.1:1053 valid=10s ipv6=off;")
-	mustContain(t, out, "set $dokku_app__upstream_port 50051;")
-	mustContain(t, out, "grpc_pass grpc://app.web.bridge.docker:$dokku_app__upstream_port;")
+	mustContain(t, out, "set $dokku_upstream_port 50051;")
+	mustContain(t, out, "grpc_pass grpc://app.web.bridge.docker:$dokku_upstream_port;")
 	mustNotContain(t, out, "upstream dokku_app_50051 {")
 	mustNotContain(t, out, " resolve;")
 }
@@ -488,9 +487,9 @@ func TestTemplate_ResolverOnOlderNginx(t *testing.T) {
 	out := renderTemplate(t, v)
 	mustContain(t, out, "resolver 127.0.0.1:1053 valid=10s ipv6=off;")
 	mustContain(t, out, "resolver_timeout 5s;")
-	mustContain(t, out, "set $dokku_app__upstream_port 5000;")
-	mustContain(t, out, "set $dokku_app__upstream_port 5001;")
-	mustContain(t, out, "proxy_pass http://app.web.bridge.docker:$dokku_app__upstream_port;")
+	mustContain(t, out, "set $dokku_upstream_port 5000;")
+	mustContain(t, out, "set $dokku_upstream_port 5001;")
+	mustContain(t, out, "proxy_pass http://app.web.bridge.docker:$dokku_upstream_port;")
 	mustNotContain(t, out, "upstream dokku_app_5000 {")
 	mustNotContain(t, out, "upstream dokku_app_5001 {")
 	mustNotContain(t, out, "zone dokku_app_")

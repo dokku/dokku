@@ -207,14 +207,14 @@ On older nginx, the bundled template renders no upstream block for the web proce
 {{ if and $.NGINX_DNS_RESOLVER (ne $.NGINX_UPSTREAM_RESOLVE_SUPPORTED "true") }}
     resolver {{ $.NGINX_DNS_RESOLVER }} valid=10s ipv6=off;
     resolver_timeout {{ $.NGINX_DNS_RESOLVER_TIMEOUT }};
-    set ${{ $.NGINX_VARIABLE_PREFIX }}upstream_port {{ $upstream_port }};
-    proxy_pass http://{{ $.DOKKU_APP_WEB_LISTENER_HOST }}:${{ $.NGINX_VARIABLE_PREFIX }}upstream_port;
+    set $dokku_upstream_port {{ $upstream_port }};
+    proxy_pass http://{{ $.DOKKU_APP_WEB_LISTENER_HOST }}:$dokku_upstream_port;
 {{ else }}
     proxy_pass  http://dokku_{{ $.APP }}_{{ $upstream_port }};
 {{ end }}
 ```
 
-The gRPC server block uses `grpc_pass grpc://` the same way. `NGINX_VARIABLE_PREFIX` is the app's variable prefix, `dokku_<app>__` with each `-`, `.` and `_` in the app name written as `_h`, `_d` and `_u`, which an app's own template may use for its variables.
+The gRPC server block uses `grpc_pass grpc://` the same way. Every app uses the same `$dokku_upstream_port` name, which keeps nginx's variable hash small. It is outside every app's variable prefix, so no app's config may define it for the whole http block with `map`, `geo` or the like.
 
 nginx does not resolve the host name in either form when it loads the config. It looks the name up while it runs, at the `valid` interval. With the `resolve` parameter, nginx keeps the last addresses it found while the resolver cannot be reached. In the `location` form, nginx returns a 502 once the cached lookup expires while the resolver cannot be reached, and `proxy-keepalive` has no effect on the web process, since it has no upstream block. Proxy routes keep IP-based upstream blocks, and `proxy-keepalive`, in both forms. Rewrites, internal redirects and gRPC work the same way in both forms. `NGINX_UPSTREAM_ZONE_SIZE` is the shared memory size for the upstream's `zone`: 16 memory pages of the host, which is `64k` with 4k pages. The bundled template names its upstreams `dokku_<app>_<port>`. Upstream and shared memory zone names with the `dokku_` prefix are reserved for Dokku, and an app's own template may only use the upstream names Dokku renders for that app, as described in [Names, addresses and ports shared with other apps](#names-addresses-and-ports-shared-with-other-apps), so this snippet may be copied as is. App templates may not put a variable in the host part of a `proxy_pass` or `grpc_pass` target, such as `set $dokku_upstream "..."; proxy_pass http://$dokku_upstream;`, since nginx accepts a unix socket there. A variable in the port, as in the snippet above, is allowed.
 

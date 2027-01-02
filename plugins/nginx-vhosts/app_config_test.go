@@ -138,6 +138,60 @@ func TestCheckAppConfigDefaultTemplate(t *testing.T) {
 	}
 }
 
+func TestCheckAppConfigDefaultTemplateResolverLongAppName(t *testing.T) {
+	appName := strings.Repeat("long-app-name-", 3) + "x.y_z"
+	tp := newTestPolicy(t)
+	base := filepath.Dir(filepath.Dir(filepath.Dir(tp.confD)))
+	confD := filepath.Join(base, "home", appName, "nginx.conf.d")
+	if err := os.MkdirAll(confD, 0755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	tp.policy.IncludeDirs = append(tp.policy.IncludeDirs, confD)
+	tp.policy = withAppSockets(tp.policy)
+	tp.policy.ReservedAllowed = []string{"dokku_" + appName + "_5000"}
+	tp.policy.VariablePrefix = common.NginxVariablePrefix(appName)
+
+	vars := defaultVars()
+	vars["APP"] = appName
+	vars["DOKKU_ROOT"] = filepath.Join(base, "home")
+	vars["DOKKU_LIB_ROOT"] = filepath.Join(base, "lib")
+	vars["NGINX_ACCESS_LOG_PATH"] = filepath.Join(tp.logDir, "app-access.log")
+	vars["NGINX_ERROR_LOG_PATH"] = filepath.Join(tp.logDir, "app-error.log")
+	vars["NGINX_DNS_RESOLVER"] = "127.0.0.11"
+	vars["NGINX_UPSTREAM_RESOLVE_SUPPORTED"] = "false"
+	vars["PROXY_PORT_MAP"] = "http:80:5000 grpc:50051:5000"
+	vars["DOKKU_APP_WEB_LISTENER_HOST"] = appName + ".web.bridge.docker"
+
+	rendered := renderTemplate(t, vars)
+	mustContain(t, rendered, "set $dokku_upstream_port 5000;")
+	mustContain(t, rendered, "proxy_pass http://"+appName+".web.bridge.docker:$dokku_upstream_port;")
+	mustContain(t, rendered, "grpc_pass grpc://"+appName+".web.bridge.docker:$dokku_upstream_port;")
+	if err := tp.checkConfig(t, rendered); err != nil {
+		t.Fatalf("expected the default template of %s to pass, got: %v", appName, err)
+	}
+}
+
+func TestCheckAppConfigRefusesSharedUpstreamPortVariable(t *testing.T) {
+	tp := newTestPolicy(t)
+	tp.policy = withAppSockets(tp.policy)
+	configs := map[string]string{
+		"map":           "map $host $dokku_upstream_port { default 1; }",
+		"geo":           "geo $dokku_upstream_port { default 1; }",
+		"split_clients": "split_clients $host $dokku_upstream_port { * 1; }",
+	}
+	for name, config := range configs {
+		t.Run(name, func(t *testing.T) {
+			err := tp.checkConfig(t, config)
+			if err == nil {
+				t.Fatalf("expected %s of $dokku_upstream_port to be refused", name)
+			}
+			if !strings.Contains(err.Error(), "dokku_upstream_port") {
+				t.Fatalf("expected the refusal to name the variable, got: %v", err)
+			}
+		})
+	}
+}
+
 func TestCheckAppConfigAllowed(t *testing.T) {
 	tp := newTestPolicy(t)
 	tp.policy.AllowVariablePaths = true

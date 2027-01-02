@@ -106,8 +106,8 @@ server {
 {{ if and $.NGINX_DNS_RESOLVER (ne $.NGINX_UPSTREAM_RESOLVE_SUPPORTED "true") }}
     resolver {{ $.NGINX_DNS_RESOLVER }} valid=10s ipv6=off;
     resolver_timeout {{ $.NGINX_DNS_RESOLVER_TIMEOUT }};
-    set ${{ $.NGINX_VARIABLE_PREFIX }}upstream_port {{ $upstream_port }};
-    proxy_pass http://{{ $.DOKKU_APP_WEB_LISTENER_HOST }}:${{ $.NGINX_VARIABLE_PREFIX }}upstream_port;
+    set $dokku_upstream_port {{ $upstream_port }};
+    proxy_pass http://{{ $.DOKKU_APP_WEB_LISTENER_HOST }}:$dokku_upstream_port;
 {{ else }}
     proxy_pass  http://dokku_{{ $.APP }}_{{ $upstream_port }};
 {{ end }}
@@ -252,8 +252,8 @@ server {
 {{ if and $.NGINX_DNS_RESOLVER (ne $.NGINX_UPSTREAM_RESOLVE_SUPPORTED "true") }}
     resolver {{ $.NGINX_DNS_RESOLVER }} valid=10s ipv6=off;
     resolver_timeout {{ $.NGINX_DNS_RESOLVER_TIMEOUT }};
-    set ${{ $.NGINX_VARIABLE_PREFIX }}upstream_port {{ $upstream_port }};
-    grpc_pass grpc://{{ $.DOKKU_APP_WEB_LISTENER_HOST }}:${{ $.NGINX_VARIABLE_PREFIX }}upstream_port;
+    set $dokku_upstream_port {{ $upstream_port }};
+    grpc_pass grpc://{{ $.DOKKU_APP_WEB_LISTENER_HOST }}:$dokku_upstream_port;
 {{ else }}
     grpc_pass  grpc://dokku_{{ $.APP }}_{{ $upstream_port }};
 {{ end }}

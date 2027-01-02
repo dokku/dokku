@@ -26,14 +26,13 @@ teardown() {
   echo "status: $status"
   assert_success
 
-  local prefix="$(fn_nginx_variable_prefix "$TEST_APP")"
   run /bin/bash -c "dokku nginx:show-config $TEST_APP"
   echo "output: $output"
   echo "status: $status"
   assert_success
   assert_output_contains "resolver 127.0.0.1:1053 valid=10s ipv6=off"
-  assert_output_contains "set \$${prefix}upstream_port 5000;"
-  assert_output_contains "proxy_pass http://${TEST_APP}.web.bridge.docker:\$${prefix}upstream_port;"
+  assert_output_contains "set \$dokku_upstream_port 5000;"
+  assert_output_contains "proxy_pass http://${TEST_APP}.web.bridge.docker:\$dokku_upstream_port;"
   assert_output_not_contains " resolve;"
   assert_output_not_contains "upstream dokku_${TEST_APP}_"
 
@@ -63,10 +62,4 @@ skip_if_upstream_resolve_supported() {
   if [[ "$supported" == "true" ]]; then
     skip "nginx 1.27.3 or newer is installed"
   fi
-}
-
-fn_nginx_variable_prefix() {
-  declare desc="prints the nginx variable prefix of an app"
-  declare APP="$1"
-  /bin/bash -c "export $(dokku_env); source $PLUGIN_CORE_AVAILABLE_PATH/nginx-vhosts/functions && fn-nginx-variable-prefix $APP"
 }

@@ -267,11 +267,3 @@ teardown() {
   assert_success
   assert_output "$(printf '%s\n' 1.18.0=false 1.24.0=false 1.26.3=false 1.27.2=false 1.27.3=true 1.28.0=true 1.31.11=true 2.0.0=true)"
 }
-
-@test "(nginx-vhosts) dns-resolver variable prefix of an app" {
-  run /bin/bash -c "export $(dokku_env); source $PLUGIN_CORE_AVAILABLE_PATH/nginx-vhosts/functions && for app in app my-app my.app my_app a-b.c_d; do echo \"\$app=\$(fn-nginx-variable-prefix \$app)\"; done"
-  echo "output: $output"
-  echo "status: $status"
-  assert_success
-  assert_output "$(printf '%s\n' app=dokku_app__ my-app=dokku_my_happ__ my.app=dokku_my_dapp__ my_app=dokku_my_uapp__ a-b.c_d=dokku_a_hb_dc_ud__)"
-}
