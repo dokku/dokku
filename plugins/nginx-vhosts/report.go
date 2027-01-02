@@ -23,8 +23,10 @@ func nginxReportProps() []nginxReportProp {
 	return []nginxReportProp{
 		{"access-log-format", AppAccessLogFormat, ComputedAccessLogFormat, wrapGlobal(GlobalAccessLogFormat)},
 		{"access-log-path", AppAccessLogPath, ComputedAccessLogPath, wrapGlobal(GlobalAccessLogPath)},
+		{"allow-loopback", AppAllowLoopback, ComputedAllowLoopback, wrapGlobal(GlobalAllowLoopback)},
 		{"allow-regex-captures", AppAllowRegexCaptures, ComputedAllowRegexCaptures, wrapGlobal(GlobalAllowRegexCaptures)},
 		{"allow-scripting", AppAllowScripting, ComputedAllowScripting, wrapGlobal(GlobalAllowScripting)},
+		{"allow-unmapped-ports", AppAllowUnmappedPorts, ComputedAllowUnmappedPorts, wrapGlobal(GlobalAllowUnmappedPorts)},
 		{"allow-variable-paths", AppAllowVariablePaths, ComputedAllowVariablePaths, wrapGlobal(GlobalAllowVariablePaths)},
 		{"bind-address-ipv4", AppBindAddressIPv4, ComputedBindAddressIPv4, wrapGlobal(GlobalBindAddressIPv4)},
 		{"bind-address-ipv6", AppBindAddressIPv6, ComputedBindAddressIPv6, wrapGlobal(GlobalBindAddressIPv6)},

@@ -33,7 +33,7 @@ func checkLimits() validator.Limits {
 // CheckAppConfig checks that a rendered app nginx config only uses allowed paths, names and listen addresses
 func CheckAppConfig(appName string, configPath string) error {
 	confRoot := getConfRoot()
-	app, err := appPreset(appName, confRoot)
+	app, mappedPorts, err := appPreset(appName, confRoot)
 	if err != nil {
 		return err
 	}
@@ -43,15 +43,16 @@ func CheckAppConfig(appName string, configPath string) error {
 		if err != nil {
 			return err
 		}
-		mergeAppFields(p, app.Policy())
+		mergeAppFields(p, app.Policy(), mappedPorts)
 		return checkConfig(confRoot, p, false, configPath)
 	}
 
 	return checkAppConfig(app, configPath)
 }
 
-// appPreset fills in the dokku-app preset for an app from its state and the state every app shares
-func appPreset(appName string, confRoot string) (presets.DokkuApp, error) {
+// appPreset fills in the dokku-app preset for an app from its state and the state every app shares, and returns the host
+// ports of the app's port mappings, which are added to the ports a validator-policy file lists
+func appPreset(appName string, confRoot string) (presets.DokkuApp, []int, error) {
 	dokkuRoot := common.GetenvWithDefault("DOKKU_ROOT", "/home/dokku")
 	dokkuLibRoot := common.GetenvWithDefault("DOKKU_LIB_ROOT", "/var/lib/dokku")
 	cacheDirs := []string{"/var/cache/nginx", "/var/lib/nginx"}
@@ -65,29 +66,29 @@ func appPreset(appName string, confRoot string) (presets.DokkuApp, error) {
 	}
 	mountDirs, err := appMountHostPaths(appName)
 	if err != nil {
-		return presets.DokkuApp{}, err
+		return presets.DokkuApp{}, nil, err
 	}
 	serveDirs = append(serveDirs, mountDirs...)
 
 	upstreams, err := common.NginxAppUpstreams(appName)
 	if err != nil {
-		return presets.DokkuApp{}, err
+		return presets.DokkuApp{}, nil, err
 	}
 	serverNames, err := common.NginxAppServerNames(appName)
 	if err != nil {
-		return presets.DokkuApp{}, err
+		return presets.DokkuApp{}, nil, err
 	}
 	ports, err := common.NginxAllSharedPorts()
 	if err != nil {
-		return presets.DokkuApp{}, err
+		return presets.DokkuApp{}, nil, err
 	}
 	portMaps, err := common.NginxAppPortMaps(appName)
 	if err != nil {
-		return presets.DokkuApp{}, err
+		return presets.DokkuApp{}, nil, err
 	}
-	listenPorts, err := common.NginxHostPorts(portMaps)
+	listen, err := common.NginxListenScopeFor(ComputedBindAddressIPv4(appName), ComputedBindAddressIPv6(appName), portMaps, ComputedAllowLoopback(appName) == "true", ComputedAllowUnmappedPorts(appName) == "true")
 	if err != nil {
-		return presets.DokkuApp{}, err
+		return presets.DokkuApp{}, nil, err
 	}
 
 	return presets.DokkuApp{
@@ -106,12 +107,12 @@ func appPreset(appName string, confRoot string) (presets.DokkuApp, error) {
 			RestrictServerNames: true,
 			ServerNames:         serverNames,
 			RestrictListen:      true,
-			ListenAddresses:     common.NginxListenAddresses(ComputedBindAddressIPv4(appName), ComputedBindAddressIPv6(appName)),
-			ListenPorts:         listenPorts,
+			ListenAddresses:     listen.Addresses,
+			ListenPorts:         listen.Ports,
 			TLSPorts:            ports.TLSPorts,
 			H2CPorts:            ports.H2CPorts,
 		},
-	}, nil
+	}, listen.MappedPorts, nil
 }
 
 // loadValidatorPolicy reads the policy file set with the global validator-policy property

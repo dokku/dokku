@@ -454,6 +454,44 @@ func GlobalNginxServiceCommand() string {
 	return common.PropertyGet("nginx", "--global", "nginx-service-command")
 }
 
+// AppAllowLoopback returns the allow-loopback value stored for an app, which is never read since the property is global only
+func AppAllowLoopback(appName string) string {
+	return common.PropertyGet("nginx", appName, "allow-loopback")
+}
+
+// ComputedAllowLoopback returns whether every app's nginx config may listen on the loopback addresses, which is only read from the global scope and defaults to true
+func ComputedAllowLoopback(appName string) string {
+	if value := GlobalAllowLoopback(); value != "" {
+		return value
+	}
+
+	return "true"
+}
+
+// GlobalAllowLoopback returns the global allow-loopback value
+func GlobalAllowLoopback() string {
+	return common.PropertyGet("nginx", "--global", "allow-loopback")
+}
+
+// AppAllowUnmappedPorts returns the allow-unmapped-ports value stored for an app, which is never read since the property is global only
+func AppAllowUnmappedPorts(appName string) string {
+	return common.PropertyGet("nginx", appName, "allow-unmapped-ports")
+}
+
+// ComputedAllowUnmappedPorts returns whether every app's nginx config may listen on ports outside the app's port mappings, which is only read from the global scope and defaults to true
+func ComputedAllowUnmappedPorts(appName string) string {
+	if value := GlobalAllowUnmappedPorts(); value != "" {
+		return value
+	}
+
+	return "true"
+}
+
+// GlobalAllowUnmappedPorts returns the global allow-unmapped-ports value
+func GlobalAllowUnmappedPorts() string {
+	return common.PropertyGet("nginx", "--global", "allow-unmapped-ports")
+}
+
 // AppAllowRegexCaptures returns the allow-regex-captures value stored for an app, which is never read since the property is global only
 func AppAllowRegexCaptures(appName string) string {
 	return common.PropertyGet("nginx", appName, "allow-regex-captures")

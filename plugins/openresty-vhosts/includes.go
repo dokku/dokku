@@ -61,6 +61,10 @@ type IncludeCheck struct {
 
 	// PolicyFile is a policy file that replaces the built-in preset. The per-app fields of Preset are still filled into it
 	PolicyFile string
+
+	// MappedPorts are the host ports of the app's port mappings, added to the ports a policy file lists when Preset
+	// allows any port
+	MappedPorts []int
 }
 
 // CheckIncludeFile checks an app-supplied openresty include file, placed in the given block, against the dokku-openresty-include preset.
@@ -94,15 +98,24 @@ type AppIncludeInput struct {
 
 	// PolicyFile is the policy file of the global validator-policy property, or empty
 	PolicyFile string
+
+	// AllowLoopback is the global allow-loopback property, which lets include files listen on the loopback addresses
+	AllowLoopback bool
+
+	// AllowUnmappedPorts is the global allow-unmapped-ports property, which lets include files listen on ports outside
+	// the app's port mappings
+	AllowUnmappedPorts bool
 }
 
 // AppIncludeCheck returns the check of an app's include file, with the preset filled in from the app's state and the state
 // every app shares, and the policy file of the global validator-policy property when it is set
 func AppIncludeCheck(appName string, path string, block string, allowScripting bool, allowVariablePaths bool, allowRegexCaptures bool) (IncludeCheck, error) {
 	input := AppIncludeInput{
-		PolicyFile:      GlobalValidatorPolicy(),
-		BindAddressIPv4: computedProperty(appName, "bind-address-ipv4", ""),
-		BindAddressIPv6: computedProperty(appName, "bind-address-ipv6", "::"),
+		PolicyFile:         GlobalValidatorPolicy(),
+		BindAddressIPv4:    computedProperty(appName, "bind-address-ipv4", ""),
+		BindAddressIPv6:    computedProperty(appName, "bind-address-ipv6", "::"),
+		AllowLoopback:      common.PropertyGetDefault("openresty", "--global", "allow-loopback", "true") == "true",
+		AllowUnmappedPorts: common.PropertyGetDefault("openresty", "--global", "allow-unmapped-ports", "true") == "true",
 	}
 	var err error
 	if input.ServerNames, err = common.NginxAppServerNames(appName); err != nil {
@@ -117,8 +130,9 @@ func AppIncludeCheck(appName string, path string, block string, allowScripting b
 	return BuildAppIncludeCheck(appName, path, block, allowScripting, allowVariablePaths, allowRegexCaptures, input)
 }
 
-// BuildAppIncludeCheck returns the check of an app's include file from the state of the app and of every app. It fails
-// for an app without port maps, whose include files could otherwise listen on any port
+// BuildAppIncludeCheck returns the check of an app's include file from the state of the app and of every app. Unless
+// AllowUnmappedPorts is set, it fails for an app without port maps, whose include files could otherwise listen on any
+// port
 func BuildAppIncludeCheck(appName string, path string, block string, allowScripting bool, allowVariablePaths bool, allowRegexCaptures bool, input AppIncludeInput) (IncludeCheck, error) {
 	portMaps := []common.NginxPortMap{}
 	for _, app := range input.Apps {
@@ -126,15 +140,16 @@ func BuildAppIncludeCheck(appName string, path string, block string, allowScript
 			portMaps = app.PortMaps
 		}
 	}
-	listenPorts, err := common.NginxHostPorts(portMaps)
+	listen, err := common.NginxListenScopeFor(input.BindAddressIPv4, input.BindAddressIPv6, portMaps, input.AllowLoopback, input.AllowUnmappedPorts)
 	if err != nil {
 		return IncludeCheck{}, err
 	}
 
 	check := IncludeCheck{
-		Path:       path,
-		Block:      block,
-		PolicyFile: input.PolicyFile,
+		Path:        path,
+		Block:       block,
+		PolicyFile:  input.PolicyFile,
+		MappedPorts: listen.MappedPorts,
 		Preset: presets.DokkuOpenRestyInclude{
 			AllowScripting:        allowScripting,
 			AllowVariablePaths:    allowVariablePaths,
@@ -144,8 +159,8 @@ func BuildAppIncludeCheck(appName string, path string, block string, allowScript
 				RestrictServerNames: true,
 				ServerNames:         input.ServerNames,
 				RestrictListen:      true,
-				ListenAddresses:     common.NginxListenAddresses(input.BindAddressIPv4, input.BindAddressIPv6),
-				ListenPorts:         listenPorts,
+				ListenAddresses:     listen.Addresses,
+				ListenPorts:         listen.Ports,
 				TLSPorts:            input.SharedPorts.TLSPorts,
 				H2CPorts:            input.SharedPorts.H2CPorts,
 			},
@@ -234,7 +249,7 @@ func CheckIncludeFileWith(check IncludeCheck) error {
 		if p, err = LoadValidatorPolicy(check.PolicyFile); err != nil {
 			return err
 		}
-		mergeAppFields(p, check.Preset.Policy())
+		mergeAppFields(p, check.Preset.Policy(), check.MappedPorts)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)

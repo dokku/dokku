@@ -16,6 +16,8 @@ setup() {
 
 teardown() {
   dokku nginx:set --global validator-policy >/dev/null 2>&1 || true
+  dokku nginx:set --global allow-loopback >/dev/null 2>&1 || true
+  dokku nginx:set --global allow-unmapped-ports >/dev/null 2>&1 || true
   dokku domains:enable "$TEST_APP" >/dev/null 2>&1 || true
   rm -rf "$NGINX_POLICY_DIR"
   dokku --force apps:destroy "$SECOND_TEST_APP" >/dev/null 2>&1 || true
@@ -123,6 +125,11 @@ allow:
   echo "status: $status"
   assert_success
 
+  run /bin/bash -c "dokku nginx:set --global allow-unmapped-ports false"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
   write_policy "$NGINX_POLICY_DIR/policy.yml" "version: 1
 domains:
   allow: [\"shared.${DOKKU_DOMAIN}\"]"
@@ -209,6 +216,11 @@ domains:
 
 @test "(nginx-vhosts) [sockets] app configs may only listen on the app's ports, use ssl on https ports and may not take the default server" {
   run /bin/bash -c "dokku ports:set $TEST_APP http:80:5000 http:8081:5000 https:8443:5000"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku nginx:set --global allow-unmapped-ports false"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -409,6 +421,105 @@ write_policy() {
 
   echo "$CONTENTS" >"$POLICY_PATH"
   chmod 0644 "$POLICY_PATH"
+}
+
+@test "(nginx-vhosts:set) allow-loopback and allow-unmapped-ports are global only and default to true" {
+  local key
+  for key in allow-loopback allow-unmapped-ports; do
+    run /bin/bash -c "dokku nginx:set $TEST_APP $key false"
+    echo "output: $output"
+    echo "status: $status"
+    assert_failure
+    assert_output_contains "can only be set globally"
+
+    run /bin/bash -c "dokku nginx:set --global $key yes"
+    echo "output: $output"
+    echo "status: $status"
+    assert_failure
+
+    run /bin/bash -c "dokku nginx:report $TEST_APP --nginx-computed-$key"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+    assert_output "true"
+
+    run /bin/bash -c "dokku nginx:set --global $key false"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+
+    run /bin/bash -c "dokku nginx:report --global --nginx-global-$key"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+    assert_output "false"
+
+    run /bin/bash -c "dokku nginx:report $TEST_APP --nginx-computed-$key"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+    assert_output "false"
+
+    run /bin/bash -c "dokku nginx:set --global $key"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+  done
+}
+
+@test "(nginx-vhosts) [sockets] app configs may listen on loopback addresses unless allow-loopback is false" {
+  run /bin/bash -c "dokku ports:set $TEST_APP http:80:5000"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  write_check_conf "server {
+  listen 127.0.0.1:18999;
+  return 204;
+}"
+  run check_app_config "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku nginx:set --global allow-loopback false"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run check_app_config "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "may not use the address 127.0.0.1"
+  assert_output_contains "allow-loopback"
+}
+
+@test "(nginx-vhosts) [sockets] app configs may listen on unmapped ports unless allow-unmapped-ports is false" {
+  run /bin/bash -c "dokku ports:set $TEST_APP http:80:5000"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  write_check_conf "server {
+  listen 18999;
+  return 204;
+}"
+  run check_app_config "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku nginx:set --global allow-unmapped-ports false"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run check_app_config "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "may not use a port outside the app's port mappings"
 }
 
 write_check_conf() {

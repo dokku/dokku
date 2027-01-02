@@ -19,6 +19,8 @@ teardown() {
   fi
   dokku openresty:set --global log-level >/dev/null 2>&1 || true
   dokku openresty:set --global validator-policy >/dev/null 2>&1 || true
+  dokku openresty:set --global allow-loopback >/dev/null 2>&1 || true
+  dokku openresty:set --global allow-unmapped-ports >/dev/null 2>&1 || true
   dokku --force apps:destroy "$OPENRESTY_OTHER_APP" >/dev/null 2>&1 || true
   rm -rf /tmp/dokku-openresty-validator-policy
   for key in bind-address-ipv6 keepalive-timeout client-body-timeout client-header-timeout client-max-body-size; do
@@ -428,7 +430,7 @@ teardown() {
 }
 
 @test "(openresty) global-only keys" {
-  for key in allow-regex-captures allowed-letsencrypt-domains-func-base64 image log-level letsencrypt-email letsencrypt-server validator-policy; do
+  for key in allow-loopback allow-regex-captures allow-unmapped-ports allowed-letsencrypt-domains-func-base64 image log-level letsencrypt-email letsencrypt-server validator-policy; do
     run /bin/bash -c "dokku openresty:set $TEST_APP $key somevalue"
     echo "key: $key"
     echo "output: $output"
@@ -1294,6 +1296,11 @@ teardown() {
   echo "status: $status"
   assert_success
 
+  run /bin/bash -c "dokku openresty:set --global allow-unmapped-ports false"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
   printf 'listen 8082;\n' >"$INCLUDE_DIR/test.conf"
   chown dokku:dokku "$INCLUDE_DIR/test.conf"
   run proxy_docker_args_fields openresty "$TEST_APP"
@@ -1326,6 +1333,87 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
+}
+
+@test "(openresty:set) allow-loopback and allow-unmapped-ports default to true" {
+  local key
+  for key in allow-loopback allow-unmapped-ports; do
+    run /bin/bash -c "dokku openresty:set --global $key yes"
+    echo "output: $output"
+    echo "status: $status"
+    assert_failure
+
+    run /bin/bash -c "dokku openresty:report $TEST_APP --openresty-computed-$key"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+    assert_output "true"
+
+    run /bin/bash -c "dokku openresty:set --global $key false"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+
+    run /bin/bash -c "dokku openresty:report --global --openresty-global-$key"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+    assert_output "false"
+
+    run /bin/bash -c "dokku openresty:report $TEST_APP --openresty-computed-$key"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+    assert_output "false"
+
+    run /bin/bash -c "dokku openresty:set --global $key"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+  done
+}
+
+@test "(openresty) [includes] snippets may listen on loopback addresses and unmapped ports unless turned off" {
+  local INCLUDE_DIR="$DOKKU_LIB_ROOT/data/openresty-vhosts/app-$TEST_APP/openresty-http-includes"
+  dokku proxy:set "$TEST_APP" openresty
+  dokku ports:set "$TEST_APP" http:80:5000
+  mkdir -p "$INCLUDE_DIR"
+
+  printf 'listen 127.0.0.1:18999;\n' >"$INCLUDE_DIR/test.conf"
+  chown -R dokku:dokku "$DOKKU_LIB_ROOT/data/openresty-vhosts/app-$TEST_APP"
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku openresty:set --global allow-loopback false"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "may not use the address 127.0.0.1"
+
+  printf 'listen 18999;\n' >"$INCLUDE_DIR/test.conf"
+  chown dokku:dokku "$INCLUDE_DIR/test.conf"
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku openresty:set --global allow-unmapped-ports false"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "may not use a port outside the app's port mappings"
 }
 
 @test "(openresty:set) refuses log paths outside the log directory" {

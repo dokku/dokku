@@ -15,6 +15,8 @@ const nginxMaxPropertyLength = 1024
 // since they are new in 0.39.0, name files, commands or resolvers, or set listen addresses that every app shares
 var nginxStrictStoredProperties = map[string]bool{
 	"access-log-path":       true,
+	"allow-loopback":        true,
+	"allow-unmapped-ports":  true,
 	"bind-address-ipv4":     true,
 	"bind-address-ipv6":     true,
 	"dns-resolver":          true,
@@ -71,7 +73,7 @@ func ValidateNginxPropertyValue(key string, value string) error {
 		return nginxMatchPropertyValue(key, value, nginxLogFormatRegex, "the name of a log format")
 	case "proxy-buffering", "underscore-in-headers", "x-forwarded-ssl":
 		return nginxOneOfPropertyValue(key, value, []string{"on", "off"})
-	case "allow-regex-captures", "allow-scripting", "allow-variable-paths", "disable-custom-config", "hsts", "hsts-include-subdomains", "hsts-preload", "http2", "http3":
+	case "allow-loopback", "allow-regex-captures", "allow-scripting", "allow-unmapped-ports", "allow-variable-paths", "disable-custom-config", "hsts", "hsts-include-subdomains", "hsts-preload", "http2", "http3":
 		return nginxOneOfPropertyValue(key, value, []string{"true", "false"})
 	case "proxy-http-version":
 		return nginxOneOfPropertyValue(key, value, []string{"1.0", "1.1", "2"})

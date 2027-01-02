@@ -125,6 +125,45 @@ func NginxListenAddresses(values ...string) []string {
 	return sortedUnique(addresses)
 }
 
+// NginxLoopbackAddresses are the loopback addresses the allow-loopback property lets an app's config listen on.
+// nginx-config-validator matches listen addresses exactly and refuses host names, so the rest of 127.0.0.0/8 and
+// localhost stay refused.
+var NginxLoopbackAddresses = []string{"127.0.0.1", "::1"}
+
+// NginxListenScope holds the addresses and ports an app's config may listen on
+type NginxListenScope struct {
+	// Addresses are the explicit addresses listen may name, besides the wildcard addresses
+	Addresses []string
+
+	// Ports are the ports listen may use. Empty allows any port.
+	Ports []int
+
+	// MappedPorts are the host ports of the app's port mappings, added to the ports a validator-policy file lists
+	MappedPorts []int
+}
+
+// NginxListenScopeFor returns the addresses and ports an app's config may listen on. allowLoopback adds the loopback
+// addresses to the bind addresses, and allowUnmappedPorts allows any port. Without allowUnmappedPorts, it fails for an
+// app without port maps rather than allowing every port.
+func NginxListenScopeFor(bindAddressIPv4 string, bindAddressIPv6 string, portMaps []NginxPortMap, allowLoopback bool, allowUnmappedPorts bool) (NginxListenScope, error) {
+	mapped, err := NginxHostPorts(portMaps)
+	if err != nil && !(allowUnmappedPorts && errors.Is(err, ErrNginxNoHostPorts)) {
+		return NginxListenScope{}, err
+	}
+
+	scope := NginxListenScope{
+		Addresses:   NginxListenAddresses(bindAddressIPv4, bindAddressIPv6),
+		MappedPorts: mapped,
+	}
+	if allowLoopback {
+		scope.Addresses = sortedUnique(append(scope.Addresses, NginxLoopbackAddresses...))
+	}
+	if !allowUnmappedPorts {
+		scope.Ports = mapped
+	}
+	return scope, nil
+}
+
 // NginxAppPortMaps returns an app's port maps from the ports-get trigger
 func NginxAppPortMaps(appName string) ([]NginxPortMap, error) {
 	result, err := CallPlugnTrigger(PlugnTriggerInput{
@@ -258,8 +297,8 @@ func NginxPresetMessageReplacer(plugin string) *strings.Replacer {
 		"domains.allow", "the app's domains",
 		"listen.tls_ports or listen.h2c_ports", "the https, grpcs or grpc ports of any app",
 		"listen.tls_ports", "the https or grpcs ports of any app",
-		"a port outside listen.ports", "a port outside the app's port mappings",
-		"listen.addresses", fmt.Sprintf("the bind-address-ipv4 and bind-address-ipv6 %s properties", plugin),
+		"a port outside listen.ports", fmt.Sprintf("a port outside the app's port mappings while the global allow-unmapped-ports %s property is false", plugin),
+		"listen.addresses", fmt.Sprintf("the bind-address-ipv4 and bind-address-ipv6 %s properties, or the loopback addresses 127.0.0.1 and ::1 while the global allow-loopback %s property is true", plugin, plugin),
 		" in rules.reserved-name.prefixes and is not in rules.reserved-name.allowed", " that dokku keeps for its own upstreams and zones, and is not an upstream name dokku renders for the app",
 		" in rules.reserved-name.prefixes", " that dokku keeps for its own upstreams and zones",
 		" in rules.shared-variable-definition.prefix", ", the variable prefix of the app",

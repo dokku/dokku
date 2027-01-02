@@ -450,6 +450,27 @@ dokku nginx:set --global allow-regex-captures false
 
 Captures are still only allowed for apps that also have `allow-variable-paths` enabled, and only when every regex that sets them captures text that can hold no `/` and is never `.` or `..`, such as `([a-z0-9_-]+)`.
 
+#### Allowing loopback listeners and unmapped ports
+
+App templates sometimes add servers for local services, such as `listen 127.0.0.1:18999;`. Two global-only properties, both `true` by default, control what `listen` may use besides the wildcard addresses, the bind addresses and the host ports of the app's port mappings:
+
+- `allow-loopback` lets `listen` name the loopback addresses `127.0.0.1` and `[::1]`. Other `127.0.0.0/8` addresses and `localhost` are still refused.
+- `allow-unmapped-ports` lets `listen` use any port, not only the host ports of the app's port mappings. An app without port mappings can then be checked too.
+
+`ssl` and `http2` are still limited to the ports apps use for `https`, `grpcs` and `grpc`, and the `server_name`, `default_server` and other `listen` parameter rules still apply. Turning these properties off keeps one app's config from taking requests on another app's ports or on a loopback port a local service uses.
+
+```shell
+# refuse loopback addresses in listen
+dokku nginx:set --global allow-loopback false
+
+# refuse ports outside the app's port mappings
+dokku nginx:set --global allow-unmapped-ports false
+
+# allow them again (default)
+dokku nginx:set --global allow-loopback
+dokku nginx:set --global allow-unmapped-ports
+```
+
 #### Using a custom validator policy
 
 App-supplied `nginx.conf.sigil` configs are checked with the `dokku-app` preset of [nginx-config-validator](https://github.com/dokku/nginx-config-validator), as described in the [nginx.conf.sigil documentation](/docs/appendices/file-formats/nginx-conf-sigil.md#paths-in-app-templates). To check them against a policy of your own instead, set the global `validator-policy` property to the absolute path of a [policy file](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/README.md#policy). The file must be readable by the `dokku` user, and is loaded when the property is set, so a missing or invalid file is refused.
@@ -462,7 +483,7 @@ dokku nginx:set --global validator-policy /etc/dokku/nginx-policy.yml
 dokku nginx:set --global validator-policy
 ```
 
-The policy replaces the built-in preset, and the `allow-scripting`, `allow-variable-paths` and `allow-regex-captures` properties are not used while it is set. Dokku still lays each app's own values over the policy: the app's domains and redirect sources are added to `domains.allow`, the app's port-mapping host ports, the https, grpcs and grpc ports of every app and the bind addresses are added to the `listen` section, and the `dokku_` reserved prefix with the app's upstream names and the app's variable prefix are set for the `reserved-name` and `shared-variable-definition` rules. The `listen-socket-option`, `server-name-not-allowed`, `reserved-name` and `shared-variable-definition` rules run with the action the policy file gives them, or are refused when it gives none, so a policy file can turn one of them off with `action: off`. The policy is read each time an app config is checked, so changes to the file apply to the next deploy or `proxy:build-config` run. This property can only be set globally.
+The policy replaces the built-in preset, and the `allow-scripting`, `allow-variable-paths` and `allow-regex-captures` properties are not used while it is set. Dokku still lays each app's own values over the policy: the app's domains and redirect sources are added to `domains.allow`, the app's port-mapping host ports, the https, grpcs and grpc ports of every app and the bind addresses are added to the `listen` section, and the `dokku_` reserved prefix with the app's upstream names and the app's variable prefix are set for the `reserved-name` and `shared-variable-definition` rules. The `listen-socket-option`, `server-name-not-allowed`, `reserved-name` and `shared-variable-definition` rules run with the action the policy file gives them, or are refused when it gives none, so a policy file can turn one of them off with `action: off`. The `allow-loopback` and `allow-unmapped-ports` properties still apply: `allow-loopback` adds `127.0.0.1` and `::1` to `listen.addresses`, and while `allow-unmapped-ports` is `true` the app's port-mapping host ports are only added when the policy file lists `listen.ports` itself, so a file that lists none allows any port. The policy is read each time an app config is checked, so changes to the file apply to the next deploy or `proxy:build-config` run. This property can only be set globally.
 
 The policy file decides what every app's config may do, so keep it owned by `root`, not writable by the `dokku` user, and outside of any directory mounted into an app's containers with `storage:mount`.
 
@@ -571,7 +592,7 @@ Values are validated when they are set:
 - `hsts-max-age` and `proxy-keepalive` take an integer.
 - `access-log-path` and `error-log-path` take `off`, `/dev/null`, `/dev/stdout`, `/dev/stderr`, or a file in the nginx log directory (`/var/log/nginx`, or `/var/log/openresty` when OpenResty is in use), after following symlinks. `access-log-format` takes the name of a log format.
 - `proxy-buffering`, `underscore-in-headers` and `x-forwarded-ssl` take `on` or `off`.
-- `allow-regex-captures`, `allow-scripting`, `allow-variable-paths`, `disable-custom-config`, `hsts`, `hsts-include-subdomains`, `hsts-preload`, `http2` and `http3` take `true` or `false`.
+- `allow-loopback`, `allow-regex-captures`, `allow-scripting`, `allow-unmapped-ports`, `allow-variable-paths`, `disable-custom-config`, `hsts`, `hsts-include-subdomains`, `hsts-preload`, `http2` and `http3` take `true` or `false`.
 - `proxy-http-version` takes `1.0`, `1.1` or `2`.
 - `bind-address-ipv4` and `bind-address-ipv6` take an IPv4 or IPv6 address, or a comma-separated list of them with no spaces, such as `127.0.0.1,10.0.0.2`.
 - `nginx-conf-sigil-path` takes a relative path within the app, and `nginx-service-command` takes an absolute path.
@@ -586,8 +607,10 @@ An empty value always unsets the property. When an app uses the `k3s` scheduler,
 | --------------------------|---------------------------------------|---------|-------------------------------------------------------------------------------------|
 | access-log-format         | empty string                          | string  | Name of custom log format to use (log format must be specified elsewhere)           |
 | access-log-path           | `${NGINX_LOG_ROOT}/${APP}-access.log` | string  | Log path for nginx access logs (set to `off` to disable)                            |
+| allow-loopback            | `true`                                | boolean | Allows `listen` to name `127.0.0.1` and `[::1]` in every app-supplied `nginx.conf.sigil`. This property can only be set globally |
 | allow-regex-captures      | `false`                               | boolean | Allows regex captures in file paths and uri targets of every app-supplied `nginx.conf.sigil`. This property can only be set globally |
 | allow-scripting           | `false`                               | boolean | Allows Lua and njs handlers in an app-supplied `nginx.conf.sigil`                   |
+| allow-unmapped-ports      | `true`                                | boolean | Allows `listen` to use ports outside the app's port mappings in every app-supplied `nginx.conf.sigil`. This property can only be set globally |
 | allow-variable-paths      | `false`                               | boolean | Allows variables in file paths and uri targets of an app-supplied `nginx.conf.sigil` |
 | bind-address-ipv4         | `0.0.0.0`                             | string  | Default IPv4 address, or comma-separated list of addresses, to bind to              |
 | bind-address-ipv6         | `[::]`                                | string  | Default IPv6 address, or comma-separated list of addresses, to bind to              |
@@ -879,8 +902,10 @@ All nginx-vhosts properties are settable at both the app and global scope.
 | --- | --- | --- | --- | --- |
 | `access-log-format` | app + global | none | `--nginx-access-log-format`, `--nginx-global-access-log-format`, `--nginx-computed-access-log-format` | Custom nginx `log_format` directive used for the access log |
 | `access-log-path` | app + global | _`{nginx-log-root}/{app}-access.log`_ | `--nginx-access-log-path`, `--nginx-global-access-log-path`, `--nginx-computed-access-log-path` | Path inside the nginx container where access logs are written |
+| `allow-loopback` | global only | `true` | `--nginx-allow-loopback`, `--nginx-global-allow-loopback`, `--nginx-computed-allow-loopback` | When `true`, `listen` in every app-supplied `nginx.conf.sigil` may name `127.0.0.1` and `[::1]` |
 | `allow-regex-captures` | global only | `false` | `--nginx-allow-regex-captures`, `--nginx-global-allow-regex-captures`, `--nginx-computed-allow-regex-captures` | When `true`, allows regex captures in file paths and uri targets of every app-supplied `nginx.conf.sigil` that also has `allow-variable-paths` enabled |
 | `allow-scripting` | app + global | `false` | `--nginx-allow-scripting`, `--nginx-global-allow-scripting`, `--nginx-computed-allow-scripting` | When `true`, allows Lua and njs handlers in an app-supplied `nginx.conf.sigil` |
+| `allow-unmapped-ports` | global only | `true` | `--nginx-allow-unmapped-ports`, `--nginx-global-allow-unmapped-ports`, `--nginx-computed-allow-unmapped-ports` | When `true`, `listen` in every app-supplied `nginx.conf.sigil` may use ports outside the app's port mappings |
 | `allow-variable-paths` | app + global | `false` | `--nginx-allow-variable-paths`, `--nginx-global-allow-variable-paths`, `--nginx-computed-allow-variable-paths` | When `true`, allows variables in file paths and uri targets of an app-supplied `nginx.conf.sigil` |
 | `bind-address-ipv4` | app + global | none | `--nginx-bind-address-ipv4`, `--nginx-global-bind-address-ipv4`, `--nginx-computed-bind-address-ipv4` | IPv4 address, or comma-separated list of addresses, the nginx server block binds to |
 | `bind-address-ipv6` | app + global | `::` | `--nginx-bind-address-ipv6`, `--nginx-global-bind-address-ipv6`, `--nginx-computed-bind-address-ipv6` | IPv6 address, or comma-separated list of addresses, the nginx server block binds to |

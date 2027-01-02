@@ -324,7 +324,7 @@ fn-openresty-validate-properties() {
     done
   done
 
-  for key in "allow-regex-captures" "validator-policy"; do
+  for key in "allow-loopback" "allow-regex-captures" "allow-unmapped-ports" "validator-policy"; do
     value="$(fn-plugin-property-get "openresty" "--global" "$key" "")"
     if [[ -n "$value" ]] && ! "$PLUGIN_CORE_AVAILABLE_PATH/common/common" validate-nginx-property --log-root "$(fn-openresty-log-root)" -- "$key" "$value"; then
       dokku_log_fail "Invalid openresty ${key} value for --global. Update it with: dokku openresty:set --global ${key} <value>"

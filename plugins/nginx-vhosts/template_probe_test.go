@@ -47,8 +47,10 @@ var templatePropertyVars = map[string]string{
 
 // templateUnusedProperties are the nginx properties that do not reach the default template, with where they are used
 var templateUnusedProperties = map[string]string{
+	"allow-loopback":          "the app config check",
 	"allow-regex-captures":    "the app config check",
 	"allow-scripting":         "the app config check",
+	"allow-unmapped-ports":    "the app config check",
 	"allow-variable-paths":    "the app config check",
 	"disable-custom-config":   "the choice of template",
 	"hsts":                    "the hsts include file",

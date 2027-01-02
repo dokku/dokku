@@ -481,3 +481,70 @@ func TestOpenRestyReservedNamesKeepsOwnNamesUnderOtherPrefixes(t *testing.T) {
 		}
 	}
 }
+
+func TestAppIncludeCheckListenScope(t *testing.T) {
+	policyFile := filepath.Join(t.TempDir(), "policy.yml")
+	if err := os.WriteFile(policyFile, []byte("version: 1\nlisten:\n  ports: [8080]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name               string
+		allowLoopback      bool
+		allowUnmappedPorts bool
+		policyFile         string
+		allowed            []string
+		refused            []string
+	}{
+		{name: "both allowed", allowLoopback: true, allowUnmappedPorts: true, allowed: []string{"listen 127.0.0.1:18999;\n", "listen 18999;\n", "listen [::1]:80;\n"}, refused: []string{"listen 127.0.0.2:80;\n", "listen 18999 ssl;\n"}},
+		{name: "loopback only", allowLoopback: true, allowed: []string{"listen 127.0.0.1:80;\n"}, refused: []string{"listen 127.0.0.1:18999;\n", "listen 18999;\n"}},
+		{name: "unmapped ports only", allowUnmappedPorts: true, allowed: []string{"listen 18999;\n"}, refused: []string{"listen 127.0.0.1:18999;\n", "listen 127.0.0.1:80;\n"}},
+		{name: "neither", allowed: []string{"listen 80;\n"}, refused: []string{"listen 127.0.0.1:80;\n", "listen 18999;\n"}},
+		{name: "policy file ports", allowLoopback: true, allowUnmappedPorts: true, policyFile: policyFile, allowed: []string{"listen 80;\n", "listen 8080;\n"}, refused: []string{"listen 18999;\n"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			input := AppIncludeInput{
+				ServerNames:        []string{"app.example.com"},
+				SharedPorts:        common.NginxSharedPorts{TLSPorts: []int{443}},
+				BindAddressIPv6:    "::",
+				PolicyFile:         c.policyFile,
+				AllowLoopback:      c.allowLoopback,
+				AllowUnmappedPorts: c.allowUnmappedPorts,
+				Apps: []OpenRestyApp{
+					{Name: "app", PortMaps: []common.NginxPortMap{{Scheme: "http", HostPort: 80, ContainerPort: 5000}}},
+				},
+			}
+			built, err := BuildAppIncludeCheck("app", "", "server", false, false, false, input)
+			if err != nil {
+				t.Fatalf("expected the check to build, got %v", err)
+			}
+			state, err := IncludeStateFor(built)
+			if err != nil {
+				t.Fatalf("expected the state to marshal, got %v", err)
+			}
+			for _, content := range append(append([]string{}, c.allowed...), c.refused...) {
+				path := filepath.Join(t.TempDir(), "test.conf")
+				if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				check, err := IncludeCheckFromState(state, path, "server", false, false, false)
+				if err != nil {
+					t.Fatalf("expected the state to load, got %v", err)
+				}
+				err = CheckIncludeFileWith(check)
+				wantErr := slices.Contains(c.refused, content)
+				if wantErr && err == nil {
+					t.Errorf("expected %q to be refused", content)
+				}
+				if !wantErr && err != nil {
+					t.Errorf("expected %q to be allowed, got %v", content, err)
+				}
+			}
+		})
+	}
+
+	input := AppIncludeInput{AllowUnmappedPorts: true, Apps: []OpenRestyApp{{Name: "app"}}}
+	if _, err := BuildAppIncludeCheck("app", "", "server", false, false, false, input); err != nil {
+		t.Errorf("expected an app without port maps to build with allow-unmapped-ports, got %v", err)
+	}
+}

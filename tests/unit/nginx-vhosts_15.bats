@@ -299,7 +299,7 @@ nginx_cache_config() {
 proxy_cache_path $NGINX_VALIDATE_CACHE_DIR levels=1:2 keys_zone=dokkuvalidatecache:1m max_size=10m inactive=1m use_temp_path=off;
 
 server {
-  listen 80;
+  listen 127.0.0.1:18999;
 
   location / {
     proxy_cache dokkuvalidatecache;

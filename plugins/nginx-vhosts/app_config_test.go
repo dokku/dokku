@@ -1,9 +1,11 @@
 package nginxvhosts
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -694,7 +696,7 @@ func TestCheckAppConfigValidatorPolicyKeepsAppFields(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expected the policy to load, got: %v", err)
 		}
-		mergeAppFields(p, withAppSockets(tp.policy).Policy())
+		mergeAppFields(p, withAppSockets(tp.policy).Policy(), nil)
 		config := writeFile(t, filepath.Join(dir, "nginx.conf"), content+"\n", 0644)
 		err = checkConfig(tp.confRoot, p, false, config)
 		if wantErr && err == nil {
@@ -714,9 +716,116 @@ func TestMergeAppFieldsKeepsRuleActions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected the policy to load, got: %v", err)
 	}
-	mergeAppFields(p, withAppSockets(tp.policy).Policy())
+	mergeAppFields(p, withAppSockets(tp.policy).Policy(), nil)
 	config := writeFile(t, filepath.Join(dir, "nginx.conf"), "upstream dokku_other_5000 { server 127.0.0.1:5000; }\n", 0644)
 	if err := checkConfig(tp.confRoot, p, false, config); err != nil {
 		t.Fatalf("expected a rule the policy file turns off to stay off, got: %v", err)
+	}
+}
+
+// withListenScope returns a dokku-app preset whose listen addresses and ports come from the allow-loopback and
+// allow-unmapped-ports properties, for an app mapped to port 80
+func withListenScope(t *testing.T, app presets.DokkuApp, allowLoopback bool, allowUnmappedPorts bool) (presets.DokkuApp, []int) {
+	t.Helper()
+	portMaps := []common.NginxPortMap{{Scheme: "http", HostPort: 80, ContainerPort: 5000}}
+	listen, err := common.NginxListenScopeFor("", "::", portMaps, allowLoopback, allowUnmappedPorts)
+	if err != nil {
+		t.Fatalf("NginxListenScopeFor: %v", err)
+	}
+	app = withAppSockets(app)
+	app.ListenAddresses = listen.Addresses
+	app.ListenPorts = listen.Ports
+	return app, listen.MappedPorts
+}
+
+func TestCheckAppConfigListenScope(t *testing.T) {
+	loopbackUnmapped := "server { listen 127.0.0.1:18999; return 204; }"
+	loopbackMapped := "server { listen 127.0.0.1:80; listen [::1]:80; return 204; }"
+	wildcardUnmapped := "server { listen 8081; return 204; }"
+	always := map[string]bool{
+		"server { listen 80; return 204; }":           true,
+		"server { listen 127.0.0.2:80; return 204; }": false,
+		"server { listen localhost:80; return 204; }": false,
+		"server { listen 10.0.0.1:80; return 204; }":  false,
+		"server { listen 8081 ssl; return 204; }":     false,
+		"server { listen 18999 http2; return 204; }":  false,
+		"server { listen 8081 default_server; }":      false,
+	}
+
+	for _, allowLoopback := range []bool{true, false} {
+		for _, allowUnmappedPorts := range []bool{true, false} {
+			name := fmt.Sprintf("allow-loopback=%t allow-unmapped-ports=%t", allowLoopback, allowUnmappedPorts)
+			t.Run(name, func(t *testing.T) {
+				tp := newTestPolicy(t)
+				tp.policy, _ = withListenScope(t, tp.policy, allowLoopback, allowUnmappedPorts)
+				cases := map[string]bool{
+					loopbackUnmapped: allowLoopback && allowUnmappedPorts,
+					loopbackMapped:   allowLoopback,
+					wildcardUnmapped: allowUnmappedPorts,
+				}
+				for config, allowed := range always {
+					cases[config] = allowed
+				}
+				for config, allowed := range cases {
+					err := tp.checkConfig(t, config)
+					if allowed && err != nil {
+						t.Errorf("expected %q to be allowed, got: %v", config, err)
+					}
+					if !allowed && err == nil {
+						t.Errorf("expected %q to be refused", config)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestMergeAppFieldsListenScope(t *testing.T) {
+	dir := t.TempDir()
+	cases := map[string]struct {
+		policy             string
+		allowUnmappedPorts bool
+		allowed            []string
+		refused            []string
+	}{
+		"any port with a policy file that lists none": {
+			policy:             "version: 1\n",
+			allowUnmappedPorts: true,
+			allowed:            []string{"server { listen 18999; return 204; }", "server { listen 127.0.0.1:18999; return 204; }"},
+		},
+		"policy file ports and the app's mapped ports": {
+			policy:             "version: 1\nlisten:\n  ports: [8080]\n",
+			allowUnmappedPorts: true,
+			allowed:            []string{"server { listen 80; return 204; }", "server { listen 8080; return 204; }"},
+			refused:            []string{"server { listen 18999; return 204; }"},
+		},
+		"mapped ports only": {
+			policy:  "version: 1\n",
+			allowed: []string{"server { listen 80; return 204; }", "server { listen 127.0.0.1:80; return 204; }"},
+			refused: []string{"server { listen 18999; return 204; }"},
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			tp := newTestPolicy(t)
+			app, mappedPorts := withListenScope(t, tp.policy, true, c.allowUnmappedPorts)
+			policyFile := writeFile(t, filepath.Join(dir, "policy.yml"), c.policy, 0644)
+			for _, content := range append(append([]string{}, c.allowed...), c.refused...) {
+				p, err := loadValidatorPolicy(policyFile)
+				if err != nil {
+					t.Fatalf("expected the policy to load, got: %v", err)
+				}
+				mergeAppFields(p, app.Policy(), mappedPorts)
+				config := writeFile(t, filepath.Join(dir, "nginx.conf"), content+"\n", 0644)
+				err = checkConfig(tp.confRoot, p, false, config)
+				wantErr := slices.Contains(c.refused, content)
+				if wantErr && err == nil {
+					t.Errorf("expected %q to be refused", content)
+				}
+				if !wantErr && err != nil {
+					t.Errorf("expected %q to be allowed, got: %v", content, err)
+				}
+			}
+		})
 	}
 }

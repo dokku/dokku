@@ -53,6 +53,10 @@ func appValue(appName string, property string) string {
 		value = nginx_vhosts.AppAccessLogFormat(appName)
 	case "access-log-path":
 		value = nginx_vhosts.AppAccessLogPath(appName)
+	case "allow-loopback":
+		value = nginx_vhosts.AppAllowLoopback(appName)
+	case "allow-unmapped-ports":
+		value = nginx_vhosts.AppAllowUnmappedPorts(appName)
 	case "allow-regex-captures":
 		value = nginx_vhosts.AppAllowRegexCaptures(appName)
 	case "allow-scripting":
@@ -145,6 +149,10 @@ func computedValue(appName string, property string) string {
 		value = nginx_vhosts.ComputedAccessLogFormat(appName)
 	case "access-log-path":
 		value = nginx_vhosts.ComputedAccessLogPath(appName)
+	case "allow-loopback":
+		value = nginx_vhosts.ComputedAllowLoopback(appName)
+	case "allow-unmapped-ports":
+		value = nginx_vhosts.ComputedAllowUnmappedPorts(appName)
 	case "allow-regex-captures":
 		value = nginx_vhosts.ComputedAllowRegexCaptures(appName)
 	case "allow-scripting":
@@ -237,6 +245,10 @@ func globalValue(appName string, property string) string {
 		value = nginx_vhosts.GlobalAccessLogFormat()
 	case "access-log-path":
 		value = nginx_vhosts.GlobalAccessLogPath()
+	case "allow-loopback":
+		value = nginx_vhosts.GlobalAllowLoopback()
+	case "allow-unmapped-ports":
+		value = nginx_vhosts.GlobalAllowUnmappedPorts()
 	case "allow-regex-captures":
 		value = nginx_vhosts.GlobalAllowRegexCaptures()
 	case "allow-scripting":

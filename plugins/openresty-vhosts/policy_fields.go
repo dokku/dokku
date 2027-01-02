@@ -17,9 +17,10 @@ var appFieldRules = map[string][]string{
 
 // mergeAppFields fills the per-app fields of the built-in preset into a policy file: the app's server names, the
 // listen addresses and ports every app shares, the reserved names and the variable prefix. Values are added to those the
-// policy file already lists. The rules that use these fields get the preset's action unless the policy file sets one, so
-// a rule the policy file turns off stays off.
-func mergeAppFields(p *policy.Policy, preset *policy.Policy) {
+// policy file already lists. When the preset allows any listen port, a policy file that lists ports keeps them, with the
+// host ports of the app's port mappings added. The rules that use these fields get the preset's action unless the policy
+// file sets one, so a rule the policy file turns off stays off.
+func mergeAppFields(p *policy.Policy, preset *policy.Policy, mappedPorts []int) {
 	if preset.Domains != nil {
 		domains := policy.Domains{}
 		if p.Domains != nil {
@@ -35,6 +36,9 @@ func mergeAppFields(p *policy.Policy, preset *policy.Policy) {
 			listen = *p.Listen
 		}
 		listen.Ports = unionInts(listen.Ports, preset.Listen.Ports)
+		if len(preset.Listen.Ports) == 0 && len(listen.Ports) > 0 {
+			listen.Ports = unionInts(listen.Ports, mappedPorts)
+		}
 		listen.Addresses = unionStrings(listen.Addresses, preset.Listen.Addresses)
 		listen.TLSPorts = unionInts(listen.TLSPorts, preset.Listen.TLSPorts)
 		listen.H2CPorts = unionInts(listen.H2CPorts, preset.Listen.H2CPorts)

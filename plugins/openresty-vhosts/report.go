@@ -35,8 +35,10 @@ func openrestyProps() []openrestyProp {
 		{"access-log-path", true, func(appName string) string {
 			return fmt.Sprintf("%s/%s-access.log", openrestyLogRoot, appName)
 		}},
+		{"allow-loopback", false, staticDefault("true")},
 		{"allow-regex-captures", false, staticDefault("false")},
 		{"allow-scripting", true, staticDefault("false")},
+		{"allow-unmapped-ports", false, staticDefault("true")},
 		{"allow-variable-paths", true, staticDefault("false")},
 		{"bind-address-ipv4", true, staticDefault("")},
 		{"bind-address-ipv6", true, staticDefault("::")},

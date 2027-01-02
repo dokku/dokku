@@ -87,8 +87,8 @@ func TestNginxPresetMessageReplacer(t *testing.T) {
 		"server_name \"a\" is not in domains.allow, and":                           "server_name \"a\" is not in the app's domains, and",
 		"its port is not in listen.tls_ports or listen.h2c_ports and":              "its port is not in the https, grpcs or grpc ports of any app and",
 		"its port is not in listen.tls_ports and":                                  "its port is not in the https or grpcs ports of any app and",
-		"may not use a port outside listen.ports":                                  "may not use a port outside the app's port mappings",
-		"which is not in listen.addresses:":                                        "which is not in the bind-address-ipv4 and bind-address-ipv6 nginx properties:",
+		"may not use a port outside listen.ports":                                  "may not use a port outside the app's port mappings while the global allow-unmapped-ports nginx property is false",
+		"which is not in listen.addresses:":                                        "which is not in the bind-address-ipv4 and bind-address-ipv6 nginx properties, or the loopback addresses 127.0.0.1 and ::1 while the global allow-loopback nginx property is true:",
 		"the reserved prefix dokku_ in rules.reserved-name.prefixes":               "the reserved prefix dokku_ that dokku keeps for its own upstreams and zones",
 		"does not start with dokku_a__ in rules.shared-variable-definition.prefix": "does not start with dokku_a__, the variable prefix of the app",
 		"include path /etc/hostname is outside paths.include":                      "include path /etc/hostname is outside the allowed include paths, the nginx conf directory and the app's nginx.conf.d directory",
@@ -122,5 +122,23 @@ func TestNginxServerNamesFor(t *testing.T) {
 	got = NginxServerNamesFor("", "", true, "example.com\n")
 	if !slices.Equal(got, []string{"example.com"}) {
 		t.Errorf("NginxServerNamesFor() with domains disabled = %v", got)
+	}
+}
+
+func TestNginxListenScopeFor(t *testing.T) {
+	portMaps := []NginxPortMap{{Scheme: "http", HostPort: 80, ContainerPort: 5000}}
+	scope, err := NginxListenScopeFor("10.0.0.1", "::", portMaps, true, true)
+	if err != nil || len(scope.Ports) != 0 || !slices.Equal(scope.MappedPorts, []int{80}) || !slices.Equal(scope.Addresses, []string{"10.0.0.1", "127.0.0.1", "::", "::1"}) {
+		t.Errorf("NginxListenScopeFor(loopback, unmapped) = %+v, %v", scope, err)
+	}
+	scope, err = NginxListenScopeFor("10.0.0.1", "", portMaps, false, false)
+	if err != nil || !slices.Equal(scope.Ports, []int{80}) || !slices.Equal(scope.Addresses, []string{"10.0.0.1"}) {
+		t.Errorf("NginxListenScopeFor() = %+v, %v", scope, err)
+	}
+	if scope, err = NginxListenScopeFor("", "", nil, false, true); err != nil || len(scope.Ports) != 0 {
+		t.Errorf("NginxListenScopeFor(no port maps, unmapped) = %+v, %v, want any port", scope, err)
+	}
+	if _, err = NginxListenScopeFor("", "", nil, true, false); !errors.Is(err, ErrNginxNoHostPorts) {
+		t.Errorf("NginxListenScopeFor(no port maps) error = %v, want ErrNginxNoHostPorts", err)
 	}
 }
