@@ -1,6 +1,7 @@
 package nginxvhosts
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -112,14 +113,28 @@ func TestCheckAppConfigDefaultTemplate(t *testing.T) {
 	vars["NGINX_ACCESS_LOG_PATH"] = filepath.Join(tp.logDir, "app-access.log")
 	vars["NGINX_ERROR_LOG_PATH"] = filepath.Join(tp.logDir, "app-error.log")
 
-	rendered := renderTemplate(t, vars)
-	if err := tp.checkConfig(t, rendered); err != nil {
-		t.Fatalf("expected the default template to pass, got: %v", err)
+	resolverModes := map[string]map[string]string{
+		"without a resolver":                {},
+		"with a resolver on upstream nginx": {"NGINX_DNS_RESOLVER": "127.0.0.11", "NGINX_UPSTREAM_RESOLVE_SUPPORTED": "true", "PROXY_PORT_MAP": "http:80:5000 https:443:5000 grpc:50051:5000"},
+		"with a resolver on older nginx":    {"NGINX_DNS_RESOLVER": "127.0.0.11", "NGINX_UPSTREAM_RESOLVE_SUPPORTED": "false", "PROXY_PORT_MAP": "http:80:5000 https:443:5000 grpc:50051:5000"},
 	}
+	for name, mode := range resolverModes {
+		t.Run(name, func(t *testing.T) {
+			check := tp
+			modeVars := maps.Clone(vars)
+			for key, value := range mode {
+				modeVars[key] = value
+			}
+			rendered := renderTemplate(t, modeVars)
+			if err := check.checkConfig(t, rendered); err != nil {
+				t.Fatalf("expected the default template to pass, got: %v", err)
+			}
 
-	tp.policy = withAppSockets(tp.policy)
-	if err := tp.checkConfig(t, rendered); err != nil {
-		t.Fatalf("expected the default template to pass with the app's names and sockets, got: %v", err)
+			check.policy = withAppSockets(check.policy)
+			if err := check.checkConfig(t, rendered); err != nil {
+				t.Fatalf("expected the default template to pass with the app's names and sockets, got: %v", err)
+			}
+		})
 	}
 }
 

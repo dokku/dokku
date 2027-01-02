@@ -237,6 +237,15 @@ is_upstream_resolve_supported() {
   echo $HAS_SUPPORT
 }
 
+fn-nginx-variable-prefix() {
+  declare desc="prints the prefix the variables an app's nginx config defines must start with, which matches NginxVariablePrefix in the common plugin"
+  declare APP="$1"
+  local PREFIX="${APP//_/_u}"
+  PREFIX="${PREFIX//-/_h}"
+  PREFIX="${PREFIX//./_d}"
+  echo "dokku_${PREFIX}__"
+}
+
 fn-nginx-vhosts-warn-http2-listener-scope() {
   declare desc="warns when http2 is disabled for an app on an nginx version that scopes http2 to the listen socket"
   declare APP="$1" SSL_INUSE="$2"
@@ -453,9 +462,8 @@ fn-nginx-vhosts-render-template() {
   local NGINX_DNS_RESOLVER="$(fn-nginx-computed-dns-resolver "$APP")"
   local NGINX_DNS_RESOLVER_TIMEOUT="$(fn-nginx-computed-dns-resolver-timeout "$APP")"
   local NGINX_DNS_ZONE="$(fn-nginx-computed-dns-zone "$APP")"
-  if [[ -n "$NGINX_DNS_RESOLVER" ]] && grep -rqs -- NGINX_DNS_RESOLVER "$NGINX_TEMPLATE" ${NGINX_INCLUDES_DIR:+"$NGINX_INCLUDES_DIR"} && [[ "$(is_upstream_resolve_supported "$NGINX_VERSION")" != "true" ]]; then
-    dokku_log_fail "The dns-resolver nginx property needs nginx 1.27.3 or newer, and nginx $NGINX_VERSION is installed. Upgrade nginx, or unset the property with 'dokku nginx:set --global dns-resolver' and 'dokku nginx:set $APP dns-resolver'"
-  fi
+  local NGINX_UPSTREAM_RESOLVE_SUPPORTED="$(is_upstream_resolve_supported "$NGINX_VERSION")"
+  local NGINX_VARIABLE_PREFIX="$(fn-nginx-variable-prefix "$APP")"
   local NGINX_UPSTREAM_ZONE_SIZE="$(fn-nginx-upstream-zone-size)"
   local NGINX_UNDERSCORE_IN_HEADERS="$(fn-nginx-computed-underscore-in-headers "$APP")"
   local PROXY_X_FORWARDED_FOR="$(fn-nginx-computed-x-forwarded-for-value "$APP")"
@@ -487,6 +495,8 @@ fn-nginx-vhosts-render-template() {
     NGINX_DNS_RESOLVER_TIMEOUT="$NGINX_DNS_RESOLVER_TIMEOUT"
     NGINX_DNS_ZONE="$NGINX_DNS_ZONE"
     NGINX_UPSTREAM_ZONE_SIZE="$NGINX_UPSTREAM_ZONE_SIZE"
+    NGINX_UPSTREAM_RESOLVE_SUPPORTED="$NGINX_UPSTREAM_RESOLVE_SUPPORTED"
+    NGINX_VARIABLE_PREFIX="$NGINX_VARIABLE_PREFIX"
     HTTP2_DIRECTIVE_SUPPORTED="$HTTP2_DIRECTIVE_SUPPORTED"
     HTTP2_ENABLED="$HTTP2_ENABLED"
     HTTP2_PUSH_SUPPORTED="$HTTP2_PUSH_SUPPORTED"

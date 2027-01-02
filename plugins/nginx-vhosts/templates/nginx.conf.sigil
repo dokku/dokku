@@ -103,7 +103,14 @@ server {
     gzip_vary on;
     gzip_comp_level  6;
 
+{{ if and $.NGINX_DNS_RESOLVER (ne $.NGINX_UPSTREAM_RESOLVE_SUPPORTED "true") }}
+    resolver {{ $.NGINX_DNS_RESOLVER }} valid=10s ipv6=off;
+    resolver_timeout {{ $.NGINX_DNS_RESOLVER_TIMEOUT }};
+    set ${{ $.NGINX_VARIABLE_PREFIX }}upstream_port {{ $upstream_port }};
+    proxy_pass http://{{ $.DOKKU_APP_WEB_LISTENER_HOST }}:${{ $.NGINX_VARIABLE_PREFIX }}upstream_port;
+{{ else }}
     proxy_pass  http://dokku_{{ $.APP }}_{{ $upstream_port }};
+{{ end }}
     {{ if and $is_ssl (eq $.HTTP2_ENABLED "true") (eq $.HTTP2_PUSH_SUPPORTED "true") }}http2_push_preload on; {{ end }}
     proxy_http_version {{ $.PROXY_HTTP_VERSION }};
     proxy_connect_timeout {{ $.PROXY_CONNECT_TIMEOUT }};
@@ -242,7 +249,14 @@ server {
   {{ end }}
 
   location    / {
+{{ if and $.NGINX_DNS_RESOLVER (ne $.NGINX_UPSTREAM_RESOLVE_SUPPORTED "true") }}
+    resolver {{ $.NGINX_DNS_RESOLVER }} valid=10s ipv6=off;
+    resolver_timeout {{ $.NGINX_DNS_RESOLVER_TIMEOUT }};
+    set ${{ $.NGINX_VARIABLE_PREFIX }}upstream_port {{ $upstream_port }};
+    grpc_pass grpc://{{ $.DOKKU_APP_WEB_LISTENER_HOST }}:${{ $.NGINX_VARIABLE_PREFIX }}upstream_port;
+{{ else }}
     grpc_pass  grpc://dokku_{{ $.APP }}_{{ $upstream_port }};
+{{ end }}
   }
 
   client_max_body_size {{ $.CLIENT_MAX_BODY_SIZE }};
@@ -252,6 +266,7 @@ server {
 {{ end }}
 {{ end }}
 
+{{ if not (and $.NGINX_DNS_RESOLVER (ne $.NGINX_UPSTREAM_RESOLVE_SUPPORTED "true")) }}
 {{ if $.DOKKU_APP_WEB_LISTENERS }}
 {{ range $upstream_port := $.PROXY_UPSTREAM_PORTS | split " " }}
 upstream dokku_{{ $.APP }}_{{ $upstream_port }} {
@@ -268,7 +283,7 @@ upstream dokku_{{ $.APP }}_{{ $upstream_port }} {
   server {{ $listener_ip }}:{{ $upstream_port }};{{ end }}
 {{ end }}
 }
-{{ end }}{{ end }}
+{{ end }}{{ end }}{{ end }}
 
 {{ range $entry := $.PROXY_ROUTE_LISTENERS | split " " }}
 {{ if $entry }}

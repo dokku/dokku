@@ -97,7 +97,7 @@ teardown() {
   assert_output_contains "resolver 127.0.0.1:1053 valid=10s ipv6=off"
   assert_output_contains "upstream dokku_${TEST_APP}_"
   assert_output_contains "zone dokku_${TEST_APP}_"
-  assert_output_contains " $(($(getconf PAGESIZE) / 1024 * 16))k;"
+  assert_output_contains " $(($(getconf PAGESIZE) * 16 / 1024))k;"
   assert_output_contains "server ${TEST_APP}.web.bridge.docker:"
   assert_output_contains " resolve;"
   assert_output_contains "proxy_pass  http://dokku_${TEST_APP}_"
@@ -260,10 +260,18 @@ teardown() {
   assert_http_localhost_response http "$TEST_APP.$DOKKU_DOMAIN" 80 / "" 200
 }
 
-@test "(nginx-vhosts) dns-resolver needs nginx 1.27.3 or newer" {
+@test "(nginx-vhosts) dns-resolver resolves upstream servers on nginx 1.27.3 or newer" {
   run /bin/bash -c "export $(dokku_env); source $PLUGIN_CORE_AVAILABLE_PATH/nginx-vhosts/functions && for version in 1.18.0 1.24.0 1.26.3 1.27.2 1.27.3 1.28.0 1.31.11 2.0.0; do echo \"\$version=\$(is_upstream_resolve_supported \$version)\"; done"
   echo "output: $output"
   echo "status: $status"
   assert_success
   assert_output "$(printf '%s\n' 1.18.0=false 1.24.0=false 1.26.3=false 1.27.2=false 1.27.3=true 1.28.0=true 1.31.11=true 2.0.0=true)"
+}
+
+@test "(nginx-vhosts) dns-resolver variable prefix of an app" {
+  run /bin/bash -c "export $(dokku_env); source $PLUGIN_CORE_AVAILABLE_PATH/nginx-vhosts/functions && for app in app my-app my.app my_app a-b.c_d; do echo \"\$app=\$(fn-nginx-variable-prefix \$app)\"; done"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "$(printf '%s\n' app=dokku_app__ my-app=dokku_my_happ__ my.app=dokku_my_dapp__ my_app=dokku_my_uapp__ a-b.c_d=dokku_a_hb_dc_ud__)"
 }
