@@ -339,6 +339,7 @@ domains:
   assert_success
   listen_port="$output"
   [[ "$listen_port" =~ ^[0-9]+$ ]]
+  [[ "$listen_port" != "80" ]]
 
   write_check_conf "server {
   listen $listen_port;

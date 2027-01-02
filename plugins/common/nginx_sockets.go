@@ -263,5 +263,6 @@ func NginxPresetMessageReplacer(plugin string) *strings.Replacer {
 		" in rules.reserved-name.prefixes and is not in rules.reserved-name.allowed", " that dokku keeps for its own upstreams and zones, and is not an upstream name dokku renders for the app",
 		" in rules.reserved-name.prefixes", " that dokku keeps for its own upstreams and zones",
 		" in rules.shared-variable-definition.prefix", ", the variable prefix of the app",
+		"outside paths.include", "outside the allowed include paths, the nginx conf directory and the app's nginx.conf.d directory",
 	)
 }

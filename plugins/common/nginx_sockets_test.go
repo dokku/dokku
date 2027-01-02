@@ -91,6 +91,7 @@ func TestNginxPresetMessageReplacer(t *testing.T) {
 		"which is not in listen.addresses:":                                        "which is not in the bind-address-ipv4 and bind-address-ipv6 nginx properties:",
 		"the reserved prefix dokku_ in rules.reserved-name.prefixes":               "the reserved prefix dokku_ that dokku keeps for its own upstreams and zones",
 		"does not start with dokku_a__ in rules.shared-variable-definition.prefix": "does not start with dokku_a__, the variable prefix of the app",
+		"include path /etc/hostname is outside paths.include":                      "include path /etc/hostname is outside the allowed include paths, the nginx conf directory and the app's nginx.conf.d directory",
 	}
 	for message, want := range cases {
 		if got := replacer.Replace(message); got != want {

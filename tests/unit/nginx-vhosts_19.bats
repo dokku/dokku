@@ -35,6 +35,15 @@ teardown() {
   assert_output_not_contains "$ROOT_ONLY_VALUE"
 }
 
+@test "(nginx-vhosts) app nginx.conf.sigil include of a readable file outside allowed directories" {
+  run deploy_app python "dokku@$DOKKU_DOMAIN:$TEST_APP" include_readable_file_callback
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Custom nginx.conf.sigil failed validation"
+  assert_output_contains "include path /etc/hostname is outside the allowed include paths"
+}
+
 @test "(nginx-vhosts) app nginx.conf.sigil log path outside log directory" {
   run deploy_app python "dokku@$DOKKU_DOMAIN:$TEST_APP" unlisted_log_path_callback
   echo "output: $output"
@@ -209,6 +218,19 @@ include_root_only_file_callback() {
 server {
   listen 80;
   include $ROOT_ONLY_FILE;
+}
+EOF
+}
+
+include_readable_file_callback() {
+  local APP="$1"
+  local APP_REPO_DIR="$2"
+  [[ -z "$APP" ]] && local APP="$TEST_APP"
+
+  cat >"$APP_REPO_DIR/nginx.conf.sigil" <<EOF
+server {
+  listen 80;
+  include /etc/hostname;
 }
 EOF
 }
