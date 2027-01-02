@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dokku/dokku/plugins/common"
 	"github.com/dokku/nginx-config-validator/presets"
 )
 
@@ -56,6 +57,23 @@ func newTestPolicyAt(t *testing.T, base string) testPolicy {
 	return tp
 }
 
+// withAppSockets returns a dokku-app preset with the reserved names, variable prefix and sockets dokku fills in for an app
+// named app with the domain app.example.com, on an install where port 443 is used for https and 50051 for grpc
+func withAppSockets(app presets.DokkuApp) presets.DokkuApp {
+	app.ReservedPrefixes = []string{common.NginxReservedNamePrefix}
+	app.ReservedAllowed = []string{"dokku_app_5000"}
+	app.VariablePrefix = common.NginxVariablePrefix("app")
+	app.Sockets = presets.Sockets{
+		RestrictServerNames: true,
+		ServerNames:         []string{"app.example.com"},
+		RestrictListen:      true,
+		ListenPorts:         []int{80, 443, 50051},
+		TLSPorts:            []int{443},
+		H2CPorts:            []int{50051},
+	}
+	return app
+}
+
 // writeFile writes a file and returns its path
 func writeFile(t *testing.T, path string, contents string, mode os.FileMode) string {
 	t.Helper()
@@ -98,6 +116,11 @@ func TestCheckAppConfigDefaultTemplate(t *testing.T) {
 	if err := tp.checkConfig(t, rendered); err != nil {
 		t.Fatalf("expected the default template to pass, got: %v", err)
 	}
+
+	tp.policy = withAppSockets(tp.policy)
+	if err := tp.checkConfig(t, rendered); err != nil {
+		t.Fatalf("expected the default template to pass with the app's names and sockets, got: %v", err)
+	}
 }
 
 func TestCheckAppConfigAllowed(t *testing.T) {
@@ -120,8 +143,8 @@ func allowedAppConfigs(t *testing.T, tp testPolicy) map[string]string {
 	readable := writeFile(t, filepath.Join(tp.outside, "server.crt"), "crt", 0644)
 
 	return map[string]string{
-		"include from conf root":          "include " + filepath.Join(tp.confRoot, "mime.types") + ";",
-		"relative include":                "include mime.types;",
+		"include from conf root":          "server { include " + filepath.Join(tp.confRoot, "mime.types") + "; }",
+		"relative include":                "server { include mime.types; }",
 		"glob include":                    "server { include " + tp.confD + "/*.conf; }",
 		"glob include without matches":    "server { include " + tp.confD + "/*.missing; }",
 		"readable certificate":            "server { ssl_certificate " + readable + "; }",
@@ -133,7 +156,7 @@ func allowedAppConfigs(t *testing.T, tp testPolicy) map[string]string {
 		"cache in cache dir":              "proxy_cache_path " + filepath.Join(tp.cacheDir, "app") + " levels=1:2 keys_zone=app:10m;",
 		"temp in cache dir":               "server { client_body_temp_path " + filepath.Join(tp.cacheDir, "body") + " 1 2; }",
 		"auth basic file":                 "server { auth_basic_user_file /etc/shadow; }",
-		"root in serve dir":               "server { root " + tp.serveDir + "; }",
+		"root in serve dir":               "server { location / { root " + tp.serveDir + "; } }",
 		"alias in mount dir":              "server { location /static/ { alias " + tp.mountDir + "/; autoindex on; } }",
 		"root with host variable":         "server { root " + tp.mountDir + "/$host; }",
 		"store in mount dir":              "server { location / { proxy_store " + tp.mountDir + "/$uri; proxy_pass http://127.0.0.1:5000; } }",
@@ -221,6 +244,8 @@ func rejectedAppConfigs(t *testing.T, tp testPolicy) map[string]string {
 		"rejected directive in location":   "server { location / { access_log /etc/x; } }",
 		"log path outside log dir":         "server { access_log /srv/logs/app-access.log; }",
 		"root outside serve dirs":          "server { root /etc; }",
+		"server root naming a serve dir":   "server { root " + tp.serveDir + "; }",
+		"top level include of types":       "include " + filepath.Join(tp.confRoot, "mime.types") + ";",
 		"alias of log dir":                 "server { location /l/ { alias " + tp.logDir + "/; autoindex on; } }",
 		"alias outside serve dirs":         "server { location / { alias /root/; } }",
 		"relative root":                    "server { root html; }",
@@ -393,7 +418,7 @@ func TestCheckAppConfigVariablePathsNeedTheProperty(t *testing.T) {
 	tp := newTestPolicy(t)
 
 	allowed := map[string]string{
-		"static root":        "server { root " + tp.serveDir + "; }",
+		"static root":        "server { location / { root " + tp.serveDir + "; } }",
 		"static error page":  "server { error_page 404 /404.html; location = /404.html { root " + tp.serveDir + "; internal; } }",
 		"static try files":   "server { try_files /index.html =404; }",
 		"static alias":       "server { location /static/ { alias " + tp.mountDir + "/static/; } }",
@@ -476,5 +501,153 @@ func TestCheckAppConfigByteLimit(t *testing.T) {
 	}
 	if err := tp.checkConfig(t, config); err != nil {
 		t.Fatalf("expected a small config to be allowed, got: %v", err)
+	}
+}
+
+func TestCheckAppConfigSockets(t *testing.T) {
+	tp := newTestPolicy(t)
+	tp.policy = withAppSockets(tp.policy)
+
+	allowed := map[string]string{
+		"own server name":         "server { listen 80; server_name app.example.com; return 204; }",
+		"tls port":                "server { listen 443 ssl; listen [::]:443 ssl; server_name app.example.com; return 204; }",
+		"grpc port":               "server { listen 50051 http2; return 204; }",
+		"own upstream":            "upstream dokku_app_5000 { zone dokku_app_5000 64k; server 127.0.0.1:5000; } server { location / { proxy_pass http://dokku_app_5000; } }",
+		"unreserved upstream":     "upstream app-5000 { server 127.0.0.1:5000; } server { location / { proxy_pass http://app-5000; } }",
+		"variable with prefix":    "map $http_upgrade $dokku_app__upgrade { default upgrade; '' close; }",
+		"no server name":          "server { listen 80; return 204; }",
+		"wildcard ipv6 listen":    "server { listen [::]:80; return 204; }",
+		"location without a root": "server { location / { proxy_pass http://127.0.0.1:5000; } }",
+	}
+	for name, config := range allowed {
+		t.Run("allowed "+name, func(t *testing.T) {
+			if err := tp.checkConfig(t, config); err != nil {
+				t.Fatalf("expected config to pass, got: %v", err)
+			}
+		})
+	}
+
+	rejected := map[string]string{
+		"other server name":       "server { listen 80; server_name other.example.com; return 204; }",
+		"catch all server name":   "server { listen 80; server_name _; return 204; }",
+		"explicit address":        "server { listen 10.0.0.1:80; return 204; }",
+		"default server":          "server { listen 80 default_server; return 204; }",
+		"ssl on a plain port":     "server { listen 80 ssl; return 204; }",
+		"http2 on a plain port":   "server { listen 80 http2; return 204; }",
+		"proxy protocol":          "server { listen 80 proxy_protocol; return 204; }",
+		"another app's port":      "server { listen 8081; server_name app.example.com; return 204; }",
+		"other app upstream":      "server { location / { proxy_pass http://dokku_other_5000; } }",
+		"declared other upstream": "upstream dokku_other_5000 { server 127.0.0.1:5000; }",
+		"reserved zone":           "limit_req_zone $binary_remote_addr zone=dokku_app_5000:1m rate=1r/s;",
+		"unprefixed variable":     "map $http_upgrade $connection_upgrade { default upgrade; '' close; }",
+		"built-in variable":       "map $remote_addr $http_upgrade { default websocket; }",
+		"other app variable":      "map $http_upgrade $dokku_app_hb__upgrade { default upgrade; }",
+		"inherited directive":     "deny all;",
+	}
+	for name, config := range rejected {
+		t.Run("rejected "+name, func(t *testing.T) {
+			if err := tp.checkConfig(t, config); err == nil {
+				t.Fatalf("expected config to be rejected: %s", config)
+			}
+		})
+	}
+
+	tp.policy.ListenAddresses = common.NginxListenAddresses("10.0.0.1")
+	if err := tp.checkConfig(t, "server { listen 10.0.0.1:80; return 204; }"); err != nil {
+		t.Fatalf("expected the bind address to be allowed, got: %v", err)
+	}
+}
+
+func TestCheckAppConfigValidatorPolicy(t *testing.T) {
+	tp := newTestPolicy(t)
+	dir := t.TempDir()
+	config := writeFile(t, filepath.Join(dir, "nginx.conf"), "server { location / { content_by_lua_block { ngx.say(1) } } }\n", 0644)
+
+	strict := writeFile(t, filepath.Join(dir, "strict.yml"), "version: 1\n", 0644)
+	p, err := loadValidatorPolicy(strict)
+	if err != nil {
+		t.Fatalf("expected the policy to load, got: %v", err)
+	}
+	err = checkConfig(tp.confRoot, p, false, config)
+	if err == nil || !strings.Contains(err.Error(), "allow.scripting") || strings.Contains(err.Error(), "nginx property") {
+		t.Fatalf("expected a policy file refusal that names the policy setting, got: %v", err)
+	}
+
+	scripting := writeFile(t, filepath.Join(dir, "scripting.yml"), "version: 1\nallow:\n  scripting: true\n", 0644)
+	p, err = loadValidatorPolicy(scripting)
+	if err != nil {
+		t.Fatalf("expected the policy to load, got: %v", err)
+	}
+	if err := checkConfig(tp.confRoot, p, false, config); err != nil {
+		t.Fatalf("expected the policy file to allow scripting, got: %v", err)
+	}
+
+	invalid := writeFile(t, filepath.Join(dir, "invalid.yml"), "version: 1\nunknown: true\n", 0644)
+	if _, err := loadValidatorPolicy(invalid); err == nil {
+		t.Fatal("expected a policy with an unknown key to be refused")
+	}
+	if _, err := loadValidatorPolicy(filepath.Join(dir, "missing.yml")); err == nil {
+		t.Fatal("expected a missing policy file to be refused")
+	}
+
+	if err := ValidatePropertyValue("validator-policy", scripting); err != nil {
+		t.Fatalf("expected a valid policy file to be accepted, got: %v", err)
+	}
+	if err := ValidatePropertyValue("validator-policy", invalid); err == nil {
+		t.Fatal("expected an invalid policy file to be refused")
+	}
+	if err := ValidatePropertyValue("validator-policy", "policy.yml"); err == nil {
+		t.Fatal("expected a relative policy path to be refused")
+	}
+}
+
+func TestCheckAppConfigValidatorPolicyKeepsAppFields(t *testing.T) {
+	tp := newTestPolicy(t)
+	dir := t.TempDir()
+	policyFile := writeFile(t, filepath.Join(dir, "policy.yml"), "version: 1\ndomains:\n  allow: [\"shared.example.com\"]\nrules:\n  shared-variable-definition:\n    action: refuse\n", 0644)
+	prefix := common.NginxVariablePrefix("app")
+
+	cases := map[string]bool{
+		"server { listen 80; server_name app.example.com; return 204; }":    false,
+		"server { listen 80; server_name shared.example.com; return 204; }": false,
+		"server { listen 443 ssl; return 204; }":                            false,
+		"upstream dokku_app_5000 { server 127.0.0.1:5000; }":                false,
+		"map $uri $" + prefix + "x { default 1; }":                          false,
+		"server { listen 80; server_name other.example.com; return 204; }":  true,
+		"server { listen 8080 ssl; return 204; }":                           true,
+		"server { listen 80 default_server; return 204; }":                  true,
+		"server { listen 8081; server_name app.example.com; return 204; }":  true,
+		"upstream dokku_other_5000 { server 127.0.0.1:5000; }":              true,
+		"map $uri $connection_upgrade { default 1; }":                       true,
+	}
+	for content, wantErr := range cases {
+		p, err := loadValidatorPolicy(policyFile)
+		if err != nil {
+			t.Fatalf("expected the policy to load, got: %v", err)
+		}
+		mergeAppFields(p, withAppSockets(tp.policy).Policy())
+		config := writeFile(t, filepath.Join(dir, "nginx.conf"), content+"\n", 0644)
+		err = checkConfig(tp.confRoot, p, false, config)
+		if wantErr && err == nil {
+			t.Errorf("expected %q to be refused", content)
+		}
+		if !wantErr && err != nil {
+			t.Errorf("expected %q to be allowed, got: %v", content, err)
+		}
+	}
+}
+
+func TestMergeAppFieldsKeepsRuleActions(t *testing.T) {
+	tp := newTestPolicy(t)
+	dir := t.TempDir()
+	policyFile := writeFile(t, filepath.Join(dir, "policy.yml"), "version: 1\nrules:\n  reserved-name:\n    action: off\n", 0644)
+	p, err := loadValidatorPolicy(policyFile)
+	if err != nil {
+		t.Fatalf("expected the policy to load, got: %v", err)
+	}
+	mergeAppFields(p, withAppSockets(tp.policy).Policy())
+	config := writeFile(t, filepath.Join(dir, "nginx.conf"), "upstream dokku_other_5000 { server 127.0.0.1:5000; }\n", 0644)
+	if err := checkConfig(tp.confRoot, p, false, config); err != nil {
+		t.Fatalf("expected a rule the policy file turns off to stay off, got: %v", err)
 	}
 }

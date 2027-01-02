@@ -324,11 +324,15 @@ fn-openresty-validate-properties() {
     done
   done
 
-  value="$(fn-plugin-property-get "openresty" "--global" "allow-regex-captures" "")"
-  if [[ -n "$value" ]] && ! "$PLUGIN_CORE_AVAILABLE_PATH/common/common" validate-nginx-property --log-root "$(fn-openresty-log-root)" -- "allow-regex-captures" "$value"; then
-    dokku_log_fail "Invalid openresty allow-regex-captures value for --global. Update it with: dokku openresty:set --global allow-regex-captures <value>"
-  fi
+  for key in "allow-regex-captures" "validator-policy"; do
+    value="$(fn-plugin-property-get "openresty" "--global" "$key" "")"
+    if [[ -n "$value" ]] && ! "$PLUGIN_CORE_AVAILABLE_PATH/common/common" validate-nginx-property --log-root "$(fn-openresty-log-root)" -- "$key" "$value"; then
+      dokku_log_fail "Invalid openresty ${key} value for --global. Update it with: dokku openresty:set --global ${key} <value>"
+    fi
+  done
 }
+
+unset OPENRESTY_INCLUDE_CHECK_STATE OPENRESTY_INCLUDE_CHECK_STATE_APP
 
 fn-openresty-check-include-file() {
   declare desc="fails if an app-supplied include file uses a directive that is not allowed"
@@ -351,7 +355,12 @@ fn-openresty-check-include-file() {
     allow_regex_captures="true"
   fi
 
-  if ! "$PLUGIN_AVAILABLE_PATH/openresty-vhosts/include-check" "--block=$block" "--allow-scripting=$allow_scripting" "--allow-variable-paths=$allow_variable_paths" "--allow-regex-captures=$allow_regex_captures" -- "$FILE"; then
+  if [[ -z "$OPENRESTY_INCLUDE_CHECK_STATE" ]] || [[ "$OPENRESTY_INCLUDE_CHECK_STATE_APP" != "$APP" ]]; then
+    OPENRESTY_INCLUDE_CHECK_STATE="$("$PLUGIN_AVAILABLE_PATH/openresty-vhosts/include-check" "--app=$APP" --print-state)" || dokku_log_fail "Aborting deploy: unable to read the state include files are checked against"
+    OPENRESTY_INCLUDE_CHECK_STATE_APP="$APP"
+  fi
+
+  if ! OPENRESTY_INCLUDE_CHECK_STATE="$OPENRESTY_INCLUDE_CHECK_STATE" "$PLUGIN_AVAILABLE_PATH/openresty-vhosts/include-check" "--app=$APP" "--block=$block" "--allow-scripting=$allow_scripting" "--allow-variable-paths=$allow_variable_paths" "--allow-regex-captures=$allow_regex_captures" -- "$FILE"; then
     dokku_log_fail "Aborting deploy: include file is not allowed: $(basename "$FILE")"
   fi
 }

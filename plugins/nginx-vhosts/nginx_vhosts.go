@@ -488,6 +488,22 @@ func GlobalValidationImage() string {
 	return common.PropertyGet("nginx", "--global", "validation-image")
 }
 
+// AppValidatorPolicy returns the validator-policy value stored for an app, which is never read since the property is global only
+func AppValidatorPolicy(appName string) string {
+	return common.PropertyGet("nginx", appName, "validator-policy")
+}
+
+// ComputedValidatorPolicy returns the policy file app configs are checked against instead of the built-in dokku-app preset,
+// which is only read from the global scope. Empty means the built-in preset.
+func ComputedValidatorPolicy(appName string) string {
+	return GlobalValidatorPolicy()
+}
+
+// GlobalValidatorPolicy returns the global validator-policy value
+func GlobalValidatorPolicy() string {
+	return common.PropertyGet("nginx", "--global", "validator-policy")
+}
+
 func AppKeepaliveTimeout(appName string) string {
 	return common.PropertyGet("nginx", appName, "keepalive-timeout")
 }

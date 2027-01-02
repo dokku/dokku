@@ -47,6 +47,7 @@ func nginxReportProps() []nginxReportProp {
 		{"nginx-conf-sigil-path", AppNginxConfSigilPath, ComputedNginxConfSigilPath, wrapGlobal(GlobalNginxConfSigilPath)},
 		{"nginx-service-command", AppNginxServiceCommand, ComputedNginxServiceCommand, wrapGlobal(GlobalNginxServiceCommand)},
 		{"validation-image", AppValidationImage, ComputedValidationImage, wrapGlobal(GlobalValidationImage)},
+		{"validator-policy", AppValidatorPolicy, ComputedValidatorPolicy, wrapGlobal(GlobalValidatorPolicy)},
 		{"proxy-buffer-size", AppProxyBufferSize, ComputedProxyBufferSize, wrapGlobal(GlobalProxyBufferSize)},
 		{"proxy-buffering", AppProxyBuffering, ComputedProxyBuffering, wrapGlobal(GlobalProxyBuffering)},
 		{"proxy-buffers", AppProxyBuffers, ComputedProxyBuffers, wrapGlobal(GlobalProxyBuffers)},

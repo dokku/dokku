@@ -58,6 +58,7 @@ var templateUnusedProperties = map[string]string{
 	"nginx-conf-sigil-path":   "the choice of template",
 	"nginx-service-command":   "the nginx service",
 	"validation-image":        "the nginx -t container",
+	"validator-policy":        "the app config check",
 }
 
 // templateFreeFormProperties are the properties whose values are only checked for the characters nginx_property.go refuses
@@ -164,6 +165,7 @@ func TestTemplatePropertiesAreMapped(t *testing.T) {
 // config keeps the same directives and passes the dokku-app preset
 func TestTemplatePropertyProbes(t *testing.T) {
 	tp := newTestPolicy(t)
+	tp.policy = withAppSockets(tp.policy)
 	base := filepath.Dir(filepath.Dir(filepath.Dir(tp.confD)))
 	baseVars := func() map[string]interface{} {
 		vars := defaultVars()
@@ -199,6 +201,13 @@ func TestTemplatePropertyProbes(t *testing.T) {
 			if strings.HasSuffix(key, "-log-path") && strings.HasPrefix(value, "/var/log/nginx/") {
 				value = filepath.Join(tp.logDir, filepath.Base(value))
 			}
+			if key == "bind-address-ipv6" {
+				value = strings.NewReplacer("[", "", "]", "").Replace(value)
+			}
+			check := tp
+			if strings.HasPrefix(key, "bind-address-") {
+				check.policy.ListenAddresses = common.NginxListenAddresses(value)
+			}
 			vars[variable] = value
 			if key == "dns-zone" {
 				vars = withDNSZone(vars, value)
@@ -209,7 +218,7 @@ func TestTemplatePropertyProbes(t *testing.T) {
 				t.Errorf("%s=%q changes the directives of the default template", key, shorten(value))
 				continue
 			}
-			if err := tp.checkConfig(t, rendered); err != nil {
+			if err := check.checkConfig(t, rendered); err != nil {
 				t.Errorf("%s=%q: the default template is refused: %v", key, shorten(value), err)
 			}
 		}

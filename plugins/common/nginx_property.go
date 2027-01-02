@@ -24,6 +24,7 @@ var nginxStrictStoredProperties = map[string]bool{
 	"nginx-conf-sigil-path": true,
 	"nginx-service-command": true,
 	"validation-image":      true,
+	"validator-policy":      true,
 }
 
 // nginxSingleValueProperties are free-form properties rendered as one directive argument, so they may not hold whitespace
@@ -109,6 +110,11 @@ func ValidateNginxPropertyValue(key string, value string) error {
 	case "validation-image":
 		if !nginxImageReference.MatchString(value) {
 			return fmt.Errorf("Invalid value for %s: must be a docker image reference", key)
+		}
+		return nil
+	case "validator-policy":
+		if !filepath.IsAbs(value) || nginxHasParentSegment(value) || !nginxLogPathRegex.MatchString(value) {
+			return fmt.Errorf("Invalid value for %s: must be an absolute path to a policy file", key)
 		}
 		return nil
 	}

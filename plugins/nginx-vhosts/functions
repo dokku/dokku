@@ -449,7 +449,7 @@ fn-nginx-vhosts-render-template() {
   local PROXY_KEEPALIVE="$(fn-nginx-computed-proxy-keepalive "$APP")"
 
   local NGINX_BIND_ADDRESS_IP4="$(fn-nginx-computed-bind-address-ipv4 "$APP")"
-  local NGINX_BIND_ADDRESS_IP6="$(fn-nginx-computed-bind-address-ipv6 "$APP")"
+  local NGINX_BIND_ADDRESS_IP6="$(fn-nginx-computed-bind-address-ipv6 "$APP" | tr -d '[]')"
   local NGINX_DNS_RESOLVER="$(fn-nginx-computed-dns-resolver "$APP")"
   local NGINX_DNS_RESOLVER_TIMEOUT="$(fn-nginx-computed-dns-resolver-timeout "$APP")"
   local NGINX_DNS_ZONE="$(fn-nginx-computed-dns-zone "$APP")"

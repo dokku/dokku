@@ -1,11 +1,16 @@
 package openrestyvhosts
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/dokku/dokku/plugins/common"
+	"github.com/dokku/nginx-config-validator/presets"
 )
 
 // includeFixtures are include files with whether CheckIncludeFile refuses them, with variable paths allowed
@@ -197,5 +202,282 @@ func TestCheckIncludeFileByteLimit(t *testing.T) {
 	}
 	if err := CheckIncludeFile(path, "server", false, true, false); err != nil {
 		t.Fatalf("expected a small include file to be allowed, got: %v", err)
+	}
+}
+
+func TestCheckIncludeFileSockets(t *testing.T) {
+	preset := presets.DokkuOpenRestyInclude{
+		AllowVariablePaths: true,
+		VariablePrefix:     common.NginxVariablePrefix("app"),
+		Sockets: presets.Sockets{
+			RestrictServerNames: true,
+			ServerNames:         []string{"app.example.com"},
+			RestrictListen:      true,
+			ListenPorts:         []int{80, 443, 8080},
+			TLSPorts:            []int{443},
+		},
+	}
+	cases := map[string]bool{
+		"server_name app.example.com;\n":   false,
+		"listen 8080;\n":                   false,
+		"listen 443 ssl;\n":                false,
+		"server_name other.example.com;\n": true,
+		"listen 10.0.0.1:80;\n":            true,
+		"listen 80 default_server;\n":      true,
+		"listen 8080 ssl;\n":               true,
+		"listen 80 proxy_protocol;\n":      true,
+		"listen 8081;\n":                   true,
+	}
+	for content, wantErr := range cases {
+		path := filepath.Join(t.TempDir(), "test.conf")
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := CheckIncludeFileWith(IncludeCheck{Path: path, Block: "server", Preset: preset})
+		if wantErr && err == nil {
+			t.Errorf("expected %q to be refused", content)
+		}
+		if !wantErr && err != nil {
+			t.Errorf("expected %q to be allowed, got %v", content, err)
+		}
+	}
+}
+
+func TestCheckIncludeFileValidatorPolicy(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "test.conf")
+	if err := os.WriteFile(path, []byte("location /lua {\n  content_by_lua_block {\n    ngx.say(\"ok\")\n  }\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	strict := filepath.Join(dir, "strict.yml")
+	if err := os.WriteFile(strict, []byte("version: 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := CheckIncludeFileWith(IncludeCheck{Path: path, Block: "server", PolicyFile: strict})
+	if err == nil || !strings.Contains(err.Error(), "allow.scripting") || strings.Contains(err.Error(), "openresty property") {
+		t.Fatalf("expected a policy file refusal that names the policy setting, got %v", err)
+	}
+
+	scripting := filepath.Join(dir, "scripting.yml")
+	if err := os.WriteFile(scripting, []byte("version: 1\nallow:\n  scripting: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckIncludeFileWith(IncludeCheck{Path: path, Block: "server", PolicyFile: scripting}); err != nil {
+		t.Fatalf("expected the policy file to allow scripting, got %v", err)
+	}
+
+	if err := CheckIncludeFileWith(IncludeCheck{Path: path, Block: "server", PolicyFile: filepath.Join(dir, "missing.yml")}); err == nil {
+		t.Fatal("expected a missing policy file to fail the check")
+	}
+	if _, err := LoadValidatorPolicy(filepath.Join(dir, "missing.yml")); err == nil {
+		t.Fatal("expected a missing policy file to be refused")
+	}
+}
+
+func TestOpenRestyReservedNames(t *testing.T) {
+	apps := []OpenRestyApp{
+		{
+			Name: "app",
+			PortMaps: []common.NginxPortMap{
+				{Scheme: "http", HostPort: 80, ContainerPort: 5000},
+				{Scheme: "grpc", HostPort: 50051, ContainerPort: 50051},
+			},
+			Routes: []string{"worker|8080|/api|0"},
+		},
+		{Name: "app-two", PortMaps: []common.NginxPortMap{{Scheme: "http", HostPort: 80, ContainerPort: 5000}}},
+	}
+	prefixes, allowed := OpenRestyReservedNames("app", apps)
+
+	wantPrefixes := []string{"app-two-web-", "app-web-", "app-worker-"}
+	if !slices.Equal(prefixes, wantPrefixes) {
+		t.Errorf("prefixes = %v, want %v", prefixes, wantPrefixes)
+	}
+	wantAllowed := []string{"app-web-5000", "app-web-50051", "app-worker-5000", "app-worker-8080"}
+	if !slices.Equal(allowed, wantAllowed) {
+		t.Errorf("allowed = %v, want %v", allowed, wantAllowed)
+	}
+}
+
+func TestCheckIncludeFileReservedNames(t *testing.T) {
+	prefixes, allowed := OpenRestyReservedNames("app", []OpenRestyApp{
+		{Name: "app", PortMaps: []common.NginxPortMap{{Scheme: "http", HostPort: 80, ContainerPort: 5000}}},
+		{Name: "other", PortMaps: []common.NginxPortMap{{Scheme: "http", HostPort: 80, ContainerPort: 5000}}},
+	})
+	preset := presets.DokkuOpenRestyInclude{ReservedPrefixes: prefixes, ReservedAllowed: allowed}
+	cases := map[string]bool{
+		"proxy_pass http://app-web-5000;\n":        false,
+		"proxy_pass http://backend.example.com;\n": false,
+		"proxy_pass http://other-web-5000;\n":      true,
+		"grpc_pass grpc://other-web-5000;\n":       true,
+		"proxy_pass http://app-web-6000;\n":        true,
+	}
+	for content, wantErr := range cases {
+		path := filepath.Join(t.TempDir(), "test.conf")
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := CheckIncludeFileWith(IncludeCheck{Path: path, Block: "location", Preset: preset})
+		if wantErr && err == nil {
+			t.Errorf("expected %q to be refused", content)
+		}
+		if !wantErr && err != nil {
+			t.Errorf("expected %q to be allowed, got %v", content, err)
+		}
+	}
+}
+
+func TestCheckIncludeFileValidatorPolicyKeepsAppFields(t *testing.T) {
+	dir := t.TempDir()
+	policyFile := filepath.Join(dir, "policy.yml")
+	if err := os.WriteFile(policyFile, []byte("version: 1\ndomains:\n  allow: [\"shared.example.com\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	preset := presets.DokkuOpenRestyInclude{
+		ReservedPrefixes: []string{"other-web-"},
+		VariablePrefix:   common.NginxVariablePrefix("app"),
+		Sockets: presets.Sockets{
+			RestrictServerNames: true,
+			ServerNames:         []string{"app.example.com"},
+			RestrictListen:      true,
+			ListenPorts:         []int{80, 443, 8080},
+			TLSPorts:            []int{443},
+		},
+	}
+	cases := map[string]bool{
+		"server_name app.example.com;\n":                         false,
+		"server_name shared.example.com;\n":                      false,
+		"listen 443 ssl;\n":                                      false,
+		"server_name other.example.com;\n":                       true,
+		"listen 8080 ssl;\n":                                     true,
+		"listen 80 default_server;\n":                            true,
+		"listen 8081;\n":                                         true,
+		"location / {\n  proxy_pass http://other-web-5000;\n}\n": true,
+	}
+	for content, wantErr := range cases {
+		path := filepath.Join(dir, "test.conf")
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := CheckIncludeFileWith(IncludeCheck{Path: path, Block: "server", Preset: preset, PolicyFile: policyFile})
+		if wantErr && err == nil {
+			t.Errorf("expected %q to be refused", content)
+		}
+		if !wantErr && err != nil {
+			t.Errorf("expected %q to be allowed, got %v", content, err)
+		}
+	}
+}
+
+func TestOpenRestyReservedNamesProcessTypes(t *testing.T) {
+	apps := []OpenRestyApp{
+		{Name: "app", PortMaps: []common.NginxPortMap{{Scheme: "http", HostPort: 80, ContainerPort: 5000}}, ProcessTypes: []string{"web", "clock"}},
+		{Name: "other", PortMaps: []common.NginxPortMap{{Scheme: "http", HostPort: 80, ContainerPort: 5000}}, ProcessTypes: []string{"web", "worker"}},
+	}
+	prefixes, allowed := OpenRestyReservedNames("app", apps)
+
+	wantPrefixes := []string{"app-clock-", "app-web-", "other-web-", "other-worker-"}
+	if !slices.Equal(prefixes, wantPrefixes) {
+		t.Errorf("prefixes = %v, want %v", prefixes, wantPrefixes)
+	}
+	wantAllowed := []string{"app-clock-5000", "app-web-5000"}
+	if !slices.Equal(allowed, wantAllowed) {
+		t.Errorf("allowed = %v, want %v", allowed, wantAllowed)
+	}
+}
+
+func TestOpenRestyReservedNamesHyphenCollision(t *testing.T) {
+	apps := []OpenRestyApp{
+		{Name: "a", PortMaps: []common.NginxPortMap{{Scheme: "http", HostPort: 80, ContainerPort: 5000}}, Routes: []string{"b-web|5000|/b|0"}},
+		{Name: "a-b", PortMaps: []common.NginxPortMap{{Scheme: "http", HostPort: 80, ContainerPort: 5000}}},
+	}
+	_, allowed := OpenRestyReservedNames("a", apps)
+	if slices.Contains(allowed, "a-b-web-5000") {
+		t.Errorf("allowed = %v, must not hold a-b-web-5000, the web upstream of app a-b", allowed)
+	}
+	if !slices.Contains(allowed, "a-web-5000") {
+		t.Errorf("allowed = %v, want a-web-5000", allowed)
+	}
+	_, allowed = OpenRestyReservedNames("a-b", apps)
+	if slices.Contains(allowed, "a-b-web-5000") {
+		t.Errorf("allowed = %v, must not hold a-b-web-5000, which app a also renders", allowed)
+	}
+}
+
+func TestAppIncludeCheckThroughState(t *testing.T) {
+	input := AppIncludeInput{
+		ServerNames:     []string{"app.example.com"},
+		SharedPorts:     common.NginxSharedPorts{TLSPorts: []int{443}},
+		BindAddressIPv6: "::",
+		Apps: []OpenRestyApp{
+			{Name: "app", PortMaps: []common.NginxPortMap{{Scheme: "http", HostPort: 80, ContainerPort: 5000}}},
+			{Name: "other", PortMaps: []common.NginxPortMap{{Scheme: "http", HostPort: 8082, ContainerPort: 5000}}},
+		},
+	}
+	built, err := BuildAppIncludeCheck("app", "", "server", false, false, false, input)
+	if err != nil {
+		t.Fatalf("expected the check to build, got %v", err)
+	}
+	state, err := IncludeStateFor(built)
+	if err != nil {
+		t.Fatalf("expected the state to marshal, got %v", err)
+	}
+
+	cases := map[string]bool{
+		"listen 80;\n":                                           false,
+		"server_name app.example.com;\n":                         false,
+		"listen 8082;\n":                                         true,
+		"server_name other.example.com;\n":                       true,
+		"location / {\n  proxy_pass http://other-web-5000;\n}\n": true,
+	}
+	for content, wantErr := range cases {
+		path := filepath.Join(t.TempDir(), "test.conf")
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		check, err := IncludeCheckFromState(state, path, "server", false, false, false)
+		if err != nil {
+			t.Fatalf("expected the state to load, got %v", err)
+		}
+		err = CheckIncludeFileWith(check)
+		if wantErr && err == nil {
+			t.Errorf("expected %q to be refused", content)
+		}
+		if !wantErr && err != nil {
+			t.Errorf("expected %q to be allowed, got %v", content, err)
+		}
+	}
+
+	input.Apps[0].PortMaps = nil
+	if _, err := BuildAppIncludeCheck("app", "", "server", false, false, false, input); !errors.Is(err, common.ErrNginxNoHostPorts) {
+		t.Errorf("expected an app without port maps to fail the check, got %v", err)
+	}
+}
+
+func TestOpenRestyReservedNamesKeepsOwnNamesUnderOtherPrefixes(t *testing.T) {
+	web := []common.NginxPortMap{{Scheme: "http", HostPort: 80, ContainerPort: 5000}}
+	cases := []struct {
+		name string
+		app  string
+		apps []OpenRestyApp
+		want string
+	}{
+		{"app x and app x-web", "x-web", []OpenRestyApp{{Name: "x", PortMaps: web}, {Name: "x-web", PortMaps: web}}, "x-web-web-5000"},
+		{"app a with process b and app a-b", "a-b", []OpenRestyApp{{Name: "a", PortMaps: web, ProcessTypes: []string{"web", "B"}}, {Name: "a-b", PortMaps: web}}, "a-b-web-5000"},
+	}
+	for _, c := range cases {
+		prefixes, allowed := OpenRestyReservedNames(c.app, c.apps)
+		if !slices.Contains(allowed, c.want) {
+			t.Errorf("%s: allowed = %v, want %s", c.name, allowed, c.want)
+		}
+
+		path := filepath.Join(t.TempDir(), "test.conf")
+		if err := os.WriteFile(path, []byte("proxy_pass http://"+c.want+";\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		preset := presets.DokkuOpenRestyInclude{ReservedPrefixes: prefixes, ReservedAllowed: allowed}
+		if err := CheckIncludeFileWith(IncludeCheck{Path: path, Block: "location", Preset: preset}); err != nil {
+			t.Errorf("%s: expected %s to be allowed under another app's reserved prefix, got %v", c.name, c.want, err)
+		}
 	}
 }

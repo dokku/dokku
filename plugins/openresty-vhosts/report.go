@@ -66,6 +66,7 @@ func openrestyProps() []openrestyProp {
 		{"proxy-send-timeout", true, staticDefault("60s")},
 		{"send-timeout", true, staticDefault("60s")},
 		{"underscore-in-headers", true, staticDefault("off")},
+		{"validator-policy", false, staticDefault("")},
 		{"x-forwarded-for-value", true, staticDefault("$remote_addr")},
 		{"x-forwarded-port-value", true, staticDefault("$server_port")},
 		{"x-forwarded-proto-value", true, staticDefault("$scheme")},

@@ -268,7 +268,7 @@ dokku_env() {
 run_plugin_script() {
   local PLUGIN_NAME="$1" SCRIPT_NAME="$2"
   shift 2
-  run /bin/bash -c "PLUGIN_PATH=$PLUGIN_PATH PLUGIN_AVAILABLE_PATH=$PLUGIN_AVAILABLE_PATH PLUGIN_ENABLED_PATH=$PLUGIN_ENABLED_PATH PLUGIN_CORE_AVAILABLE_PATH=$PLUGIN_CORE_AVAILABLE_PATH DOKKU_LIB_ROOT=$DOKKU_LIB_ROOT $PLUGIN_ENABLED_PATH/$PLUGIN_NAME/$SCRIPT_NAME $*"
+  run /bin/bash -c "PLUGIN_PATH=$PLUGIN_PATH PLUGIN_AVAILABLE_PATH=$PLUGIN_AVAILABLE_PATH PLUGIN_ENABLED_PATH=$PLUGIN_ENABLED_PATH PLUGIN_CORE_AVAILABLE_PATH=$PLUGIN_CORE_AVAILABLE_PATH DOKKU_ROOT=$DOKKU_ROOT DOKKU_LIB_ROOT=$DOKKU_LIB_ROOT $PLUGIN_ENABLED_PATH/$PLUGIN_NAME/$SCRIPT_NAME $*"
 }
 
 # Print each docker argument a proxy plugin's docker-args-process-deploy trigger emits for an app's web process, one per line, split the way the scheduler splits them.
@@ -614,7 +614,7 @@ server {
   listen      [{{ \$bind_ip6 }}]:{{ \$listen_port }};{{ end }}
   {{ range \$bind_ip4 := $.NGINX_BIND_ADDRESS_IP4 | split "," }}
   listen      {{ if \$bind_ip4 }}{{ \$bind_ip4 }}:{{ end }}{{ \$listen_port }};{{ end }}
-  server_name {{ $.NOSSL_SERVER_NAME }} $CUSTOM_TEMPLATE_SSL_DOMAIN;
+  server_name {{ $.NOSSL_SERVER_NAME }};
   return 301 https://\$host:{{ $.PROXY_SSL_PORT }}\$request_uri;
 }
 {{ else if eq \$scheme "https"}}
@@ -623,8 +623,8 @@ server {
   listen      [{{ \$bind_ip6 }}]:{{ $.PROXY_SSL_PORT }} ssl;{{ end }}
   {{ range \$bind_ip4 := $.NGINX_BIND_ADDRESS_IP4 | split "," }}
   listen      {{ if \$bind_ip4 }}{{ \$bind_ip4 }}:{{ end }}{{ $.PROXY_SSL_PORT }} ssl;{{ end }}
-  {{ if $.SSL_SERVER_NAME }}server_name {{ $.SSL_SERVER_NAME }} $CUSTOM_TEMPLATE_SSL_DOMAIN; {{ end }}
-  {{ if $.NOSSL_SERVER_NAME }}server_name {{ $.NOSSL_SERVER_NAME }} $CUSTOM_TEMPLATE_SSL_DOMAIN; {{ end }}
+  {{ if $.SSL_SERVER_NAME }}server_name {{ $.SSL_SERVER_NAME }}; {{ end }}
+  {{ if $.NOSSL_SERVER_NAME }}server_name {{ $.NOSSL_SERVER_NAME }}; {{ end }}
   ssl_certificate     {{ $.APP_SSL_PATH }}/server.crt;
   ssl_certificate_key {{ $.APP_SSL_PATH }}/server.key;
 
@@ -676,7 +676,7 @@ server {
   listen      [{{ \$bind_ip6 }}]:{{ \$listen_port }};{{ end }}
   {{ range \$bind_ip4 := $.NGINX_BIND_ADDRESS_IP4 | split "," }}
   listen      {{ if \$bind_ip4 }}{{ \$bind_ip4 }}:{{ end }}{{ \$listen_port }};{{ end }}
-  server_name {{ $.NOSSL_SERVER_NAME }} customtemplate.${DOKKU_DOMAIN};
+  server_name {{ $.NOSSL_SERVER_NAME }};
 
   location    / {
     proxy_pass  http://{{ $.APP }}-{{ \$upstream_port }};

@@ -17,6 +17,12 @@ func ValidatePropertyValue(key string, value string) error {
 		return validateLogPath(key, value, getLogRoot())
 	}
 
+	if key == "validator-policy" && value != "" {
+		if _, err := loadValidatorPolicy(value); err != nil {
+			return fmt.Errorf("Invalid value for %s: %w", key, err)
+		}
+	}
+
 	return nil
 }
 

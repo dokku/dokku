@@ -244,7 +244,7 @@ server {
   listen      [{{ \$bind_ip6 }}]:{{ \$listen_port }};{{ end }}
   {{ range \$bind_ip4 := $.NGINX_BIND_ADDRESS_IP4 | split "," }}
   listen      {{ if \$bind_ip4 }}{{ \$bind_ip4 }}:{{ end }}{{ \$listen_port }};{{ end }}
-  server_name {{ $.NOSSL_SERVER_NAME }} customtemplate.${DOKKU_DOMAIN};
+  server_name {{ $.NOSSL_SERVER_NAME }};
 
   location    / {
     limit_req zone=dokkuprevalidate burst=100 nodelay;
@@ -299,8 +299,7 @@ nginx_cache_config() {
 proxy_cache_path $NGINX_VALIDATE_CACHE_DIR levels=1:2 keys_zone=dokkuvalidatecache:1m max_size=10m inactive=1m use_temp_path=off;
 
 server {
-  listen 127.0.0.1:18999;
-  server_name dokku-validate-cache.test;
+  listen 80;
 
   location / {
     proxy_cache dokkuvalidatecache;

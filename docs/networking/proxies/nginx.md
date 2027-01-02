@@ -450,6 +450,22 @@ dokku nginx:set --global allow-regex-captures false
 
 Captures are still only allowed for apps that also have `allow-variable-paths` enabled, and only when every regex that sets them captures text that can hold no `/` and is never `.` or `..`, such as `([a-z0-9_-]+)`.
 
+#### Using a custom validator policy
+
+App-supplied `nginx.conf.sigil` configs are checked with the `dokku-app` preset of [nginx-config-validator](https://github.com/dokku/nginx-config-validator), as described in the [nginx.conf.sigil documentation](/docs/appendices/file-formats/nginx-conf-sigil.md#paths-in-app-templates). To check them against a policy of your own instead, set the global `validator-policy` property to the absolute path of a [policy file](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/README.md#policy). The file must be readable by the `dokku` user, and is loaded when the property is set, so a missing or invalid file is refused.
+
+```shell
+# check app configs against a custom policy
+dokku nginx:set --global validator-policy /etc/dokku/nginx-policy.yml
+
+# return to the built-in preset (default)
+dokku nginx:set --global validator-policy
+```
+
+The policy replaces the built-in preset, and the `allow-scripting`, `allow-variable-paths` and `allow-regex-captures` properties are not used while it is set. Dokku still lays each app's own values over the policy: the app's domains and redirect sources are added to `domains.allow`, the app's port-mapping host ports, the https, grpcs and grpc ports of every app and the bind addresses are added to the `listen` section, and the `dokku_` reserved prefix with the app's upstream names and the app's variable prefix are set for the `reserved-name` and `shared-variable-definition` rules. The `listen-socket-option`, `server-name-not-allowed`, `reserved-name` and `shared-variable-definition` rules run with the action the policy file gives them, or are refused when it gives none, so a policy file can turn one of them off with `action: off`. The policy is read each time an app config is checked, so changes to the file apply to the next deploy or `proxy:build-config` run. This property can only be set globally.
+
+The policy file decides what every app's config may do, so keep it owned by `root`, not writable by the `dokku` user, and outside of any directory mounted into an app's containers with `storage:mount`.
+
 #### Available template variables
 
 ```
@@ -560,6 +576,7 @@ Values are validated when they are set:
 - `bind-address-ipv4` and `bind-address-ipv6` take an IPv4 or IPv6 address, or a comma-separated list of them with no spaces, such as `127.0.0.1,10.0.0.2`.
 - `nginx-conf-sigil-path` takes a relative path within the app, and `nginx-service-command` takes an absolute path.
 - `validation-image` takes a docker image reference, such as `nginx:1.27` or `registry.example.com:5000/team/nginx:1.27`.
+- `validator-policy` takes an absolute path to an nginx-config-validator policy file, which must load when it is set.
 - `x-forwarded-for-value`, `x-forwarded-port-value` and `x-forwarded-proto-value` may not contain spaces or tabs.
 - Any other value may not contain semicolons, braces, quotes, backslashes, `#` or newlines, and may be at most 1024 characters long.
 
@@ -601,6 +618,7 @@ An empty value always unsets the property. When an app uses the `k3s` scheduler,
 | send-timeout              | `60s`                                 | string  | Timeout (with units) for transmitting a response to your the client                 |
 | underscore-in-headers     | `off`                                 | string  | Enables or disables the use of underscores in client request header fields.         |
 | validation-image          |                                       | string  | Image that config checks run `nginx -t` in. The image must provide `nginx` on its `PATH`. This property can only be set globally |
+| validator-policy          |                                       | string  | Path to an nginx-config-validator policy file that app-supplied `nginx.conf.sigil` configs are checked against instead of the built-in preset. This property can only be set globally |
 | x-forwarded-for-value     | `$remote_addr`                        | string  | Used for specifying the header value to set for the `X-Forwarded-For` header        |
 | x-forwarded-port-value    | `$server_port`                        | string  | Used for specifying the header value to set for the `X-Forwarded-Port` header       |
 | x-forwarded-proto-value   | `$scheme`                             | string  | Used for specifying the header value to set for the `X-Forwarded-Proto` header      |

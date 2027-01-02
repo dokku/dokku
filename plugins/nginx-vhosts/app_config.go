@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dokku/dokku/plugins/common"
+	"github.com/dokku/nginx-config-validator/policy"
 	"github.com/dokku/nginx-config-validator/presets"
 	"github.com/dokku/nginx-config-validator/rules"
 	validator "github.com/dokku/nginx-config-validator/validator"
@@ -29,11 +30,30 @@ func checkLimits() validator.Limits {
 	return limits
 }
 
-// CheckAppConfig checks that a rendered app nginx config only uses allowed paths
+// CheckAppConfig checks that a rendered app nginx config only uses allowed paths, names and listen addresses
 func CheckAppConfig(appName string, configPath string) error {
+	confRoot := getConfRoot()
+	app, err := appPreset(appName, confRoot)
+	if err != nil {
+		return err
+	}
+
+	if policyFile := ComputedValidatorPolicy(appName); policyFile != "" {
+		p, err := loadValidatorPolicy(policyFile)
+		if err != nil {
+			return err
+		}
+		mergeAppFields(p, app.Policy())
+		return checkConfig(confRoot, p, false, configPath)
+	}
+
+	return checkAppConfig(app, configPath)
+}
+
+// appPreset fills in the dokku-app preset for an app from its state and the state every app shares
+func appPreset(appName string, confRoot string) (presets.DokkuApp, error) {
 	dokkuRoot := common.GetenvWithDefault("DOKKU_ROOT", "/home/dokku")
 	dokkuLibRoot := common.GetenvWithDefault("DOKKU_LIB_ROOT", "/var/lib/dokku")
-	confRoot := getConfRoot()
 	cacheDirs := []string{"/var/cache/nginx", "/var/lib/nginx"}
 	if isOpenRestyInstalled() {
 		cacheDirs = append(cacheDirs, "/var/cache/openresty", "/var/lib/openresty")
@@ -45,11 +65,32 @@ func CheckAppConfig(appName string, configPath string) error {
 	}
 	mountDirs, err := appMountHostPaths(appName)
 	if err != nil {
-		return err
+		return presets.DokkuApp{}, err
 	}
 	serveDirs = append(serveDirs, mountDirs...)
 
-	return checkAppConfig(presets.DokkuApp{
+	upstreams, err := common.NginxAppUpstreams(appName)
+	if err != nil {
+		return presets.DokkuApp{}, err
+	}
+	serverNames, err := common.NginxAppServerNames(appName)
+	if err != nil {
+		return presets.DokkuApp{}, err
+	}
+	ports, err := common.NginxAllSharedPorts()
+	if err != nil {
+		return presets.DokkuApp{}, err
+	}
+	portMaps, err := common.NginxAppPortMaps(appName)
+	if err != nil {
+		return presets.DokkuApp{}, err
+	}
+	listenPorts, err := common.NginxHostPorts(portMaps)
+	if err != nil {
+		return presets.DokkuApp{}, err
+	}
+
+	return presets.DokkuApp{
 		ConfRoot:              confRoot,
 		IncludeDirs:           []string{confRoot, filepath.Join(dokkuRoot, appName, "nginx.conf.d")},
 		LogDir:                getLogRoot(),
@@ -58,11 +99,44 @@ func CheckAppConfig(appName string, configPath string) error {
 		AllowScripting:        ComputedAllowScripting(appName) == "true",
 		AllowVariablePaths:    ComputedAllowVariablePaths(appName) == "true",
 		AllowFragmentCaptures: ComputedAllowRegexCaptures(appName) == "true",
-	}, configPath)
+		ReservedPrefixes:      []string{common.NginxReservedNamePrefix},
+		ReservedAllowed:       upstreams,
+		VariablePrefix:        common.NginxVariablePrefix(appName),
+		Sockets: presets.Sockets{
+			RestrictServerNames: true,
+			ServerNames:         serverNames,
+			RestrictListen:      true,
+			ListenAddresses:     common.NginxListenAddresses(ComputedBindAddressIPv4(appName), ComputedBindAddressIPv6(appName)),
+			ListenPorts:         listenPorts,
+			TLSPorts:            ports.TLSPorts,
+			H2CPorts:            ports.H2CPorts,
+		},
+	}, nil
+}
+
+// loadValidatorPolicy reads the policy file set with the global validator-policy property
+func loadValidatorPolicy(path string) (*policy.Policy, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("unable to read the validator-policy file: %w", err)
+	}
+	defer file.Close()
+
+	p, err := validator.LoadPolicy(file)
+	if err != nil {
+		return nil, fmt.Errorf("unable to load the validator-policy file %s: %w", path, err)
+	}
+	return p, nil
 }
 
 // checkAppConfig checks an app nginx config, which nginx includes in its http block, against the dokku-app preset
 func checkAppConfig(app presets.DokkuApp, configPath string) error {
+	return checkConfig(app.ConfRoot, app.Policy(), true, configPath)
+}
+
+// checkConfig checks an app nginx config, which nginx includes in its http block, against a policy. Policy settings in
+// messages are only named by the properties that set them for the built-in preset.
+func checkConfig(confRoot string, p *policy.Policy, builtIn bool, configPath string) error {
 	entry, err := filepath.Abs(configPath)
 	if err != nil {
 		return err
@@ -72,15 +146,18 @@ func checkAppConfig(app presets.DokkuApp, configPath string) error {
 	defer cancel()
 
 	report, err := validator.CheckWith(ctx, validator.Input{
-		FS:       os.DirFS("/"),
+		FS:       validator.RootFS("/"),
 		Entry:    entry,
 		Context:  "http",
-		ConfRoot: app.ConfRoot,
-	}, app.Policy(), rules.Catalog(), checkLimits())
+		ConfRoot: confRoot,
+	}, p, rules.Catalog(), checkLimits())
 	if err != nil {
 		return fmt.Errorf("unable to check %s: %w", configPath, err)
 	}
 
+	if !builtIn {
+		return reportError(report, "")
+	}
 	return reportError(report, "nginx")
 }
 
@@ -97,7 +174,7 @@ const fragmentCapturesAdvice = "; set allow.fragment_captures only when every su
 const fragmentCapturesHint = "; set the global allow-regex-captures %s property only when every app's config is trusted"
 
 // reportError returns an error listing every refused finding of a report, or nil when the config is allowed.
-// Policy settings in the messages are replaced by the property of the given proxy plugin that sets them.
+// Policy settings in the messages are replaced by the property of the given proxy plugin that sets them, unless no plugin is given.
 func reportError(report *validator.Report, plugin string) error {
 	if report.Allowed {
 		return nil
@@ -108,9 +185,13 @@ func reportError(report *validator.Report, plugin string) error {
 		if finding.Action != "refuse" {
 			continue
 		}
-		message := strings.ReplaceAll(finding.Message, fragmentCapturesAdvice, fmt.Sprintf(fragmentCapturesHint, plugin))
-		for setting, property := range policySettings {
-			message = strings.ReplaceAll(message, setting, "the "+property+" "+plugin+" property")
+		message := finding.Message
+		if plugin != "" {
+			message = common.NginxPresetMessageReplacer(plugin).Replace(message)
+			message = strings.ReplaceAll(message, fragmentCapturesAdvice, fmt.Sprintf(fragmentCapturesHint, plugin))
+			for setting, property := range policySettings {
+				message = strings.ReplaceAll(message, setting, "the "+property+" "+plugin+" property")
+			}
 		}
 		lines = append(lines, fmt.Sprintf("%s:%d: %s (%s)", finding.File, finding.Line, message, finding.DocsURL))
 	}

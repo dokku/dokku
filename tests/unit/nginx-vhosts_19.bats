@@ -31,7 +31,7 @@ teardown() {
   echo "status: $status"
   assert_failure
   assert_output_contains "Custom nginx.conf.sigil failed validation"
-  assert_output_contains "include path $ROOT_ONLY_FILE is not in an allowed directory"
+  assert_output_contains "include path $ROOT_ONLY_FILE cannot be checked"
   assert_output_not_contains "$ROOT_ONLY_VALUE"
 }
 
@@ -208,7 +208,6 @@ include_root_only_file_callback() {
   cat >"$APP_REPO_DIR/nginx.conf.sigil" <<EOF
 server {
   listen 80;
-  server_name localhost;
   include $ROOT_ONLY_FILE;
 }
 EOF
@@ -222,7 +221,6 @@ unlisted_log_path_callback() {
   cat >"$APP_REPO_DIR/nginx.conf.sigil" <<EOF
 server {
   listen 80;
-  server_name localhost;
   access_log $UNLISTED_LOG_FILE;
 }
 EOF
@@ -237,7 +235,6 @@ unlisted_cache_path_callback() {
 proxy_cache_path $UNLISTED_CACHE_DIR keys_zone=$APP-unlisted:1m;
 server {
   listen 80;
-  server_name localhost;
 }
 EOF
 }
@@ -259,7 +256,6 @@ serve_log_dir_callback() {
   cat >"$APP_REPO_DIR/nginx.conf.sigil" <<EOF
 server {
   listen 80;
-  server_name localhost;
   location /served/ {
     alias /var/log/nginx/;
     autoindex on;
@@ -276,7 +272,6 @@ rewrite_request_variable_callback() {
   cat >"$APP_REPO_DIR/nginx.conf.sigil" <<'EOF'
 server {
   listen 80;
-  server_name localhost;
   root {{ $.DOKKU_LIB_ROOT }}/data/nginx-vhosts/dokku-errors;
   location /page {
     rewrite ^ /$arg_p break;
@@ -293,7 +288,6 @@ dot_segment_variable_callback() {
   cat >"$APP_REPO_DIR/nginx.conf.sigil" <<'EOF'
 server {
   listen 80;
-  server_name localhost;
   root {{ $.DOKKU_LIB_ROOT }}/data/nginx-vhosts/dokku-errors;
   location /page {
     try_files /..$uri =404;
@@ -310,7 +304,6 @@ script_handler_callback() {
   cat >"$APP_REPO_DIR/nginx.conf.sigil" <<'EOF'
 server {
   listen 80;
-  server_name localhost;
   location /handler {
     content_by_lua_block {
       ngx.say("ok")
@@ -328,7 +321,6 @@ socket_upstream_callback() {
   cat >"$APP_REPO_DIR/nginx.conf.sigil" <<'EOF'
 server {
   listen 80;
-  server_name localhost;
   location /upstream/ {
     proxy_pass http://unix:/var/run/docker.sock:/;
   }
