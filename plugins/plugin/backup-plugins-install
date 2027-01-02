@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 source "$PLUGIN_CORE_AVAILABLE_PATH/common/functions"
-source "$PLUGIN_AVAILABLE_PATH/plugin/functions"
+source "$PLUGIN_AVAILABLE_PATH/plugin/internal-functions"
 set -eo pipefail
 [[ $DOKKU_TRACE ]] && set -x
 
@@ -8,40 +8,38 @@ trigger-plugin-backup-plugins-install() {
   declare desc="reinstalls third-party plugins recorded in a backup, by name and remote"
   declare trigger="backup-plugins-install"
   declare SCOPE_DIR="$1"
-  local SRC="$SCOPE_DIR/data/plugin/plugins.txt"
 
-  [[ -f "$SRC" ]] || return 0
-  [[ -s "$SRC" ]] || return 0
-
-  # Ensure the plugn paths are exported so the nested `plugn install` (run from
-  # download_and_enable_plugin) can locate the plugin directories.
+  # Ensure the plugn paths are exported so the nested `plugn enable` (run from
+  # fn-plugin-backup-install) can locate the plugin directories.
   export PLUGIN_PATH="${PLUGIN_PATH:-${DOKKU_LIB_ROOT:-/var/lib/dokku}/plugins}"
   export PLUGIN_AVAILABLE_PATH="${PLUGIN_AVAILABLE_PATH:-$PLUGIN_PATH/available}"
   export PLUGIN_ENABLED_PATH="${PLUGIN_ENABLED_PATH:-$PLUGIN_PATH/enabled}"
 
+  local pending name url kind committish
   local installed_any=false
-  local name url committish
-  while IFS=$'\t' read -r name url committish; do
-    [[ -z "$name" ]] && continue
-    if [[ -e "$PLUGIN_AVAILABLE_PATH/$name" ]]; then
-      continue
-    fi
-    if [[ -z "$url" ]]; then
-      dokku_log_warn "Cannot reinstall plugin $name: no remote recorded in backup"
-      continue
-    fi
+  local failed=()
 
-    dokku_log_info1 "Reinstalling plugin $name from $url"
-    if [[ -n "$committish" ]]; then
-      download_and_enable_plugin "$url" --name "$name" --committish "$committish" --skip-install-trigger
-    else
-      download_and_enable_plugin "$url" --name "$name" --skip-install-trigger
+  pending="$(fn-plugin-backup-pending "$SCOPE_DIR" 2>/dev/null)"
+  [[ -n "$pending" ]] || return 0
+
+  trap 'fn-plugin-backup-discard' EXIT
+  trap 'exit 130' HUP INT TERM
+  while IFS=$'\t' read -r -u 3 name url kind committish; do
+    dokku_log_info1 "Reinstalling plugin $name"
+    if fn-plugin-backup-install "$name" "$url" "$kind" "$committish"; then
+      installed_any=true
+      continue
     fi
-    installed_any=true
-  done <"$SRC"
+    dokku_log_warn "Unable to install plugin $name"
+    failed+=("$name")
+  done 3<<<"$pending"
 
   if [[ "$installed_any" == "true" ]]; then
     plugn trigger install
+  fi
+
+  if [[ "${#failed[@]}" -gt 0 ]]; then
+    dokku_log_fail "Unable to install plugins: ${failed[*]}"
   fi
 }
 

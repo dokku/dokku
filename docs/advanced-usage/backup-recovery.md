@@ -51,15 +51,21 @@ Importing is destructive. Before restoring, the import lists every existing app 
 sudo dokku backup:import --force "$BACKUP_FILE"
 ```
 
-A backup records the third-party plugins that were installed (by name and git remote). By default they are reinstalled from their remotes first, before any other restore step, so that datastore and other plugins exist before their state is restored. Pass `--skip-install-plugins` to only report them instead:
+A backup records the third-party plugins that were installed (by name and git remote). By default the import only lists the ones that are not installed, before asking for confirmation. A service whose datastore plugin is not installed cannot be restored, and is reported as an error at the end of the import. Pass `--install-plugins` to install them from their recorded remotes before any other restore step, so that datastore and other plugins exist before their state is restored:
 
 ```shell
-sudo dokku backup:import --skip-install-plugins "$BACKUP_FILE"
+sudo dokku backup:import --install-plugins "$BACKUP_FILE"
 ```
+
+The import lists each plugin it is about to install, with its remote and its branch or commit, and asks for confirmation. With `--force` the plugins are listed and installed without asking. Plugins are installed even when `--app` or `--service` limits the restore. Only plugins with a git remote can be installed, from a branch or a full commit hash, as a backup records them. A plugin is only enabled once exactly that commit or branch is checked out, and one that cannot be installed is removed and reported while the others are still installed. A plugin that is already installed is never changed, and the import warns when its remote or committish differs from the one in the backup.
+
+Plugins are installed as the `dokku` user, so `install` triggers that need `root` fail and the import reports an error. Install such plugins with [`plugin:install`](/docs/advanced-usage/plugin-management.md#installing-a-plugin) before running the import instead.
 
 ### Notes and caveats
 
 - **Secrets are stored unencrypted.** The archive contains environment variables, TLS material, and secrets held in plugin settings (such as log sinks and proxy credentials) in plaintext. Store and transfer it securely.
+- **Trusted archives only.** An archive restores global settings, SSH keys, storage entries and docker options, and can name plugins to install. Only import archives from a source you trust with `root` access to the server.
+- **Unsupported names.** Apps whose name `apps:create` does not allow, such as older names with an underscore, are skipped and reported as an error. An existing app with that name is left unchanged.
 - **Disk space.** Export buffers the archive to the `--backup-dir` (default `/tmp`); import extracts the whole archive before restoring. Ensure roughly twice the archive size is free. A `--backup-dir` other than `/tmp` can only be used by `root` on the Dokku server.
 - **Persistent storage data** is only included when `--include-storage` is passed, and only for dokku-managed storage directories. Mount declarations are always captured.
 - **Datastore services** managed by the core [datastore plugin](/docs/advanced-usage/datastore-management.md) are discovered and backed up automatically. Services from a third-party datastore plugin are discovered for a full export only when that plugin implements the `service-list` trigger, and are backed up only when it implements the `backup-service-export` and `backup-service-import` triggers; otherwise pass `--service TYPE:NAME` explicitly.
@@ -70,7 +76,7 @@ sudo dokku backup:import --skip-install-plugins "$BACKUP_FILE"
 - **Access control.** `backup:import` can only be run by `root` on the Dokku server, as an archive restores global settings, storage entries with host paths and docker options. Users running commands over ssh, including the default `dokku` user, are not `root`. Callers can only export and import apps and services they have access to via the [user-auth](/docs/development/plugin-triggers.md#user-auth) plugin trigger.
 - **Generated config** (nginx vhost files, proxy config) and **log history** are not backed up; they are regenerated when the app is redeployed.
 - **Portability.** The declarative `config/*.yml` slices are [docket](https://github.com/dokku/docket) (>= 0.6.0) recipes; a backup also contains aggregate `tasks.yml` recipes that `docket apply` can consume for out-of-band restores.
-- **Restore order.** An import reinstalls recorded plugins first, then restores global state, then services, then each app. Each app is created, has its config restored (`backup-app-import`, then `post-backup-app-import` for config that depends on another plugin's restored config such as `domains`), and is finally redeployed. Because the redeploy is last, all config is restored before the app is built. A `pre-backup-app-deploy` hook fires right before that redeploy (only when the app is redeployed) for pre-deploy preparation such as refreshing a restored TLS certificate; work that needs the already-running app acts during the normal deploy. See the [import-ordering note in the plugin triggers docs](/docs/development/plugin-triggers.md#backup-pre-and-post-hooks).
+- **Restore order.** With `--install-plugins`, an import installs recorded plugins first. It then restores global state, then services, then each app. Each app is created, has its config restored (`backup-app-import`, then `post-backup-app-import` for config that depends on another plugin's restored config such as `domains`), and is finally redeployed. Because the redeploy is last, all config is restored before the app is built. A `pre-backup-app-deploy` hook fires right before that redeploy (only when the app is redeployed) for pre-deploy preparation such as refreshing a restored TLS certificate; work that needs the already-running app acts during the normal deploy. See the [import-ordering note in the plugin triggers docs](/docs/development/plugin-triggers.md#backup-pre-and-post-hooks).
 
 ## TLDR
 

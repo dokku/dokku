@@ -210,18 +210,19 @@ func appExists(appName string) bool {
 }
 
 // serviceExists reports whether a service currently exists on the host, by
-// re-listing its type and matching the name.
-func serviceExists(ref serviceRef) bool {
+// re-listing its type and matching the name. A failed listing is an error, so
+// an existing service is never mistaken for a new one.
+func serviceExists(ref serviceRef) (bool, error) {
 	refs, err := listServicesOfType(ref.Type)
 	if err != nil {
-		return false
+		return false, fmt.Errorf("unable to check whether service %s exists, as a plugin failed to list its services; if a plugin was not fully installed, run dokku plugin:install as root and import again: %w", ref, err)
 	}
 	for _, existing := range refs {
 		if existing.Name == ref.Name {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // ensureBackupDirWritable verifies the backup directory exists and is writable

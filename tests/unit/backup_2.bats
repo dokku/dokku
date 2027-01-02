@@ -117,7 +117,7 @@ teardown() {
   assert_output_contains "/app/storage"
 }
 
-@test "(backup) records plugin remotes and reinstalls them by name by default" {
+@test "(backup) records plugin remotes and installs them with --install-plugins" {
   git config --system --add safe.directory '*' || true
   install_fake_plugin fakeplug
 
@@ -132,14 +132,14 @@ teardown() {
 
   remove_fake_plugin fakeplug
 
-  # With --skip-install-plugins the plugin is only reported, never reinstalled.
-  run /bin/bash -c "dokku backup:import --force --skip-install-plugins '$backup_file' 2>&1"
+  # By default the plugin is only reported, never installed.
+  run /bin/bash -c "dokku backup:import --force '$backup_file' 2>&1"
   echo "output: $output"
-  assert_output_contains "--skip-install-plugins"
+  assert_output_contains "--install-plugins"
   [[ ! -d /var/lib/dokku/plugins/available/fakeplug ]]
 
-  # By default the recorded plugin is reinstalled by name from its remote.
-  run /bin/bash -c "dokku backup:import --force '$backup_file' 2>&1"
+  # With --install-plugins it is installed by name from its remote.
+  run /bin/bash -c "dokku backup:import --force --install-plugins '$backup_file' 2>&1"
   echo "output: $output"
   assert_output_contains "Reinstalling plugins recorded in the backup"
   [[ -d /var/lib/dokku/plugins/available/fakeplug ]]
