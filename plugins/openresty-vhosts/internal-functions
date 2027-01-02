@@ -278,6 +278,22 @@ fn-openresty-computed-allow-scripting() {
   echo "$value"
 }
 
+fn-openresty-computed-allow-variable-paths() {
+  declare desc="get the effective allow-variable-paths value"
+  declare APP="$1"
+  local value="$(fn-plugin-property-get "openresty" "$APP" "allow-variable-paths" "")"
+
+  if [[ -z "$value" ]]; then
+    value="$(fn-plugin-property-get "openresty" "--global" "allow-variable-paths" "false")"
+  fi
+  echo "$value"
+}
+
+fn-openresty-computed-allow-regex-captures() {
+  declare desc="get the effective allow-regex-captures value, which is only read from the global scope"
+  fn-plugin-property-get "openresty" "--global" "allow-regex-captures" "false"
+}
+
 fn-openresty-computed-disable-custom-config() {
   declare desc="get the effective disable-custom-config value"
   declare APP="$1"
@@ -293,7 +309,7 @@ fn-openresty-validate-properties() {
   declare desc="fails if a stored app or global openresty property value is not valid for its key"
   declare APP="$1"
   local key scope value
-  local APP_KEYS=("access-log-format" "access-log-path" "allow-scripting" "bind-address-ipv4" "bind-address-ipv6" "client-body-timeout" "client-header-timeout" "client-max-body-size" "disable-custom-config" "error-log-path" "hsts" "hsts-include-subdomains" "hsts-preload" "hsts-max-age" "keepalive-timeout" "lingering-timeout" "proxy-buffer-size" "proxy-buffering" "proxy-buffers" "proxy-busy-buffers-size" "proxy-connect-timeout" "proxy-read-timeout" "send-timeout" "proxy-send-timeout" "underscore-in-headers" "x-forwarded-for-value" "x-forwarded-port-value" "x-forwarded-proto-value" "x-forwarded-ssl")
+  local APP_KEYS=("access-log-format" "access-log-path" "allow-scripting" "allow-variable-paths" "bind-address-ipv4" "bind-address-ipv6" "client-body-timeout" "client-header-timeout" "client-max-body-size" "disable-custom-config" "error-log-path" "hsts" "hsts-include-subdomains" "hsts-preload" "hsts-max-age" "keepalive-timeout" "lingering-timeout" "proxy-buffer-size" "proxy-buffering" "proxy-buffers" "proxy-busy-buffers-size" "proxy-connect-timeout" "proxy-read-timeout" "send-timeout" "proxy-send-timeout" "underscore-in-headers" "x-forwarded-for-value" "x-forwarded-port-value" "x-forwarded-proto-value" "x-forwarded-ssl")
 
   for scope in "$APP" "--global"; do
     for key in "${APP_KEYS[@]}"; do
@@ -302,23 +318,49 @@ fn-openresty-validate-properties() {
       if [[ "$key" == bind-address-ipv* ]] && [[ "$value" == *,* ]]; then
         dokku_log_fail "Invalid openresty ${key} value for ${scope}: only a single address is supported. Update it with: dokku openresty:set ${scope} ${key} <value>"
       fi
-      if ! "$PLUGIN_CORE_AVAILABLE_PATH/common/common" validate-nginx-property --log-root "$(fn-openresty-log-root)" -- "$key" "$value"; then
-        dokku_log_fail "Invalid openresty ${key} value for ${scope}. Update it with: dokku openresty:set ${scope} ${key} <value>"
+      if ! "$PLUGIN_CORE_AVAILABLE_PATH/common/common" validate-stored-nginx-property --log-root "$(fn-openresty-log-root)" -- "$key" "$value"; then
+        dokku_log_fail "Invalid openresty ${key} value for ${scope}. Update it with 'dokku openresty:set ${scope} ${key} <value>', or unset it with 'dokku openresty:set ${scope} ${key}'"
       fi
     done
   done
+
+  for key in "allow-loopback" "allow-regex-captures" "allow-unmapped-ports" "validator-policy"; do
+    value="$(fn-plugin-property-get "openresty" "--global" "$key" "")"
+    if [[ -n "$value" ]] && ! "$PLUGIN_CORE_AVAILABLE_PATH/common/common" validate-nginx-property --log-root "$(fn-openresty-log-root)" -- "$key" "$value"; then
+      dokku_log_fail "Invalid openresty ${key} value for --global. Update it with: dokku openresty:set --global ${key} <value>"
+    fi
+  done
 }
+
+unset OPENRESTY_INCLUDE_CHECK_STATE OPENRESTY_INCLUDE_CHECK_STATE_APP
 
 fn-openresty-check-include-file() {
   declare desc="fails if an app-supplied include file uses a directive that is not allowed"
   declare APP="$1" FILE="$2"
-  local allow_scripting="false"
+  local allow_regex_captures="false" allow_scripting="false" allow_variable_paths="false" block="server"
+
+  if [[ "$(basename "$(dirname "$FILE")")" == *location-includes* ]]; then
+    block="location"
+  fi
 
   if [[ "$(fn-openresty-computed-allow-scripting "$APP")" == "true" ]]; then
     allow_scripting="true"
   fi
 
-  if ! "$PLUGIN_AVAILABLE_PATH/openresty-vhosts/include-check" "--allow-scripting=$allow_scripting" -- "$FILE"; then
+  if [[ "$(fn-openresty-computed-allow-variable-paths "$APP")" == "true" ]]; then
+    allow_variable_paths="true"
+  fi
+
+  if [[ "$(fn-openresty-computed-allow-regex-captures)" == "true" ]]; then
+    allow_regex_captures="true"
+  fi
+
+  if [[ -z "$OPENRESTY_INCLUDE_CHECK_STATE" ]] || [[ "$OPENRESTY_INCLUDE_CHECK_STATE_APP" != "$APP" ]]; then
+    OPENRESTY_INCLUDE_CHECK_STATE="$("$PLUGIN_AVAILABLE_PATH/openresty-vhosts/include-check" "--app=$APP" --print-state)" || dokku_log_fail "Aborting deploy: unable to read the state include files are checked against"
+    OPENRESTY_INCLUDE_CHECK_STATE_APP="$APP"
+  fi
+
+  if ! OPENRESTY_INCLUDE_CHECK_STATE="$OPENRESTY_INCLUDE_CHECK_STATE" "$PLUGIN_AVAILABLE_PATH/openresty-vhosts/include-check" "--app=$APP" "--block=$block" "--allow-scripting=$allow_scripting" "--allow-variable-paths=$allow_variable_paths" "--allow-regex-captures=$allow_regex_captures" -- "$FILE"; then
     dokku_log_fail "Aborting deploy: include file is not allowed: $(basename "$FILE")"
   fi
 }

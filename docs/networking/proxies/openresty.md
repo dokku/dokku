@@ -187,17 +187,43 @@ Snippets may not use directives that load code or modules into the OpenResty mas
 
 - `include`, `root`, `alias`, `autoindex`, the `*_store` directives, the `*_cache_path` and `*_temp_path` directives, and directives that load files when the config is loaded, such as `ssl_certificate`, `ssl_certificate_key` and `js_import`, are not allowed.
 - `access_log` and `error_log` may only write to `/var/log/nginx`, or to `off`, `stderr`, `syslog:`, `memory:`, `/dev/null`, `/dev/stdout` and `/dev/stderr`.
-- Variables in log paths, `rewrite` replacements, `try_files`, `index` and `error_page` targets may only be `$host`, `$server_name`, `$uri`, `$document_uri` and the regex captures `$1` to `$9`. Captures are refused when an `if` condition matches a regex against any other variable.
-- `proxy_pass`, `fastcgi_pass`, `uwsgi_pass`, `scgi_pass`, `grpc_pass`, `memcached_pass` and `server` entries in `upstream` blocks may not use a `unix:` socket.
+- Variables in `rewrite` replacements, and `try_files`, `index`, `error_page` and other uri targets, are not allowed unless the `allow-variable-paths` property is `true`. When allowed, and in log paths, variables may only be `$host`, `$uri`, `$document_uri` and a few variables that hold the root ([unsafe-path-variable](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/docs/rules/unsafe-path-variable.md)).
+- Regex captures such as `$1` are not allowed in log paths, nor in uri targets unless the global `allow-regex-captures` property and the app's `allow-variable-paths` property are both `true`, since a `map` in another app's config can set them inside this app's requests ([unsafe-regex-capture](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/docs/rules/unsafe-regex-capture.md)).
+- `.` and `..` segments are not allowed in uri targets and other paths, also when written as `%2e` or when a variable next to them is empty, and `server_name` must be a host name or one of nginx's wildcard forms.
+- `proxy_pass`, `fastcgi_pass`, `uwsgi_pass`, `scgi_pass`, `grpc_pass`, `memcached_pass`, `server` entries in `upstream` blocks and `resolver` addresses may not use a `unix:` socket. A `*_pass` target with a variable is allowed only when the text before the variable fixes its host.
 - Directives that run Lua or njs code in worker processes, such as `content_by_lua_block`, `access_by_lua_file` and `js_content`, are not allowed unless the `allow-scripting` property is `true`.
+- `server_name` may only name the app's domains, the source domains of its [domain redirects](#domain-redirects), or the global domain when the app's own domains are disabled ([server-name-not-allowed](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/docs/rules/server-name-not-allowed.md)).
+- `listen` may only use the host ports of the app's port mappings while the global `allow-unmapped-ports` property is `false`, may not use `default_server` or parameters that apply to every server on the same address and port, such as `proxy_protocol` and `reuseport`, may only use `ssl` on a port some app uses for `https` or `grpcs` and `http2` on a port some app uses for `https`, `grpcs` or `grpc`, and may only name the wildcard addresses, the addresses in the `bind-address-ipv4` and `bind-address-ipv6` properties, and `127.0.0.1` and `[::1]` while the global `allow-loopback` property is `true` ([listen-socket-option](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/docs/rules/listen-socket-option.md)).
+- `proxy_pass`, `grpc_pass` and the other `*_pass` directives may not name the upstreams OpenResty renders for other apps, `<app>-web-<port>` for the web process type and `<app>-<process-type>-<port>` for every other process type in the app's formation or with a proxy route, only the app's own. An upstream name that two apps render is refused for both, such as `a-b-web-5000` for a route of app `a` to a process type named `b-web` and for the web process type of an app named `a-b`, since OpenResty renders both upstreams under the same name ([reserved-name](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/docs/rules/reserved-name.md)).
+- Variables that `js_set` and `js_var` define, and named regex groups, are shared by every app, so they may not be built-in variables such as `$http_upgrade`, and must start with the app's variable prefix: `dokku_`, then the app name with each `_` written as `_u`, each `-` as `_h` and each `.` as `_d`, then `__`, such as `dokku_node_hjs_happ__` for `node-js-app` ([shared-variable-definition](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/docs/rules/shared-variable-definition.md)).
 
-A deploy fails if a snippet does not follow these rules or cannot be parsed.
+A deploy fails if a snippet does not follow these rules, cannot be parsed, or is larger than 1 MiB.
 
 Lua and njs handlers in snippets can be allowed per app or globally with the `allow-scripting` property. Any user that can run `openresty:set` for an app can enable it for that app.
 
 ```shell
 dokku openresty:set node-js-app allow-scripting true
 dokku openresty:set --global allow-scripting true
+```
+
+Variables in uri targets can be allowed per app or globally with the `allow-variable-paths` property. Any user that can run `openresty:set` for an app can enable it for that app.
+
+```shell
+dokku openresty:set node-js-app allow-variable-paths true
+dokku openresty:set --global allow-variable-paths true
+```
+
+Installations where every app's snippets are trusted can also allow regex captures such as `$1` in uri targets with the global-only `allow-regex-captures` property.
+
+```shell
+dokku openresty:set --global allow-regex-captures true
+```
+
+The global-only `allow-loopback` and `allow-unmapped-ports` properties are `true` by default, which lets `listen` in snippets name `127.0.0.1` and `[::1]` and use ports outside the app's port mappings. Other `127.0.0.0/8` addresses and `localhost` are always refused. Set them to `false` to keep one app's snippets from taking requests on another app's ports or on a loopback port a local service uses. They also apply while `validator-policy` is set, as described below.
+
+```shell
+dokku openresty:set --global allow-loopback false
+dokku openresty:set --global allow-unmapped-ports false
 ```
 
 > [!IMPORTANT]
@@ -211,6 +237,13 @@ dokku openresty:set --global disable-custom-config true
 ```
 
 Snippets are skipped on the next deploy or rebuild.
+
+To check snippets against an [nginx-config-validator policy file](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/README.md#policy) of your own instead of the built-in rules above, set the global-only `validator-policy` property to the absolute path of the file. The file must be readable by the `dokku` user and is loaded when the property is set, so a missing or invalid file is refused. While it is set, the policy replaces the built-in rules and the `allow-scripting`, `allow-variable-paths` and `allow-regex-captures` properties are not used, but Dokku still adds the app's domains, ports, bind addresses, reserved upstream names and variable prefix to it, and still applies `allow-loopback` and `allow-unmapped-ports`, in the same way as for [nginx app configs](/docs/networking/proxies/nginx.md#using-a-custom-validator-policy). Keep the file owned by `root`, not writable by the `dokku` user, and outside of any directory mounted into an app's containers. Unset it to return to the built-in rules.
+
+```shell
+dokku openresty:set --global validator-policy /etc/dokku/openresty-policy.yml
+dokku openresty:set --global validator-policy
+```
 
 ### Domain redirects
 
@@ -381,7 +414,7 @@ dokku openresty:report node-js-app --openresty-computed-letsencrypt-email
 
 ### Settable properties
 
-Six properties (`image`, `log-level`, `letsencrypt-email`, `letsencrypt-server`, `allowed-letsencrypt-domains-func-base64`, `publish-addresses`) are global only. The rest may be set per-app or globally with `--global`; a global value applies to any app that has no per-app value, otherwise the built-in default is used.
+Ten properties (`allow-loopback`, `allow-regex-captures`, `allow-unmapped-ports`, `image`, `log-level`, `letsencrypt-email`, `letsencrypt-server`, `allowed-letsencrypt-domains-func-base64`, `publish-addresses`, `validator-policy`) are global only. The rest may be set per-app or globally with `--global`; a global value applies to any app that has no per-app value, otherwise the built-in default is used.
 
 Global-only properties expose two report flags: `--openresty-global-<property>` returns the raw stored value (empty when the property has never been set), while `--openresty-computed-<property>` returns the effective value (the global value if set, otherwise the built-in default).
 
@@ -391,7 +424,11 @@ App-or-global properties expose three report flags: `--openresty-<property>` ret
 | --- | --- | --- | --- | --- |
 | `access-log-format` | app or global | none | `--openresty-access-log-format`, `--openresty-global-access-log-format`, `--openresty-computed-access-log-format` | Custom nginx `log_format` directive used for the access log |
 | `access-log-path` | app or global | _`/var/log/nginx/{app}-access.log`_ | `--openresty-access-log-path`, `--openresty-global-access-log-path`, `--openresty-computed-access-log-path` | Path inside the openresty container where access logs are written |
+| `allow-loopback` | global only | `true` | `--openresty-global-allow-loopback`, `--openresty-computed-allow-loopback` | When `true`, snippets may `listen` on `127.0.0.1` and `[::1]` |
+| `allow-regex-captures` | global only | `false` | `--openresty-global-allow-regex-captures`, `--openresty-computed-allow-regex-captures` | When `true`, snippets from every app that has `allow-variable-paths` enabled may use regex captures in uri targets |
 | `allow-scripting` | app or global | `false` | `--openresty-allow-scripting`, `--openresty-global-allow-scripting`, `--openresty-computed-allow-scripting` | When `true`, snippets from the app may use Lua and njs handlers |
+| `allow-unmapped-ports` | global only | `true` | `--openresty-global-allow-unmapped-ports`, `--openresty-computed-allow-unmapped-ports` | When `true`, snippets may `listen` on ports outside the app's port mappings |
+| `allow-variable-paths` | app or global | `false` | `--openresty-allow-variable-paths`, `--openresty-global-allow-variable-paths`, `--openresty-computed-allow-variable-paths` | When `true`, snippets from the app may use variables in uri targets |
 | `allowed-letsencrypt-domains-func-base64` | global only | _allow-all stub_ | `--openresty-global-allowed-letsencrypt-domains-func-base64`, `--openresty-computed-allowed-letsencrypt-domains-func-base64` | Base64-encoded Lua function deciding which domains may request a letsencrypt certificate |
 | `bind-address-ipv4` | app or global | none | `--openresty-bind-address-ipv4`, `--openresty-global-bind-address-ipv4`, `--openresty-computed-bind-address-ipv4` | IPv4 address the openresty server block binds to. Only a single address is supported |
 | `bind-address-ipv6` | app or global | `::` | `--openresty-bind-address-ipv6`, `--openresty-global-bind-address-ipv6`, `--openresty-computed-bind-address-ipv6` | IPv6 address the openresty server block binds to. Only a single address is supported |
@@ -420,6 +457,7 @@ App-or-global properties expose three report flags: `--openresty-<property>` ret
 | `publish-addresses` | global only | none | `--openresty-global-publish-addresses`, `--openresty-computed-publish-addresses` | Comma-separated host IP addresses the OpenResty container's ports are published on; empty publishes on every host address |
 | `send-timeout` | app or global | `60s` | `--openresty-send-timeout`, `--openresty-global-send-timeout`, `--openresty-computed-send-timeout` | Time between two successive write operations to the client |
 | `underscore-in-headers` | app or global | `off` | `--openresty-underscore-in-headers`, `--openresty-global-underscore-in-headers`, `--openresty-computed-underscore-in-headers` | Whether to allow underscores in client request header field names |
+| `validator-policy` | global only | none | `--openresty-global-validator-policy`, `--openresty-computed-validator-policy` | Absolute path to an nginx-config-validator policy file that snippets are checked against instead of the built-in rules |
 | `x-forwarded-for-value` | app or global | `$remote_addr` | `--openresty-x-forwarded-for-value`, `--openresty-global-x-forwarded-for-value`, `--openresty-computed-x-forwarded-for-value` | Value used for the `X-Forwarded-For` header |
 | `x-forwarded-port-value` | app or global | `$server_port` | `--openresty-x-forwarded-port-value`, `--openresty-global-x-forwarded-port-value`, `--openresty-computed-x-forwarded-port-value` | Value used for the `X-Forwarded-Port` header |
 | `x-forwarded-proto-value` | app or global | `$scheme` | `--openresty-x-forwarded-proto-value`, `--openresty-global-x-forwarded-proto-value`, `--openresty-computed-x-forwarded-proto-value` | Value used for the `X-Forwarded-Proto` header |

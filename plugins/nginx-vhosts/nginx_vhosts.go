@@ -69,6 +69,30 @@ func GlobalAllowScripting() string {
 	return common.PropertyGet("nginx", "--global", "allow-scripting")
 }
 
+// AppAllowVariablePaths returns the app-specific allow-variable-paths value
+func AppAllowVariablePaths(appName string) string {
+	return common.PropertyGet("nginx", appName, "allow-variable-paths")
+}
+
+// ComputedAllowVariablePaths returns the allow-variable-paths value for an app, falling back to the global value and then false
+func ComputedAllowVariablePaths(appName string) string {
+	appValue := AppAllowVariablePaths(appName)
+	if appValue != "" {
+		return appValue
+	}
+
+	value := GlobalAllowVariablePaths()
+	if value == "" {
+		value = "false"
+	}
+	return value
+}
+
+// GlobalAllowVariablePaths returns the global allow-variable-paths value
+func GlobalAllowVariablePaths() string {
+	return common.PropertyGet("nginx", "--global", "allow-variable-paths")
+}
+
 func AppBindAddressIPv4(appName string) string {
 	return common.PropertyGet("nginx", appName, "bind-address-ipv4")
 }
@@ -428,6 +452,94 @@ func ComputedNginxServiceCommand(appName string) string {
 
 func GlobalNginxServiceCommand() string {
 	return common.PropertyGet("nginx", "--global", "nginx-service-command")
+}
+
+// AppAllowLoopback returns the allow-loopback value stored for an app, which is never read since the property is global only
+func AppAllowLoopback(appName string) string {
+	return common.PropertyGet("nginx", appName, "allow-loopback")
+}
+
+// ComputedAllowLoopback returns whether every app's nginx config may listen on the loopback addresses, which is only read from the global scope and defaults to true
+func ComputedAllowLoopback(appName string) string {
+	if value := GlobalAllowLoopback(); value != "" {
+		return value
+	}
+
+	return "true"
+}
+
+// GlobalAllowLoopback returns the global allow-loopback value
+func GlobalAllowLoopback() string {
+	return common.PropertyGet("nginx", "--global", "allow-loopback")
+}
+
+// AppAllowUnmappedPorts returns the allow-unmapped-ports value stored for an app, which is never read since the property is global only
+func AppAllowUnmappedPorts(appName string) string {
+	return common.PropertyGet("nginx", appName, "allow-unmapped-ports")
+}
+
+// ComputedAllowUnmappedPorts returns whether every app's nginx config may listen on ports outside the app's port mappings, which is only read from the global scope and defaults to true
+func ComputedAllowUnmappedPorts(appName string) string {
+	if value := GlobalAllowUnmappedPorts(); value != "" {
+		return value
+	}
+
+	return "true"
+}
+
+// GlobalAllowUnmappedPorts returns the global allow-unmapped-ports value
+func GlobalAllowUnmappedPorts() string {
+	return common.PropertyGet("nginx", "--global", "allow-unmapped-ports")
+}
+
+// AppAllowRegexCaptures returns the allow-regex-captures value stored for an app, which is never read since the property is global only
+func AppAllowRegexCaptures(appName string) string {
+	return common.PropertyGet("nginx", appName, "allow-regex-captures")
+}
+
+// ComputedAllowRegexCaptures returns whether regex captures are allowed in the paths of every app's nginx config, which is only
+// read from the global scope and defaults to false
+func ComputedAllowRegexCaptures(appName string) string {
+	if value := GlobalAllowRegexCaptures(); value != "" {
+		return value
+	}
+
+	return "false"
+}
+
+// GlobalAllowRegexCaptures returns the global allow-regex-captures value
+func GlobalAllowRegexCaptures() string {
+	return common.PropertyGet("nginx", "--global", "allow-regex-captures")
+}
+
+func AppValidationImage(appName string) string {
+	return common.PropertyGet("nginx", appName, "validation-image")
+}
+
+// ComputedValidationImage returns the image nginx config checks run in, which is only
+// read from the global scope
+func ComputedValidationImage(appName string) string {
+	return GlobalValidationImage()
+}
+
+func GlobalValidationImage() string {
+	return common.PropertyGet("nginx", "--global", "validation-image")
+}
+
+// AppValidatorPolicy returns the validator-policy value stored for an app, which is never read since the property is global only
+func AppValidatorPolicy(appName string) string {
+	return common.PropertyGet("nginx", appName, "validator-policy")
+}
+
+// ComputedValidatorPolicy returns the policy file app configs are checked against instead of the built-in dokku-app preset,
+// which is only read from the global scope. Empty means the built-in preset.
+func ComputedValidatorPolicy(appName string) string {
+	return GlobalValidatorPolicy()
+}
+
+// GlobalValidatorPolicy returns the global validator-policy value
+func GlobalValidatorPolicy() string {
+	return common.PropertyGet("nginx", "--global", "validator-policy")
 }
 
 func AppKeepaliveTimeout(appName string) string {

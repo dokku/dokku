@@ -1,6 +1,9 @@
 package common
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestValidateNginxPropertyValue(t *testing.T) {
 	valid := map[string][]string{
@@ -12,7 +15,8 @@ func TestValidateNginxPropertyValue(t *testing.T) {
 		"client-body-timeout":     {"60s", "30", "1m"},
 		"client-max-body-size":    {"1m", "10M", "0"},
 		"disable-custom-config":   {"true", "false"},
-		"dns-resolver":            {"127.0.0.1:1053", "8.8.8.8 valid=30s"},
+		"dns-resolver":            {"127.0.0.1:1053", "8.8.8.8 1.1.1.1", "[::1]:53", "[fe80::1] 10.0.0.1:5353"},
+		"dns-zone":                {"docker", "internal.example"},
 		"error-log-path":          {"off", "/dev/stderr"},
 		"hsts-max-age":            {"15724800"},
 		"nginx-conf-sigil-path":   {"nginx.conf.sigil", "dokku/nginx.conf.sigil"},
@@ -23,6 +27,8 @@ func TestValidateNginxPropertyValue(t *testing.T) {
 		"proxy-http-version":      {"1.1", "2"},
 		"proxy-keepalive":         {"8"},
 		"underscore-in-headers":   {"on", "off"},
+		"validator-policy":        {"/etc/dokku/nginx-policy.yml", "/var/lib/dokku/config/nginx/policy.json"},
+		"validation-image":        {"ubuntu:24.04", "dokku/dokku:0.38.34", "registry.example.com:5000/team/nginx:1.27", "nginx@sha256:" + strings.Repeat("a", 64)},
 		"x-forwarded-for-value":   {"$remote_addr", "$proxy_add_x_forwarded_for"},
 		"x-forwarded-port-value":  {"8080", "$server_port"},
 		"x-forwarded-ssl":         {"on", "off"},
@@ -44,16 +50,19 @@ func TestValidateNginxPropertyValue(t *testing.T) {
 		"client-body-timeout":     {"60s;", "forever"},
 		"client-max-body-size":    {"1m\n"},
 		"disable-custom-config":   {"yes"},
-		"dns-resolver":            {"127.0.0.1; include x"},
+		"dns-resolver":            {"127.0.0.1; include x", "127.0.0.1 #", strings.Repeat("a", 1025), "unix:/dev/log", "valid=10s", "127.0.0.1:99999", "127.0.0.1:", "[::1", "10.0.0.1 resolve=on", "a_b", "8.8.8.8 valid=30s", "127.0.0.1 ipv4=off", "127.0.0.1 status_zone=dns", "resolver.internal", "localhost:53", "::1", "0.0.0.0", "255.255.255.255:514", "224.0.0.251", "[::]:53", strings.TrimSpace(strings.Repeat("10.0.0.1 ", 120))},
+		"dns-zone":                {"$host", "a b", "docker/x", "docker?", "user@docker", "-docker"},
 		"hsts-max-age":            {"-1"},
 		"nginx-conf-sigil-path":   {"/etc/nginx/nginx.conf", "../other/nginx.conf.sigil"},
 		"nginx-service-command":   {"relative-command"},
+		"validator-policy":        {"policy.yml", "/etc/dokku/../shadow", "/etc/dokku/policy yml", "/etc/dokku/policy.yml;"},
 		"proxy-buffering":         {"yes"},
 		"proxy-buffers":           {"8"},
 		"proxy-busy-buffers-size": {"16k }"},
 		"proxy-http-version":      {"3"},
 		"underscore-in-headers":   {"true"},
-		"x-forwarded-for-value":   {"$remote_addr;\n  return 200", "a{b}", "a'b", "a\"b", "a\\b"},
+		"validation-image":        {"--privileged", "Ubuntu:24.04", "ubuntu 24.04", "ubuntu:24.04;id", "-v/:/host"},
+		"x-forwarded-for-value":   {"$remote_addr;\n  return 200", "a{b}", "a'b", "a\"b", "a\\b", "#", "a b", "a\tb"},
 		"x-forwarded-ssl":         {"true"},
 	}
 	for key, values := range invalid {
@@ -61,20 +70,6 @@ func TestValidateNginxPropertyValue(t *testing.T) {
 			if err := ValidateNginxPropertyValue(key, value); err == nil {
 				t.Errorf("expected %s=%q to be rejected", key, value)
 			}
-		}
-	}
-}
-
-func TestIsDisallowedNginxDirective(t *testing.T) {
-	for _, name := range []string{"perl_modules", "perl_require", "init_by_lua_block", "init_by_lua_file", "load_module", "ssl_engine"} {
-		if !IsDisallowedNginxDirective(name) {
-			t.Errorf("expected %s to be disallowed", name)
-		}
-	}
-
-	for _, name := range []string{"location", "proxy_pass", "add_header", "content_by_lua_block", "client_max_body_size"} {
-		if IsDisallowedNginxDirective(name) {
-			t.Errorf("expected %s to be allowed", name)
 		}
 	}
 }
@@ -93,87 +88,42 @@ func TestValidateNginxLogPath(t *testing.T) {
 	}
 }
 
-func TestIsScriptingNginxDirective(t *testing.T) {
-	for _, name := range []string{"content_by_lua_block", "access_by_lua_file", "set_by_lua", "header_filter_by_lua_block", "js_content", "js_set", "js_import"} {
-		if !IsScriptingNginxDirective(name) {
-			t.Errorf("expected %s to be a scripting directive", name)
+func TestValidateStoredNginxPropertyValue(t *testing.T) {
+	kept := map[string][]string{
+		"access-log-format":  {"json-combined"},
+		"keepalive-timeout":  {"75s 60s"},
+		"proxy-read-timeout": {"1h30m"},
+		"http2":              {"on"},
+		"dns-resolver":       {""},
+	}
+	for key, values := range kept {
+		for _, value := range values {
+			if err := ValidateStoredNginxPropertyValue(key, value); err != nil {
+				t.Errorf("%s=%q: expected a stored value to be kept, got %v", key, value, err)
+			}
 		}
 	}
 
-	for _, name := range []string{"location", "proxy_pass", "lua_shared_dict", "root"} {
-		if IsScriptingNginxDirective(name) {
-			t.Errorf("expected %s not to be a scripting directive", name)
-		}
+	refused := map[string][]string{
+		"access-log-format":       {"main; include /etc/passwd", "a#b"},
+		"keepalive-timeout":       {"75s;", "1{"},
+		"x-forwarded-for-value":   {"a b"},
+		"dns-resolver":            {"unix:/dev/log", "resolver.internal"},
+		"bind-address-ipv4":       {"0.0.0.0:80 default_server so_keepalive=1:2"},
+		"bind-address-ipv6":       {"[::] ipv6only=off"},
+		"dns-zone":                {"a b"},
+		"nginx-conf-sigil-path":   {"/etc/nginx/nginx.conf"},
+		"nginx-service-command":   {"nginx"},
+		"validation-image":        {"Nginx Latest"},
+		"dns-resolver-timeout":    {"5 s"},
+		"proxy-buffer-size":       {strings.Repeat("a", 1025)},
+		"x-forwarded-proto-value": {"$scheme\n"},
 	}
-}
-
-func TestNginxDirectiveTargetsUnixSocket(t *testing.T) {
-	cases := []struct {
-		name     string
-		args     []string
-		parent   string
-		expected bool
-	}{
-		{"proxy_pass", []string{"http://unix:/var/run/docker.sock:/"}, "location", true},
-		{"fastcgi_pass", []string{"unix:/run/php/php-fpm.sock"}, "location", true},
-		{"uwsgi_pass", []string{"UNIX:/tmp/app.sock"}, "location", true},
-		{"server", []string{"unix:/tmp/app.sock"}, "upstream", true},
-		{"proxy_pass", []string{"http://127.0.0.1:5000"}, "location", false},
-		{"server", []string{"unix:/tmp/app.sock"}, "http", false},
-		{"add_header", []string{"X-Socket", "unix:/tmp/app.sock"}, "server", false},
-	}
-
-	for _, c := range cases {
-		if actual := NginxDirectiveTargetsUnixSocket(c.name, c.args, c.parent); actual != c.expected {
-			t.Errorf("expected %s %v in %s to return %v", c.name, c.args, c.parent, c.expected)
-		}
-	}
-}
-
-func TestNginxVariables(t *testing.T) {
-	names := NginxVariables("/srv/$host/${uri}/$1.html")
-	expected := []string{"host", "uri", "1"}
-	if len(names) != len(expected) {
-		t.Fatalf("expected %v, got %v", expected, names)
-	}
-	for i := range expected {
-		if names[i] != expected[i] {
-			t.Fatalf("expected %v, got %v", expected, names)
-		}
-	}
-
-	for _, name := range []string{"host", "server_name", "uri", "document_uri", "1", "9"} {
-		if !IsSafeNginxPathVariable(name) {
-			t.Errorf("expected %s to be safe", name)
-		}
-	}
-
-	for _, name := range []string{"arg_p", "request_uri", "http_host", "args", "10"} {
-		if IsSafeNginxPathVariable(name) {
-			t.Errorf("expected %s not to be safe", name)
-		}
-	}
-}
-
-func TestNginxUriArgs(t *testing.T) {
-	cases := []struct {
-		name     string
-		args     []string
-		expected int
-	}{
-		{"rewrite", []string{"^", "/$arg_p", "break"}, 1},
-		{"rewrite", []string{"^", "https://$host$request_uri?", "permanent"}, 0},
-		{"rewrite", []string{"^", "$scheme://$host$request_uri"}, 0},
-		{"rewrite", []string{"^/(.*)$", "/x/$request_uri", "redirect"}, 0},
-		{"error_page", []string{"404", "/$arg_p"}, 1},
-		{"error_page", []string{"404", "https://example.com/$request_uri"}, 0},
-		{"try_files", []string{"$uri", "/index.html"}, 2},
-		{"return", []string{"301", "/$arg_p"}, 0},
-	}
-
-	for _, c := range cases {
-		if actual := len(NginxUriArgs(c.name, c.args)); actual != c.expected {
-			t.Errorf("expected %s %v to have %d uri args, got %d", c.name, c.args, c.expected, actual)
+	for key, values := range refused {
+		for _, value := range values {
+			if err := ValidateStoredNginxPropertyValue(key, value); err == nil {
+				t.Errorf("%s=%q: expected a stored value to be refused", key, value)
+			}
 		}
 	}
 }

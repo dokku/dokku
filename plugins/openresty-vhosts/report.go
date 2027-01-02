@@ -35,7 +35,11 @@ func openrestyProps() []openrestyProp {
 		{"access-log-path", true, func(appName string) string {
 			return fmt.Sprintf("%s/%s-access.log", openrestyLogRoot, appName)
 		}},
+		{"allow-loopback", false, staticDefault("true")},
+		{"allow-regex-captures", false, staticDefault("false")},
 		{"allow-scripting", true, staticDefault("false")},
+		{"allow-unmapped-ports", false, staticDefault("true")},
+		{"allow-variable-paths", true, staticDefault("false")},
 		{"bind-address-ipv4", true, staticDefault("")},
 		{"bind-address-ipv6", true, staticDefault("::")},
 		{"client-body-timeout", true, staticDefault("60s")},
@@ -64,6 +68,7 @@ func openrestyProps() []openrestyProp {
 		{"proxy-send-timeout", true, staticDefault("60s")},
 		{"send-timeout", true, staticDefault("60s")},
 		{"underscore-in-headers", true, staticDefault("off")},
+		{"validator-policy", false, staticDefault("")},
 		{"x-forwarded-for-value", true, staticDefault("$remote_addr")},
 		{"x-forwarded-port-value", true, staticDefault("$server_port")},
 		{"x-forwarded-proto-value", true, staticDefault("$scheme")},

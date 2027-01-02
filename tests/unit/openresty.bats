@@ -2,6 +2,8 @@
 
 load test_helper
 
+OPENRESTY_OTHER_APP="${TEST_APP}-other"
+
 setup() {
   global_setup
   dokku nginx:stop
@@ -16,6 +18,11 @@ teardown() {
     dokku openresty:set --global publish-addresses "$RESTORE_PUBLISH_ADDRESSES" >/dev/null || true
   fi
   dokku openresty:set --global log-level >/dev/null 2>&1 || true
+  dokku openresty:set --global validator-policy >/dev/null 2>&1 || true
+  dokku openresty:set --global allow-loopback >/dev/null 2>&1 || true
+  dokku openresty:set --global allow-unmapped-ports >/dev/null 2>&1 || true
+  dokku --force apps:destroy "$OPENRESTY_OTHER_APP" >/dev/null 2>&1 || true
+  rm -rf /tmp/dokku-openresty-validator-policy
   for key in bind-address-ipv6 keepalive-timeout client-body-timeout client-header-timeout client-max-body-size; do
     dokku openresty:set --global "$key" >/dev/null || true
   done
@@ -423,7 +430,7 @@ teardown() {
 }
 
 @test "(openresty) global-only keys" {
-  for key in allowed-letsencrypt-domains-func-base64 image log-level letsencrypt-email letsencrypt-server; do
+  for key in allow-loopback allow-regex-captures allow-unmapped-ports allowed-letsencrypt-domains-func-base64 image log-level letsencrypt-email letsencrypt-server validator-policy; do
     run /bin/bash -c "dokku openresty:set $TEST_APP $key somevalue"
     echo "key: $key"
     echo "output: $output"
@@ -447,6 +454,46 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_success
+}
+
+@test "(openresty:set) validator-policy must be a valid policy file" {
+  mkdir -p /tmp/dokku-openresty-validator-policy
+  chmod 0755 /tmp/dokku-openresty-validator-policy
+  echo "version: 1" >/tmp/dokku-openresty-validator-policy/policy.yml
+  printf 'version: 1\nunknown: true\n' >/tmp/dokku-openresty-validator-policy/invalid.yml
+  chmod 0644 /tmp/dokku-openresty-validator-policy/policy.yml /tmp/dokku-openresty-validator-policy/invalid.yml
+
+  run /bin/bash -c "dokku openresty:set --global validator-policy policy.yml"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "dokku openresty:set --global validator-policy /tmp/dokku-openresty-validator-policy/invalid.yml"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+
+  run /bin/bash -c "dokku openresty:set --global validator-policy /tmp/dokku-openresty-validator-policy/policy.yml"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku openresty:report --global --openresty-global-validator-policy"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output "/tmp/dokku-openresty-validator-policy/policy.yml"
+
+  run /bin/bash -c "dokku openresty:set --global validator-policy"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku openresty:report --global --openresty-global-validator-policy"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+  assert_output ""
 }
 
 @test "(openresty) openresty:help" {
@@ -1145,7 +1192,7 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_failure
-  assert_output_contains 'directive "alias" is not allowed in include files'
+  assert_output_contains 'alias /etc/resty-auto-ssl/ is not allowed'
 
   printf 'location /upstream/ {\n  proxy_pass http://unix:/var/run/docker.sock:/;\n}\n' >"$INCLUDE_DIR/test.conf"
   chown dokku:dokku "$INCLUDE_DIR/test.conf"
@@ -1154,7 +1201,7 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_failure
-  assert_output_contains 'directive "proxy_pass" may not use a unix socket'
+  assert_output_contains 'proxy_pass http://unix:/var/run/docker.sock:/ may not use a unix socket'
 }
 
 @test "(openresty) [includes] script handlers need allow-scripting" {
@@ -1169,7 +1216,7 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_failure
-  assert_output_contains 'directive "content_by_lua_block" is not allowed in include files unless allow-scripting is enabled'
+  assert_output_contains 'the content_by_lua_block directive runs code in nginx worker processes, which needs the allow-scripting openresty property'
 
   run dokku openresty:set "$TEST_APP" allow-scripting true
   echo "output: $output"
@@ -1186,6 +1233,187 @@ teardown() {
   echo "output: $output"
   echo "status: $status"
   assert_output "1"
+}
+
+@test "(openresty) [includes] variable uri targets need allow-variable-paths" {
+  local INCLUDE_DIR="$DOKKU_LIB_ROOT/data/openresty-vhosts/app-$TEST_APP/openresty-http-includes"
+  dokku proxy:set "$TEST_APP" openresty
+  dokku ports:set "$TEST_APP" http:80:5000
+  mkdir -p "$INCLUDE_DIR"
+  printf 'location /files/ {\n  try_files $uri =404;\n}\n' >"$INCLUDE_DIR/test.conf"
+  chown -R dokku:dokku "$DOKKU_LIB_ROOT/data/openresty-vhosts/app-$TEST_APP"
+
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains 'try_files $uri may not use variables or regex captures unless the allow-variable-paths openresty property is set'
+
+  run dokku openresty:set "$TEST_APP" allow-variable-paths true
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  printf 'location ~ ^/files/([a-z0-9_-]+)$ {\n  try_files /$1 =404;\n}\n' >"$INCLUDE_DIR/test.conf"
+  chown dokku:dokku "$INCLUDE_DIR/test.conf"
+
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains 'try_files /$1 may not use $1'
+}
+
+@test "(openresty) [includes] snippets may only use the app's domains, ports and upstreams" {
+  local INCLUDE_DIR="$DOKKU_LIB_ROOT/data/openresty-vhosts/app-$TEST_APP/openresty-http-includes"
+  local LOCATION_INCLUDE_DIR="$DOKKU_LIB_ROOT/data/openresty-vhosts/app-$TEST_APP/openresty-location-includes"
+  local OTHER_APP="$OPENRESTY_OTHER_APP"
+  dokku proxy:set "$TEST_APP" openresty
+  dokku ports:set "$TEST_APP" http:80:5000
+  dokku domains:set "$TEST_APP" "$TEST_APP.${DOKKU_DOMAIN}"
+  dokku apps:create "$OTHER_APP"
+  dokku proxy:set "$OTHER_APP" openresty
+  dokku ports:set "$OTHER_APP" http:80:5000 http:8082:5000
+  mkdir -p "$INCLUDE_DIR"
+
+  printf 'server_name other.%s;\n' "$DOKKU_DOMAIN" >"$INCLUDE_DIR/test.conf"
+  chown -R dokku:dokku "$DOKKU_LIB_ROOT/data/openresty-vhosts/app-$TEST_APP"
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "is not in the app's domains"
+
+  printf 'server_name %s.%s;\n' "$TEST_APP" "$DOKKU_DOMAIN" >"$INCLUDE_DIR/test.conf"
+  chown dokku:dokku "$INCLUDE_DIR/test.conf"
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku openresty:set --global allow-unmapped-ports false"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  printf 'listen 8082;\n' >"$INCLUDE_DIR/test.conf"
+  chown dokku:dokku "$INCLUDE_DIR/test.conf"
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "may not use a port outside the app's port mappings"
+
+  printf 'listen 80 default_server;\n' >"$INCLUDE_DIR/test.conf"
+  chown dokku:dokku "$INCLUDE_DIR/test.conf"
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "may not use default_server"
+
+  rm -f "$INCLUDE_DIR/test.conf"
+  mkdir -p "$LOCATION_INCLUDE_DIR"
+  printf 'proxy_pass http://%s-web-5000;\n' "$OTHER_APP" >"$LOCATION_INCLUDE_DIR/test.conf"
+  chown -R dokku:dokku "$LOCATION_INCLUDE_DIR"
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "that dokku keeps for its own upstreams and zones"
+
+  printf 'proxy_pass http://%s-web-5000;\n' "$TEST_APP" >"$LOCATION_INCLUDE_DIR/test.conf"
+  chown dokku:dokku "$LOCATION_INCLUDE_DIR/test.conf"
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+}
+
+@test "(openresty:set) allow-loopback and allow-unmapped-ports default to true" {
+  local key
+  for key in allow-loopback allow-unmapped-ports; do
+    run /bin/bash -c "dokku openresty:set --global $key yes"
+    echo "output: $output"
+    echo "status: $status"
+    assert_failure
+
+    run /bin/bash -c "dokku openresty:report $TEST_APP --openresty-computed-$key"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+    assert_output "true"
+
+    run /bin/bash -c "dokku openresty:set --global $key false"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+
+    run /bin/bash -c "dokku openresty:report --global --openresty-global-$key"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+    assert_output "false"
+
+    run /bin/bash -c "dokku openresty:report $TEST_APP --openresty-computed-$key"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+    assert_output "false"
+
+    run /bin/bash -c "dokku openresty:set --global $key"
+    echo "output: $output"
+    echo "status: $status"
+    assert_success
+  done
+}
+
+@test "(openresty) [includes] snippets may listen on loopback addresses and unmapped ports unless turned off" {
+  local INCLUDE_DIR="$DOKKU_LIB_ROOT/data/openresty-vhosts/app-$TEST_APP/openresty-http-includes"
+  dokku proxy:set "$TEST_APP" openresty
+  dokku ports:set "$TEST_APP" http:80:5000
+  mkdir -p "$INCLUDE_DIR"
+
+  printf 'listen 127.0.0.1:18999;\n' >"$INCLUDE_DIR/test.conf"
+  chown -R dokku:dokku "$DOKKU_LIB_ROOT/data/openresty-vhosts/app-$TEST_APP"
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku openresty:set --global allow-loopback false"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "may not use the address 127.0.0.1"
+
+  printf 'listen 18999;\n' >"$INCLUDE_DIR/test.conf"
+  chown dokku:dokku "$INCLUDE_DIR/test.conf"
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku openresty:set --global allow-unmapped-ports false"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run proxy_docker_args_fields openresty "$TEST_APP"
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "may not use a port outside the app's port mappings"
 }
 
 @test "(openresty:set) refuses log paths outside the log directory" {

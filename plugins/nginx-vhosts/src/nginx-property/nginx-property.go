@@ -15,13 +15,18 @@ func main() {
 	global := args.Bool("global", false, "global: inspect global property")
 	computed := args.Bool("computed", false, "computed: inspect computed property")
 	validate := args.Bool("validate", false, "validate: check a property value")
+	validateStored := args.Bool("validate-stored", false, "validate-stored: check a stored property value when a config is built")
 	err := args.Parse(os.Args[1:])
 	if err != nil {
 		os.Exit(1)
 	}
 
-	if *validate {
-		if err := nginx_vhosts.ValidatePropertyValue(args.Arg(0), args.Arg(1)); err != nil {
+	if *validate || *validateStored {
+		check := nginx_vhosts.ValidatePropertyValue
+		if *validateStored {
+			check = nginx_vhosts.ValidateStoredPropertyValue
+		}
+		if err := check(args.Arg(0), args.Arg(1)); err != nil {
 			fmt.Fprintln(os.Stderr, err.Error())
 			os.Exit(1)
 		}
@@ -48,8 +53,16 @@ func appValue(appName string, property string) string {
 		value = nginx_vhosts.AppAccessLogFormat(appName)
 	case "access-log-path":
 		value = nginx_vhosts.AppAccessLogPath(appName)
+	case "allow-loopback":
+		value = nginx_vhosts.AppAllowLoopback(appName)
+	case "allow-unmapped-ports":
+		value = nginx_vhosts.AppAllowUnmappedPorts(appName)
+	case "allow-regex-captures":
+		value = nginx_vhosts.AppAllowRegexCaptures(appName)
 	case "allow-scripting":
 		value = nginx_vhosts.AppAllowScripting(appName)
+	case "allow-variable-paths":
+		value = nginx_vhosts.AppAllowVariablePaths(appName)
 	case "bind-address-ipv4":
 		value = nginx_vhosts.AppBindAddressIPv4(appName)
 	case "bind-address-ipv6":
@@ -90,6 +103,10 @@ func appValue(appName string, property string) string {
 		value = nginx_vhosts.AppNginxConfSigilPath(appName)
 	case "nginx-service-command":
 		value = nginx_vhosts.AppNginxServiceCommand(appName)
+	case "validation-image":
+		value = nginx_vhosts.AppValidationImage(appName)
+	case "validator-policy":
+		value = nginx_vhosts.AppValidatorPolicy(appName)
 	case "proxy-buffer-size":
 		value = nginx_vhosts.AppProxyBufferSize(appName)
 	case "proxy-buffering":
@@ -132,8 +149,16 @@ func computedValue(appName string, property string) string {
 		value = nginx_vhosts.ComputedAccessLogFormat(appName)
 	case "access-log-path":
 		value = nginx_vhosts.ComputedAccessLogPath(appName)
+	case "allow-loopback":
+		value = nginx_vhosts.ComputedAllowLoopback(appName)
+	case "allow-unmapped-ports":
+		value = nginx_vhosts.ComputedAllowUnmappedPorts(appName)
+	case "allow-regex-captures":
+		value = nginx_vhosts.ComputedAllowRegexCaptures(appName)
 	case "allow-scripting":
 		value = nginx_vhosts.ComputedAllowScripting(appName)
+	case "allow-variable-paths":
+		value = nginx_vhosts.ComputedAllowVariablePaths(appName)
 	case "bind-address-ipv4":
 		value = nginx_vhosts.ComputedBindAddressIPv4(appName)
 	case "bind-address-ipv6":
@@ -174,6 +199,10 @@ func computedValue(appName string, property string) string {
 		value = nginx_vhosts.ComputedNginxConfSigilPath(appName)
 	case "nginx-service-command":
 		value = nginx_vhosts.ComputedNginxServiceCommand(appName)
+	case "validation-image":
+		value = nginx_vhosts.ComputedValidationImage(appName)
+	case "validator-policy":
+		value = nginx_vhosts.ComputedValidatorPolicy(appName)
 	case "proxy-buffer-size":
 		value = nginx_vhosts.ComputedProxyBufferSize(appName)
 	case "proxy-buffering":
@@ -216,8 +245,16 @@ func globalValue(appName string, property string) string {
 		value = nginx_vhosts.GlobalAccessLogFormat()
 	case "access-log-path":
 		value = nginx_vhosts.GlobalAccessLogPath()
+	case "allow-loopback":
+		value = nginx_vhosts.GlobalAllowLoopback()
+	case "allow-unmapped-ports":
+		value = nginx_vhosts.GlobalAllowUnmappedPorts()
+	case "allow-regex-captures":
+		value = nginx_vhosts.GlobalAllowRegexCaptures()
 	case "allow-scripting":
 		value = nginx_vhosts.GlobalAllowScripting()
+	case "allow-variable-paths":
+		value = nginx_vhosts.GlobalAllowVariablePaths()
 	case "bind-address-ipv4":
 		value = nginx_vhosts.GlobalBindAddressIPv4()
 	case "bind-address-ipv6":
@@ -258,6 +295,10 @@ func globalValue(appName string, property string) string {
 		value = nginx_vhosts.GlobalNginxConfSigilPath()
 	case "nginx-service-command":
 		value = nginx_vhosts.GlobalNginxServiceCommand()
+	case "validation-image":
+		value = nginx_vhosts.GlobalValidationImage()
+	case "validator-policy":
+		value = nginx_vhosts.GlobalValidatorPolicy()
 	case "proxy-buffer-size":
 		value = nginx_vhosts.GlobalProxyBufferSize()
 	case "proxy-buffering":

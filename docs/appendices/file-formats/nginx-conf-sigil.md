@@ -7,30 +7,63 @@ The `nginx.conf.sigil` file is used to configure the nginx server for an applica
 A custom `nginx.conf.sigil` is pre-validated at the start of every deploy, immediately after it is extracted from the source tree and before the build phase runs. Pre-validation renders the template via sigil with the same parameters used at deploy time, wraps the rendered config in a minimal `events`/`http` scaffold, and runs `nginx -t` against the result. The deploy is aborted if either the sigil render or the `nginx -t` check fails, so build work is not wasted on a syntactically invalid template. When no app listeners exist yet (typical for first deploys), pre-validation injects placeholders so the rendered config parses cleanly under `nginx -t`:
 
 - `DOKKU_APP_WEB_LISTENERS` is set to `127.0.0.1:5000` so the legacy `upstream` block has a static server entry.
-- `DOKKU_APP_WEB_LISTENER_HOST` is set to `127.0.0.1` so the resolver-based `set $dokku_upstream "...";` line renders to a syntactically valid value.
+- `DOKKU_APP_WEB_LISTENER_HOST` is set to `127.0.0.1` so the resolver-based upstream `server` line renders to a syntactically valid value.
 
 Pre-validation is skipped when the proxy type is not `nginx` or when `disable-custom-config` is set to `true` for the app.
 
-The wrapper declares the same `user` directive as the host's main nginx config, exposed to the wrapper template as `$.NGINX_USER`. This matters because `nginx -t` runs as `root` and chowns every directory the config registers - in particular any `proxy_cache_path` - to whichever user the config resolves to, whether or not that directory already exists. Without a matching `user`, validating a template that declares a `proxy_cache_path` would hand the running server's live cache directory to nginx's compile-time default user for the length of the build, and every request served from or stored in that cache would fail with a permission error until the deploy's own nginx reload restored the ownership.
+Dokku runs `nginx -t` as the `dokku` user, without `sudo`, in a throwaway container with a read-only filesystem. The container sees the wrapper config, the app's directory under `/home/dokku/<app>` (which holds its `nginx.conf.d` includes and certificates), and the host's `/etc/hosts`, `/etc/ssl` and `/etc/letsencrypt`, all read-only. It keeps the pid file and those of the nginx log, cache and temp directories that exist on the host in memory, so the test creates no log files and changes the owner of no directory on the host. Files the config loads from anywhere else are not visible to the check and make it fail, and files it loads must be readable by the `dokku` user, so a private key that only root can read fails the check. The path rules below still decide which log, cache and temp paths an app template may use when the config is loaded by the real nginx.
+
+By default the container runs the host's own nginx, from the host's `/usr` and nginx config directory mounted read-only, in an image of the host's Ubuntu or Debian release (for example `ubuntu:24.04`, read from `/etc/os-release`), which is pulled the first time a check runs. When Dokku itself runs in the `dokku/dokku` image, the check runs in the `dokku/dokku` image of the same version, with the nginx and nginx config that image ships, and the host's `/etc/hosts`, `/etc/ssl` and `/etc/letsencrypt` are not mounted. On other distributions, and on builds whose version is not a release, Dokku cannot pick an image, and the check fails until one is set. To use another image, set the global `validation-image` property. Nothing from the host's `/usr` is mounted into it, and it must provide `nginx` on its `PATH` along with any modules the app config uses:
+
+```shell
+dokku nginx:set --global validation-image nginx:1.27
+```
+
+If the image cannot be pulled or cannot run `nginx`, the deploy fails with `Unable to run the nginx -t check`, and `nginx:validate-config --clean` leaves the app's nginx config in place. Unset the property to return to the default:
+
+```shell
+dokku nginx:set --global validation-image
+```
 
 ### Paths in app templates
 
-Before `nginx -t` runs, and again each time the app's nginx config is built, Dokku checks the paths used by the rendered config of an app-supplied `nginx.conf.sigil`. If the rendered config cannot be parsed or uses a path that is not allowed, Dokku prints a message naming the directive and path, followed by the rendered config, and the deploy fails with `Custom nginx.conf.sigil failed validation`. The rules cover files and directories that the nginx master process opens when it loads the config:
+Before `nginx -t` runs, and again each time the app's nginx config is built, Dokku checks the rendered config of an app-supplied `nginx.conf.sigil` with [nginx-config-validator](https://github.com/dokku/nginx-config-validator), using its `dokku-app` preset. The rendered config and the files it includes may hold at most 1 MiB in total. If the rendered config cannot be parsed or breaks a rule, Dokku prints each problem with its file, line and a link to the rule's documentation, followed by the rendered config, and the deploy fails with `Custom nginx.conf.sigil failed validation`. The config is checked as a part of nginx's `http` block, which it shares with every other app. The global `validator-policy` property replaces the preset with a policy file of your own, as described in [Using a custom validator policy](/docs/networking/proxies/nginx.md#using-a-custom-validator-policy).
 
-- `include` may only include files from the nginx config directory (`/etc/nginx`, or `/usr/local/openresty/nginx/conf` when OpenResty is in use) and the app's `nginx.conf.d` directory (`/home/dokku/<app>/nginx.conf.d`), after following symlinks. The files must be readable by the `dokku` user, and their contents are checked with the same rules. Relative paths are resolved from the nginx config directory, and patterns with wildcards are allowed.
-- Files loaded when the config is loaded, such as those used by `ssl_certificate`, `ssl_certificate_key`, `ssl_dhparam`, `ssl_trusted_certificate`, `ssl_client_certificate`, `ssl_crl`, `ssl_password_file`, `ssl_stapling_file`, `ssl_session_ticket_key`, their `proxy_`, `grpc_` and `uwsgi_` variants, `js_import`, `js_path`, `js_include`, `xslt_stylesheet`, `geoip_country`, `geoip_city`, `geoip_org` and `geoip2`, must be readable by the `dokku` user. Values that contain variables or start with `data:` are not checked, and `engine:` keys are not allowed.
-- `access_log` and `error_log` may write to the nginx log directory (`/var/log/nginx`, or `/var/log/openresty`), or to `off`, `stderr`, `syslog:`, `memory:`, `/dev/null`, `/dev/stdout` and `/dev/stderr`. Variables in a log path follow the same rules as request paths below.
-- `proxy_cache_path`, `fastcgi_cache_path`, `uwsgi_cache_path`, `scgi_cache_path`, `client_body_temp_path`, `proxy_temp_path`, `fastcgi_temp_path`, `uwsgi_temp_path` and `scgi_temp_path` must point to a directory inside `/var/cache/nginx` or `/var/lib/nginx` (and `/var/cache/openresty` or `/var/lib/openresty` when OpenResty is in use).
-- `load_module`, `ssl_engine`, the `perl` directives and the `init_by_lua` directives are not allowed.
+The preset uses these directories:
 
-The rules also cover paths and handlers that nginx worker processes use while serving requests:
+- `include` may only include files from the nginx config directory (`/etc/nginx`, or `/usr/local/openresty/nginx/conf` when OpenResty is in use) and the app's `nginx.conf.d` directory (`/home/dokku/<app>/nginx.conf.d`), after following symlinks ([include-path](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/docs/rules/include-path.md)). Included files are checked with the same rules.
+- `access_log` and `error_log` may write to the nginx log directory (`/var/log/nginx`, or `/var/log/openresty`), or to `off`, `stderr`, `syslog:`, `memory:`, `/dev/null`, `/dev/stdout` and `/dev/stderr` ([log-path](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/docs/rules/log-path.md)).
+- The `*_cache_path` and `*_temp_path` directories must be inside `/var/cache/nginx` or `/var/lib/nginx` (and `/var/cache/openresty` or `/var/lib/openresty` when OpenResty is in use) ([cache-path](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/docs/rules/cache-path.md)).
+- `root`, `alias`, the `*_store` directives and other paths nginx opens while serving requests, such as `if (-f ...)` tests and the `SCRIPT_FILENAME` of `fastcgi_param`, may only use the shared error page directory (`/var/lib/dokku/data/nginx-vhosts/dokku-errors`), the app's nginx data directory (`/var/lib/dokku/data/nginx-vhosts/app-<app>`) and the host directories of the app's own [storage mounts](/docs/advanced-usage/persistent-storage.md), after following symlinks ([serve-path](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/docs/rules/serve-path.md), [alias-prefix-slash-mismatch](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/docs/rules/alias-prefix-slash-mismatch.md)).
+- Files loaded by directives such as `ssl_certificate`, `auth_basic_user_file` and `js_import` must be readable by the `dokku` user, and may not use variables ([read-path](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/docs/rules/read-path.md)).
 
-- `root`, `alias`, `proxy_store`, `fastcgi_store`, `uwsgi_store` and `scgi_store` may only use the shared error page directory (`/var/lib/dokku/data/nginx-vhosts/dokku-errors`), the app's nginx data directory (`/var/lib/dokku/data/nginx-vhosts/app-<app>`) and the host directories of the app's own [storage mounts](/docs/advanced-usage/persistent-storage.md), after following symlinks. Relative paths are not allowed.
-- Variables in those paths, in `rewrite` replacements, `try_files`, `index` and `error_page` targets, and in log paths may only be `$host`, `$server_name`, `$uri`, `$document_uri` and the regex captures `$1` to `$9`, since nginx does not remove `..` from other variables or from a rewritten uri. Captures are refused when an `if` condition matches a regex against any other variable. `rewrite` and `error_page` targets that redirect to an `http://`, `https://` or `$scheme://` url are not checked.
-- Directives that run Lua or njs code in worker processes, such as `content_by_lua_block`, `access_by_lua_file` and `js_content`, are not allowed unless the `allow-scripting` property is `true`. See [Allowing scripting](/docs/networking/proxies/nginx.md#allowing-scripting).
-- `proxy_pass`, `fastcgi_pass`, `uwsgi_pass`, `scgi_pass`, `grpc_pass`, `memcached_pass` and `server` entries in `upstream` blocks may not use a `unix:` socket. Addresses on the host's loopback interface are still allowed, so a template can reach services that listen on `127.0.0.1`.
+The preset also refuses:
 
-`auth_basic_user_file` is not checked. The default template and templates supplied by a plugin through the [`nginx-app-template-source`](/docs/development/plugin-triggers.md#nginx-app-template-source) trigger are not checked. A config that was built before these checks existed is checked the next time it is built, for example during a deploy or a `dokku proxy:build-config` run.
+- `load_module`, `ssl_engine`, `env`, the `perl` directives and the `init_by_lua` directives ([startup-code-directive](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/docs/rules/startup-code-directive.md)).
+- Directives that run Lua or njs code in worker processes, such as `content_by_lua_block`, `access_by_lua_file` and `js_content`, unless the `allow-scripting` property is `true` ([scripting-directive](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/docs/rules/scripting-directive.md)). See [Allowing scripting](/docs/networking/proxies/nginx.md#allowing-scripting).
+- Variables in file paths, `rewrite` replacements and `try_files`, `index`, `error_page` and other uri targets, unless the `allow-variable-paths` property is `true` ([variable-in-path](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/docs/rules/variable-in-path.md)). See [Allowing variable paths](/docs/networking/proxies/nginx.md#allowing-variable-paths). Even then, only `$host`, `$uri`, `$document_uri` and a few variables that hold the root may be used ([unsafe-path-variable](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/docs/rules/unsafe-path-variable.md)).
+- Regex captures such as `$1` in file paths and uri targets, since a `map` in another app's config can set them inside this app's requests, unless the global `allow-regex-captures` property is `true` and the app also has `allow-variable-paths` enabled. See [Allowing regex captures](/docs/networking/proxies/nginx.md#allowing-regex-captures) ([unsafe-regex-capture](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/docs/rules/unsafe-regex-capture.md)). Use `$uri`, or a `location` per path, instead.
+- `.` and `..` segments in file paths and uris, also when written as `%2e` or when a variable next to them is empty ([dot-segment-in-path](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/docs/rules/dot-segment-in-path.md)). Redirects to an `http://`, `https://` or `$scheme://` url are not checked.
+- A `server_name` that is not a host name or one of nginx's wildcard forms ([server-name-form](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/docs/rules/server-name-form.md)).
+- `unix:` sockets in `proxy_pass` and the other `*_pass` directives, in `upstream` servers and in `resolver` addresses. A `*_pass` target with a variable is allowed only when the text before the variable fixes its host. To re-resolve an upstream's host name, use an `upstream` block as shown in [DNS-based upstream](#dns-based-upstream-resolver-path) instead ([unix-socket-upstream](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/docs/rules/unix-socket-upstream.md)). Addresses on the host's loopback interface are still allowed.
+- A server-level `root`, or one in a regex or named location, that names a serve directory itself rather than a directory inside one, since requests whose uri does not start with `/` can reach its parent. Set `root` inside a `location` that starts with `/` instead ([serve-path](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/docs/rules/serve-path.md)).
+- Directives at the top level of the config that `server` and `location` blocks inherit, such as `deny`, `auth_basic`, `add_header` and `resolver`, and directives nginx-config-validator does not know, since every other app's servers would inherit them. `server`, `upstream`, `include` and directives that are only allowed in the `http` block, such as `map`, `limit_req_zone` and `log_format`, are still allowed at the top level. Move other directives into the app's `server` blocks ([inherited-http-directive](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/docs/rules/inherited-http-directive.md)).
+
+### Names, addresses and ports shared with other apps
+
+Every app's config shares nginx's `http` block, and nginx decides which server takes a connection from the `listen` and `server_name` directives of every app. The preset fills in each app's domains, ports and names, and refuses:
+
+- A `server_name` that is not one of the app's domains, the source domain of one of its [domain redirects](/docs/networking/proxies/nginx.md#domain-redirects), or the global domain when the app's own domains are disabled, since nginx gives a name two servers share to the one it loaded first ([server-name-not-allowed](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/docs/rules/server-name-not-allowed.md)). Add any other name to the app with `dokku domains:add` first.
+- `default_server`, and `listen` parameters that apply to every server on the same address and port, such as `proxy_protocol`, `backlog=`, `reuseport` and `ipv6only=` ([listen-socket-option](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/docs/rules/listen-socket-option.md)).
+- A `listen` port that is not a host port of one of the app's [port mappings](/docs/networking/port-management.md), since a server on another app's port takes requests for names that app does not serve, once the global [`allow-unmapped-ports`](/docs/networking/proxies/nginx.md#allowing-loopback-listeners-and-unmapped-ports) property is `false`. The check then fails for an app without port mappings. The property is `true` by default, which allows any port.
+- `ssl` on a port that no app uses for `https` or `grpcs`, and `http2` on a port that no app uses for `https`, `grpcs` or `grpc`, since both apply to every server on the port.
+- A `listen` address other than the wildcard addresses, the addresses in the `bind-address-ipv4` and `bind-address-ipv6` properties, and `127.0.0.1` and `[::1]` while the global [`allow-loopback`](/docs/networking/proxies/nginx.md#allowing-loopback-listeners-and-unmapped-ports) property is `true`, which it is by default, since a server on a specific address takes every connection to it from the servers on the wildcard address. Host names such as `localhost` are always refused.
+- An `upstream` or shared memory `zone` named with the `dokku_` prefix, which Dokku keeps for its own names, unless it is one of the upstream names Dokku renders for the app: `dokku_<app>_<port>` for each container port and `dokku_<app>_<process-type>_<port>` for each proxy route ([reserved-name](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/docs/rules/reserved-name.md)).
+- A variable defined for the whole `http` block, by `map`, `geo`, `split_clients`, `js_set` and the like or by a named regex group, that is a built-in variable such as `$http_upgrade`, or that does not start with the app's variable prefix: `dokku_`, then the app name with each `_` written as `_u`, each `-` as `_h` and each `.` as `_d`, then `__`. For an app named `node-js-app` the prefix is `dokku_node_hjs_happ__`, so `map $http_upgrade $dokku_node_hjs_happ__connection_upgrade { ... }` is allowed ([shared-variable-definition](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/docs/rules/shared-variable-definition.md)).
+
+The default template, which renders only the app's own names, ports and upstreams, follows these rules. An app's config is only checked when it is built, so changing the domains, ports or bind addresses of one app does not check the configs of other apps again until they are next built. Apps with older names containing `_` can render the same upstream name, as `dokku_<app>_<port>` for an app named `a_worker` and `dokku_<app>_<process-type>_<port>` for a proxy route to the `worker` process type of an app named `a` are both `dokku_a_worker_5000`, and each of them may then use that name.
+
+The default template and templates supplied by a plugin through the [`nginx-app-template-source`](/docs/development/plugin-triggers.md#nginx-app-template-source) trigger are not checked. A config that was built before these checks existed is checked the next time it is built, for example during a deploy or a `dokku proxy:build-config` run.
 
 ### Custom nginx modules
 
@@ -68,7 +101,7 @@ http {
 }
 ```
 
-A custom wrapper that omits the `user` line still has one injected before `nginx -t` runs, so wrappers written against older Dokku releases keep working, but declaring it explicitly documents the behavior and keeps the template self-contained.
+The `user` line is optional. The check runs nginx as the `dokku` user, so nginx only prints a warning about it.
 
 The same override also governs the standalone `dokku nginx:validate-config` command, which renders the `validate-config` template as well.
 
@@ -148,24 +181,44 @@ This path renders the IP that Dokku saw when the config was last built. After a 
 
 ### DNS-based upstream (resolver path)
 
-The new variables (`DOKKU_APP_<PROC>_LISTENER_HOST` + `NGINX_DNS_RESOLVER` + `NGINX_DNS_RESOLVER_TIMEOUT` + `NGINX_DNS_ZONE`) describe a single hostname per process type of the form `<app>.<proctype>.<network>.<dns-zone>` (for example, `myapp.web.bridge.docker`), where `<network>` is the app's computed `initial-network` or `bridge` when it is unset. An app whose `initial-network` is `host` gets `127.0.0.1`. The hostname is served by [coredns-docker](https://github.com/dokku/coredns-docker) (>= `0.9.0`), which watches Docker events and collapses every running instance of the process type onto one multi-A record set. Combined with an nginx `resolver` directive and a variable-based `proxy_pass`, the upstream re-resolves at request time honoring DNS TTL - which gives runtime IP refresh on container restarts and DNS round-robin across scaled instances.
+The new variables (`DOKKU_APP_<PROC>_LISTENER_HOST` + `NGINX_DNS_RESOLVER` + `NGINX_DNS_RESOLVER_TIMEOUT` + `NGINX_DNS_ZONE`) describe a single hostname per process type of the form `<app>.<proctype>.<network>.<dns-zone>` (for example, `myapp.web.bridge.docker`), where `<network>` is the app's computed `initial-network` or `bridge` when it is unset. An app whose `initial-network` is `host` gets `127.0.0.1`. The hostname is served by [coredns-docker](https://github.com/dokku/coredns-docker) (>= `0.9.0`), which watches Docker events and collapses every running instance of the process type onto one multi-A record set. nginx re-resolves the name while it runs - which gives runtime IP refresh on container restarts and round-robin across scaled instances. The `resolve` parameter and the `resolver` directive inside `upstream` need nginx 1.27.3 or newer. `NGINX_UPSTREAM_RESOLVE_SUPPORTED` is `true` when the host's nginx is 1.27.3 or newer, and `false` otherwise.
 
-The bundled template emits this snippet:
+On nginx 1.27.3 or newer, the bundled template emits this upstream block, and its `proxy_pass` and `grpc_pass` lines use the upstream's name:
 
 ```nginx
+upstream dokku_{{ $.APP }}_{{ $upstream_port }} {
 {{ if $.NGINX_DNS_RESOLVER }}
-resolver {{ $.NGINX_DNS_RESOLVER }} valid=10s ipv6=off;
-resolver_timeout {{ $.NGINX_DNS_RESOLVER_TIMEOUT }};
-set $dokku_upstream "{{ $.DOKKU_APP_WEB_LISTENER_HOST }}:{{ $upstream_port }}";
-proxy_pass http://$dokku_upstream;
+  zone dokku_{{ $.APP }}_{{ $upstream_port }} {{ $.NGINX_UPSTREAM_ZONE_SIZE }};
+  resolver {{ $.NGINX_DNS_RESOLVER }} valid=10s ipv6=off;
+  resolver_timeout {{ $.NGINX_DNS_RESOLVER_TIMEOUT }};
+  server {{ $.DOKKU_APP_WEB_LISTENER_HOST }}:{{ $upstream_port }} resolve;
 {{ else }}
-proxy_pass http://{{ $.APP }}-{{ $upstream_port }};
+{{ range $listeners := $.DOKKU_APP_WEB_LISTENERS | split " " }}
+{{ $listener_list := $listeners | split ":" }}
+{{ $listener_ip := index $listener_list 0 }}
+  server {{ $listener_ip }}:{{ $upstream_port }};{{ end }}
+{{ end }}
+}
+```
+
+On older nginx, the bundled template renders no upstream block for the web process, and sets the resolver in the `location` instead. A variable in the port makes nginx look the host name up while it runs:
+
+```nginx
+{{ if and $.NGINX_DNS_RESOLVER (ne $.NGINX_UPSTREAM_RESOLVE_SUPPORTED "true") }}
+    resolver {{ $.NGINX_DNS_RESOLVER }} valid=10s ipv6=off;
+    resolver_timeout {{ $.NGINX_DNS_RESOLVER_TIMEOUT }};
+    set $dokku_upstream_port {{ $upstream_port }};
+    proxy_pass http://{{ $.DOKKU_APP_WEB_LISTENER_HOST }}:$dokku_upstream_port;
+{{ else }}
+    proxy_pass  http://dokku_{{ $.APP }}_{{ $upstream_port }};
 {{ end }}
 ```
 
-The `$dokku_upstream` variable name is intentionally namespaced (rather than `$upstream`) so vendored templates that already define `$upstream` will not collide if they adopt the resolver branch.
+The gRPC server block uses `grpc_pass grpc://` the same way. Every app uses the same `$dokku_upstream_port` name, which keeps nginx's variable hash small. It is outside every app's variable prefix, so no app's config may define it for the whole http block with `map`, `geo` or the like.
 
-`NGINX_DNS_RESOLVER` is empty by default, `NGINX_DNS_RESOLVER_TIMEOUT` defaults to `5s`, and `NGINX_DNS_ZONE` defaults to `docker`; all three are configurable via `dokku nginx:set --global dns-resolver ...`, `dokku nginx:set --global dns-resolver-timeout ...`, and `dokku nginx:set --global dns-zone ...`. The bundled template only renders the resolver branch when `NGINX_DNS_RESOLVER` is set, for example to `127.0.0.1:1053`. Unsetting `dns-resolver` switches the bundled template back to the IP-based upstream. The short default `dns-resolver-timeout` keeps clients from waiting on nginx's built-in 30s timeout when coredns-docker is unreachable; nginx returns 502 after the configured interval instead.
+nginx does not resolve the host name in either form when it loads the config. It looks the name up while it runs, at the `valid` interval. With the `resolve` parameter, nginx keeps the last addresses it found while the resolver cannot be reached. In the `location` form, nginx returns a 502 once the cached lookup expires while the resolver cannot be reached, and `proxy-keepalive` has no effect on the web process, since it has no upstream block. Proxy routes keep IP-based upstream blocks, and `proxy-keepalive`, in both forms. Rewrites, internal redirects and gRPC work the same way in both forms. `NGINX_UPSTREAM_ZONE_SIZE` is the shared memory size for the upstream's `zone`: 16 memory pages of the host, which is `64k` with 4k pages. The bundled template names its upstreams `dokku_<app>_<port>`. Upstream and shared memory zone names with the `dokku_` prefix are reserved for Dokku, and an app's own template may only use the upstream names Dokku renders for that app, as described in [Names, addresses and ports shared with other apps](#names-addresses-and-ports-shared-with-other-apps), so this snippet may be copied as is. App templates may not put a variable in the host part of a `proxy_pass` or `grpc_pass` target, such as `set $dokku_upstream "..."; proxy_pass http://$dokku_upstream;`, since nginx accepts a unix socket there. A variable in the port, as in the snippet above, is allowed.
+
+`NGINX_DNS_RESOLVER` is empty by default, `NGINX_DNS_RESOLVER_TIMEOUT` defaults to `5s`, and `NGINX_DNS_ZONE` defaults to `docker`; all three are configurable via `dokku nginx:set --global dns-resolver ...`, `dokku nginx:set --global dns-resolver-timeout ...`, and `dokku nginx:set --global dns-zone ...`. The bundled template only renders the resolver branch when `NGINX_DNS_RESOLVER` is set, for example to `127.0.0.1:1053`. Unsetting `dns-resolver` switches the bundled template back to the IP-based upstream. `dns-resolver-timeout` is how long nginx waits for each lookup.
 
 ### Choosing between the two
 

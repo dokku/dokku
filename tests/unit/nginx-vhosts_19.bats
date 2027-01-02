@@ -31,8 +31,17 @@ teardown() {
   echo "status: $status"
   assert_failure
   assert_output_contains "Custom nginx.conf.sigil failed validation"
-  assert_output_contains "include path $ROOT_ONLY_FILE is not readable"
+  assert_output_contains "include path $ROOT_ONLY_FILE cannot be checked"
   assert_output_not_contains "$ROOT_ONLY_VALUE"
+}
+
+@test "(nginx-vhosts) app nginx.conf.sigil include of a readable file outside allowed directories" {
+  run deploy_app python "dokku@$DOKKU_DOMAIN:$TEST_APP" include_readable_file_callback
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Custom nginx.conf.sigil failed validation"
+  assert_output_contains "include path /etc/hostname is outside the allowed include paths"
 }
 
 @test "(nginx-vhosts) app nginx.conf.sigil log path outside log directory" {
@@ -41,7 +50,7 @@ teardown() {
   echo "status: $status"
   assert_failure
   assert_output_contains "Custom nginx.conf.sigil failed validation"
-  assert_output_contains "access_log path $UNLISTED_LOG_FILE is not in an allowed directory"
+  assert_output_contains "access_log path $UNLISTED_LOG_FILE is not allowed: it is not in an allowed directory"
 
   run /bin/bash -c "test -e $UNLISTED_LOG_FILE"
   echo "output: $output"
@@ -55,7 +64,7 @@ teardown() {
   echo "status: $status"
   assert_failure
   assert_output_contains "Custom nginx.conf.sigil failed validation"
-  assert_output_contains "proxy_cache_path path $UNLISTED_CACHE_DIR is not in an allowed directory"
+  assert_output_contains "proxy_cache_path path $UNLISTED_CACHE_DIR is not allowed: it is not in an allowed directory"
 
   run /bin/bash -c "stat -c %U $UNLISTED_CACHE_DIR"
   echo "output: $output"
@@ -84,7 +93,7 @@ teardown() {
   echo "status: $status"
   assert_failure
   assert_output_contains "Custom nginx.conf.sigil failed validation"
-  assert_output_contains "alias path /var/log/nginx/ is not in an allowed directory"
+  assert_output_contains "alias path /var/log/nginx/ is not allowed: it is not in an allowed directory"
 }
 
 @test "(nginx-vhosts) app nginx.conf.sigil rewrite with request variable" {
@@ -93,7 +102,35 @@ teardown() {
   echo "status: $status"
   assert_failure
   assert_output_contains "Custom nginx.conf.sigil failed validation"
-  assert_output_contains 'rewrite may not use the $arg_p variable'
+  assert_output_contains 'rewrite /$arg_p may not use the $arg_p variable'
+}
+
+@test "(nginx-vhosts) app nginx.conf.sigil rewrite with request variable and allow-variable-paths" {
+  run /bin/bash -c "dokku nginx:set $TEST_APP allow-variable-paths true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run deploy_app python "dokku@$DOKKU_DOMAIN:$TEST_APP" rewrite_request_variable_callback
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Custom nginx.conf.sigil failed validation"
+  assert_output_contains 'rewrite /$arg_p may not use the $arg_p variable'
+}
+
+@test "(nginx-vhosts) app nginx.conf.sigil dot segment next to a variable" {
+  run /bin/bash -c "dokku nginx:set $TEST_APP allow-variable-paths true"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run deploy_app python "dokku@$DOKKU_DOMAIN:$TEST_APP" dot_segment_variable_callback
+  echo "output: $output"
+  echo "status: $status"
+  assert_failure
+  assert_output_contains "Custom nginx.conf.sigil failed validation"
+  assert_output_contains 'try_files /..$uri may not use the . or .. segment ..'
 }
 
 @test "(nginx-vhosts) app nginx.conf.sigil script handlers" {
@@ -102,7 +139,7 @@ teardown() {
   echo "status: $status"
   assert_failure
   assert_output_contains "Custom nginx.conf.sigil failed validation"
-  assert_output_contains "the content_by_lua_block directive is not allowed unless allow-scripting is enabled"
+  assert_output_contains "the content_by_lua_block directive runs code in nginx worker processes, which needs the allow-scripting nginx property"
 }
 
 @test "(nginx-vhosts) app nginx.conf.sigil script handlers with allow-scripting" {
@@ -114,7 +151,7 @@ teardown() {
   run deploy_app python "dokku@$DOKKU_DOMAIN:$TEST_APP" script_handler_callback
   echo "output: $output"
   echo "status: $status"
-  assert_output_not_contains "is not allowed unless allow-scripting is enabled"
+  assert_output_not_contains "needs the allow-scripting nginx property"
 }
 
 @test "(nginx-vhosts) app nginx.conf.sigil socket upstream" {
@@ -123,7 +160,7 @@ teardown() {
   echo "status: $status"
   assert_failure
   assert_output_contains "Custom nginx.conf.sigil failed validation"
-  assert_output_contains "proxy_pass may not use a unix socket"
+  assert_output_contains "proxy_pass http://unix:/var/run/docker.sock:/ may not use a unix socket"
 }
 
 @test "(nginx-vhosts) app nginx.conf.sigil with allowed serve paths" {
@@ -133,6 +170,11 @@ teardown() {
   assert_success
 
   run /bin/bash -c "dokku storage:mount $TEST_APP $DOKKU_LIB_ROOT/data/storage/${TEST_APP}-static:/app/static"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku nginx:set $TEST_APP allow-variable-paths true"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -175,8 +217,20 @@ include_root_only_file_callback() {
   cat >"$APP_REPO_DIR/nginx.conf.sigil" <<EOF
 server {
   listen 80;
-  server_name localhost;
   include $ROOT_ONLY_FILE;
+}
+EOF
+}
+
+include_readable_file_callback() {
+  local APP="$1"
+  local APP_REPO_DIR="$2"
+  [[ -z "$APP" ]] && local APP="$TEST_APP"
+
+  cat >"$APP_REPO_DIR/nginx.conf.sigil" <<EOF
+server {
+  listen 80;
+  include /etc/hostname;
 }
 EOF
 }
@@ -189,7 +243,6 @@ unlisted_log_path_callback() {
   cat >"$APP_REPO_DIR/nginx.conf.sigil" <<EOF
 server {
   listen 80;
-  server_name localhost;
   access_log $UNLISTED_LOG_FILE;
 }
 EOF
@@ -204,7 +257,6 @@ unlisted_cache_path_callback() {
 proxy_cache_path $UNLISTED_CACHE_DIR keys_zone=$APP-unlisted:1m;
 server {
   listen 80;
-  server_name localhost;
 }
 EOF
 }
@@ -226,7 +278,6 @@ serve_log_dir_callback() {
   cat >"$APP_REPO_DIR/nginx.conf.sigil" <<EOF
 server {
   listen 80;
-  server_name localhost;
   location /served/ {
     alias /var/log/nginx/;
     autoindex on;
@@ -243,10 +294,25 @@ rewrite_request_variable_callback() {
   cat >"$APP_REPO_DIR/nginx.conf.sigil" <<'EOF'
 server {
   listen 80;
-  server_name localhost;
   root {{ $.DOKKU_LIB_ROOT }}/data/nginx-vhosts/dokku-errors;
   location /page {
     rewrite ^ /$arg_p break;
+  }
+}
+EOF
+}
+
+dot_segment_variable_callback() {
+  local APP="$1"
+  local APP_REPO_DIR="$2"
+  [[ -z "$APP" ]] && local APP="$TEST_APP"
+
+  cat >"$APP_REPO_DIR/nginx.conf.sigil" <<'EOF'
+server {
+  listen 80;
+  root {{ $.DOKKU_LIB_ROOT }}/data/nginx-vhosts/dokku-errors;
+  location /page {
+    try_files /..$uri =404;
   }
 }
 EOF
@@ -260,7 +326,6 @@ script_handler_callback() {
   cat >"$APP_REPO_DIR/nginx.conf.sigil" <<'EOF'
 server {
   listen 80;
-  server_name localhost;
   location /handler {
     content_by_lua_block {
       ngx.say("ok")
@@ -278,7 +343,6 @@ socket_upstream_callback() {
   cat >"$APP_REPO_DIR/nginx.conf.sigil" <<'EOF'
 server {
   listen 80;
-  server_name localhost;
   location /upstream/ {
     proxy_pass http://unix:/var/run/docker.sock:/;
   }

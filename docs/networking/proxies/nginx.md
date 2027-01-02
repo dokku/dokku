@@ -33,11 +33,13 @@ Nginx will proxy the requests in a [round-robin balancing fashion](http://nginx.
 > [!IMPORTANT]
 > New as of 0.39.0
 
-Dokku can resolve nginx upstreams through [coredns-docker](https://github.com/dokku/coredns-docker), a CoreDNS plugin that watches the Docker daemon and serves fresh `A` records keyed off container labels. When enabled, the nginx `resolver` directive points at coredns-docker's local socket (`127.0.0.1:1053`) and the rendered upstream is a variable-based `proxy_pass`, which forces nginx to re-resolve at request time honoring DNS TTL. This is how nginx avoids serving the wrong vhost after a host reboot, after `apt upgrade docker`, or after a single container restarts mid-runtime: the on-disk nginx config no longer pins a stale IP. This behavior is opt-in, and nginx uses IP-based `upstream` blocks by default.
+Dokku can resolve nginx upstreams through [coredns-docker](https://github.com/dokku/coredns-docker), a CoreDNS plugin that watches the Docker daemon and serves fresh `A` records keyed off container labels. When enabled, each app's `upstream` block names the app's host instead of its container IPs, and nginx re-resolves that name through coredns-docker's local socket (`127.0.0.1:1053`) while it runs. This is how nginx avoids serving the wrong vhost after a host reboot, after `apt upgrade docker`, or after a single container restarts mid-runtime: the on-disk nginx config no longer pins a stale IP. This behavior is opt-in, and nginx uses IP-based `upstream` blocks by default.
 
 `coredns-docker` (>= `0.9.0`) is installed automatically as a transitive `Depends:` of the `dokku` Debian package, so `apt install dokku` and `apt upgrade dokku` pull it in without operator action. The shipped `/etc/coredns/Corefile` already binds `127.0.0.1:1053`, serves the `docker.` zone, and synthesizes `<app>.<process-type>.<network>.docker` and `<app>.<network>.docker` `A` records from Dokku's existing `com.dokku.app-name` and `com.dokku.process-type` container labels, one per Docker network the container is attached to. Each name resolves to the container's IP on that network. Multiple containers for the same process type collapse onto one multi-A record set, so scaled apps load-balance across instances via DNS without any per-container configuration. The bundled Docker image of Dokku ships coredns-docker preinstalled and runs it under runit on the same port.
 
 No `systemd-resolved` or `/etc/resolv.conf` change is required - nginx talks to `coredns-docker` directly via the `resolver` directive in each app's `nginx.conf`.
+
+On nginx 1.27.3 or newer, the bundled template uses the `resolve` parameter of `upstream` servers. nginx keeps the last addresses it found while coredns-docker cannot be reached, and `proxy-keepalive` applies to the app's web upstreams. The nginx packages in Ubuntu 22.04 and 24.04, Debian 12 and the Docker image of Dokku are older. On those, the bundled template drops the web `upstream` blocks and sets the `resolver` in each `location` instead, with a `$dokku_upstream_port` variable in the port of the `proxy_pass` or `grpc_pass` target so nginx looks the host name up while it runs. nginx then returns a 502 once its cached lookup expires while coredns-docker cannot be reached, and `proxy-keepalive` has no effect on the web process, though it still applies to proxy routes. Rewrites, internal redirects and gRPC work the same way on both. The nginx version is read from the host's nginx, so an image set with `validation-image` must use the same nginx version as the host.
 
 To enable resolver-based upstreams:
 
@@ -55,14 +57,16 @@ dokku proxy:build-config --all
 
 The behavior is controlled by three nginx properties, each settable per app or globally:
 
-- `dns-resolver` (default: none) - the resolver address nginx talks to. Resolver-based upstreams are only rendered when this is set.
-- `dns-resolver-timeout` (default: `5s`) - how long nginx waits for a DNS response before giving up and returning 502. The default is short so requests fail fast when coredns-docker is unreachable rather than hanging on the nginx built-in default (30s).
-- `dns-zone` (default: `docker`) - the suffix appended to `<app>.<process-type>.<network>` when constructing the upstream hostname.
+- `dns-resolver` (default: none) - the resolver address nginx talks to, such as `127.0.0.1:1053`. It takes one or more IP addresses, each with an optional port and with IPv6 addresses in brackets. Host names and resolver options are not accepted, since the template sets the options itself. Resolver-based upstreams are only rendered when this is set.
+- `dns-resolver-timeout` (default: `5s`) - how long nginx waits for each DNS lookup.
+- `dns-zone` (default: `docker`) - the suffix appended to `<app>.<process-type>.<network>` when constructing the upstream hostname. It must be a DNS name.
 
 The upstream hostname uses the app's computed `initial-network`, or `bridge` when it is unset, which is the same network the IP-based upstream uses. For example, an app named `node-js-app` resolves through `node-js-app.web.bridge.docker` by default, and through `node-js-app.web.my-network.docker` after `dokku network:set node-js-app initial-network my-network`. Networks attached with `attach-post-create` or `attach-post-deploy` are not used for the upstream. An app whose `initial-network` is `host` uses `127.0.0.1`.
 
+nginx looks the name up again every 10 seconds. When coredns-docker cannot be reached, nginx keeps using the addresses it found last, and when the name no longer resolves, for example because every container of the process is stopped, nginx returns 502 until it resolves again.
+
 > [!NOTE]
-> When `dns-resolver` is set, no `upstream` block is rendered for the `web` process, so `proxy-keepalive` has no effect on it. Upstreams for [proxy routes](/docs/networking/proxy-management.md#path-based-routing-to-non-web-processes) to other process types remain IP-based.
+> Upstreams for [proxy routes](/docs/networking/proxy-management.md#path-based-routing-to-non-web-processes) to other process types remain IP-based.
 
 See [the `nginx.conf.sigil` reference](/docs/appendices/file-formats/nginx-conf-sigil.md) for the sigil variables that drive the resolver-based render, and how vendored templates can adopt or skip it.
 
@@ -161,9 +165,9 @@ App-supplied `nginx.conf.sigil` files are pre-validated automatically at the sta
 
 The wrapper config used for validation does not include the top-level `load_module` directives from the global nginx config, so a `nginx.conf.sigil` that relies on a directive from a dynamically loaded module will fail this validation even when `nginx -t` passes against the real server config. See [Custom nginx modules](/docs/appendices/file-formats/nginx-conf-sigil.md#custom-nginx-modules) for how to supply a custom validation wrapper via the `nginx-app-template-source` trigger's `validate-config` template type.
 
-The wrapper does declare the same `user` directive as the host's main nginx config, so that validating a template which declares a `proxy_cache_path` does not take the running server's cache directory away from the user its workers run as.
+The check runs `nginx -t` in a throwaway container, as the `dokku` user, so validating a template never creates log files or changes the owner of a directory on the host. See [Validation](/docs/appendices/file-formats/nginx-conf-sigil.md#validation) for what the container can see and how to pick its image.
 
-It may also be desired to validate an nginx config outside of the deployment process. To do so, run the `nginx:validate-config` command. With no arguments, this will validate all app nginx configs, one at a time. A minimal wrapper nginx config is generated for each app's nginx config, upon which `nginx -t` will be run.
+It may also be desired to validate an nginx config outside of the deployment process. To do so, run the `nginx:validate-config` command. With no arguments, this will validate all app nginx configs, one at a time. A minimal wrapper nginx config is generated for each app's nginx config, upon which `nginx -t` will be run as the `dokku` user in a throwaway container, as described in [Validation](/docs/appendices/file-formats/nginx-conf-sigil.md#validation).
 
 ```shell
 dokku nginx:validate-config
@@ -171,7 +175,7 @@ dokku nginx:validate-config
 
 As app nginx configs are actually executed within a shared context, it is possible for an individual config to be invalid when being validated standalone but _also_ be valid within the global server context. As such, the exit code for the `nginx:validate-config` command is the exit code of `nginx -t` against the server's real nginx config.
 
-The `nginx:validate-config` command also takes an optional `--clean` flag. If specified, invalid nginx configs will be removed.
+The `nginx:validate-config` command also takes an optional `--clean` flag. If specified, invalid nginx configs will be removed. A config is left in place when the check itself cannot run, for example when the validation image cannot be pulled within ten minutes.
 
 > [!WARNING]
 > Invalid app nginx config's will be removed _even if_ the config is valid in the global server context.
@@ -415,6 +419,74 @@ dokku nginx:set node-js-app allow-scripting false
 
 Any user that can run `nginx:set` for an app can enable this property for it. Installations that limit users to specific commands, for example with a `user-auth` plugin, should not allow `nginx:set` for users that are not trusted with this access.
 
+#### Allowing variable paths
+
+An app-supplied `nginx.conf.sigil` may not use variables in the paths nginx serves files from (`root`, `alias` and the `*_store` directives), in `rewrite` replacements, or in `try_files`, `index`, `error_page` and other uri targets. Static paths, such as those in the default template, are allowed, and redirects to an `http://`, `https://` or `$scheme://` url are not checked. Variables can be allowed per app or globally via the `allow-variable-paths` property. Regex captures such as `$1` stay refused in those paths and targets unless the global `allow-regex-captures` property is also enabled, as described in [Allowing regex captures](#allowing-regex-captures).
+
+```shell
+# allow variables in file paths and uri targets for an app
+dokku nginx:set node-js-app allow-variable-paths true
+
+# allow them for all apps
+dokku nginx:set --global allow-variable-paths true
+
+# refuse them (default)
+dokku nginx:set node-js-app allow-variable-paths false
+```
+
+When enabled, the variables must still follow the rules in the [nginx.conf.sigil documentation](/docs/appendices/file-formats/nginx-conf-sigil.md#paths-in-app-templates), which keep them from reaching files outside the allowed directories. Those rules are a best effort, so only enable this property for apps whose `nginx.conf.sigil` is trusted. Any user that can run `nginx:set` for an app can enable this property for it.
+
+#### Allowing regex captures
+
+App configs share nginx's `http` block, and a `map` with a regex in one app's config can overwrite the regex captures, such as `$1`, during another app's requests. A check of one app's config cannot see that, so captures are refused in file paths and uri targets by default, even with `allow-variable-paths`. Installations where every app's `nginx.conf.sigil` is trusted, such as a server running a single team's apps, can allow them with the global-only `allow-regex-captures` property.
+
+```shell
+# allow regex captures in file paths and uri targets for every app
+dokku nginx:set --global allow-regex-captures true
+
+# refuse them (default)
+dokku nginx:set --global allow-regex-captures false
+```
+
+Captures are still only allowed for apps that also have `allow-variable-paths` enabled, and only when every regex that sets them captures text that can hold no `/` and is never `.` or `..`, such as `([a-z0-9_-]+)`.
+
+#### Allowing loopback listeners and unmapped ports
+
+App templates sometimes add servers for local services, such as `listen 127.0.0.1:18999;`. Two global-only properties, both `true` by default, control what `listen` may use besides the wildcard addresses, the bind addresses and the host ports of the app's port mappings:
+
+- `allow-loopback` lets `listen` name the loopback addresses `127.0.0.1` and `[::1]`. Other `127.0.0.0/8` addresses and `localhost` are still refused.
+- `allow-unmapped-ports` lets `listen` use any port, not only the host ports of the app's port mappings. An app without port mappings can then be checked too.
+
+`ssl` and `http2` are still limited to the ports apps use for `https`, `grpcs` and `grpc`, and the `server_name`, `default_server` and other `listen` parameter rules still apply. Turning these properties off keeps one app's config from taking requests on another app's ports or on a loopback port a local service uses.
+
+```shell
+# refuse loopback addresses in listen
+dokku nginx:set --global allow-loopback false
+
+# refuse ports outside the app's port mappings
+dokku nginx:set --global allow-unmapped-ports false
+
+# allow them again (default)
+dokku nginx:set --global allow-loopback
+dokku nginx:set --global allow-unmapped-ports
+```
+
+#### Using a custom validator policy
+
+App-supplied `nginx.conf.sigil` configs are checked with the `dokku-app` preset of [nginx-config-validator](https://github.com/dokku/nginx-config-validator), as described in the [nginx.conf.sigil documentation](/docs/appendices/file-formats/nginx-conf-sigil.md#paths-in-app-templates). To check them against a policy of your own instead, set the global `validator-policy` property to the absolute path of a [policy file](https://github.com/dokku/nginx-config-validator/blob/v0.2.0/README.md#policy). The file must be readable by the `dokku` user, and is loaded when the property is set, so a missing or invalid file is refused.
+
+```shell
+# check app configs against a custom policy
+dokku nginx:set --global validator-policy /etc/dokku/nginx-policy.yml
+
+# return to the built-in preset (default)
+dokku nginx:set --global validator-policy
+```
+
+The policy replaces the built-in preset, and the `allow-scripting`, `allow-variable-paths` and `allow-regex-captures` properties are not used while it is set. Dokku still lays each app's own values over the policy: the app's domains and redirect sources are added to `domains.allow`, the app's port-mapping host ports, the https, grpcs and grpc ports of every app and the bind addresses are added to the `listen` section, and the `dokku_` reserved prefix with the app's upstream names and the app's variable prefix are set for the `reserved-name` and `shared-variable-definition` rules. The `listen-socket-option`, `server-name-not-allowed`, `reserved-name` and `shared-variable-definition` rules run with the action the policy file gives them, or are refused when it gives none, so a policy file can turn one of them off with `action: off`. The `allow-loopback` and `allow-unmapped-ports` properties still apply: `allow-loopback` adds `127.0.0.1` and `::1` to `listen.addresses`, and while `allow-unmapped-ports` is `true` the app's port-mapping host ports are only added when the policy file lists `listen.ports` itself, so a file that lists none allows any port. The policy is read each time an app config is checked, so changes to the file apply to the next deploy or `proxy:build-config` run. This property can only be set globally.
+
+The policy file decides what every app's config may do, so keep it owned by `root`, not writable by the `dokku` user, and outside of any directory mounted into an app's containers with `storage:mount`.
+
 #### Available template variables
 
 ```
@@ -520,11 +592,14 @@ Values are validated when they are set:
 - `hsts-max-age` and `proxy-keepalive` take an integer.
 - `access-log-path` and `error-log-path` take `off`, `/dev/null`, `/dev/stdout`, `/dev/stderr`, or a file in the nginx log directory (`/var/log/nginx`, or `/var/log/openresty` when OpenResty is in use), after following symlinks. `access-log-format` takes the name of a log format.
 - `proxy-buffering`, `underscore-in-headers` and `x-forwarded-ssl` take `on` or `off`.
-- `allow-scripting`, `disable-custom-config`, `hsts`, `hsts-include-subdomains`, `hsts-preload`, `http2` and `http3` take `true` or `false`.
+- `allow-loopback`, `allow-regex-captures`, `allow-scripting`, `allow-unmapped-ports`, `allow-variable-paths`, `disable-custom-config`, `hsts`, `hsts-include-subdomains`, `hsts-preload`, `http2` and `http3` take `true` or `false`.
 - `proxy-http-version` takes `1.0`, `1.1` or `2`.
 - `bind-address-ipv4` and `bind-address-ipv6` take an IPv4 or IPv6 address, or a comma-separated list of them with no spaces, such as `127.0.0.1,10.0.0.2`.
 - `nginx-conf-sigil-path` takes a relative path within the app, and `nginx-service-command` takes an absolute path.
-- Any other value may not contain semicolons, braces, quotes, backslashes or newlines.
+- `validation-image` takes a docker image reference, such as `nginx:1.27` or `registry.example.com:5000/team/nginx:1.27`.
+- `validator-policy` takes an absolute path to an nginx-config-validator policy file, which must load when it is set.
+- `x-forwarded-for-value`, `x-forwarded-port-value` and `x-forwarded-proto-value` may not contain spaces or tabs.
+- Any other value may not contain semicolons, braces, quotes, backslashes, `#` or newlines, and may be at most 1024 characters long.
 
 An empty value always unsets the property. When an app uses the `k3s` scheduler, a deploy fails before the build starts if a stored value does not match its format, for example one set before these checks existed. Building an app's nginx config, and `nginx:access-logs` and `nginx:error-logs`, fail if the app's computed `access-log-path` or `error-log-path` is not allowed.
 
@@ -532,7 +607,11 @@ An empty value always unsets the property. When an app uses the `k3s` scheduler,
 | --------------------------|---------------------------------------|---------|-------------------------------------------------------------------------------------|
 | access-log-format         | empty string                          | string  | Name of custom log format to use (log format must be specified elsewhere)           |
 | access-log-path           | `${NGINX_LOG_ROOT}/${APP}-access.log` | string  | Log path for nginx access logs (set to `off` to disable)                            |
+| allow-loopback            | `true`                                | boolean | Allows `listen` to name `127.0.0.1` and `[::1]` in every app-supplied `nginx.conf.sigil`. This property can only be set globally |
+| allow-regex-captures      | `false`                               | boolean | Allows regex captures in file paths and uri targets of every app-supplied `nginx.conf.sigil`. This property can only be set globally |
 | allow-scripting           | `false`                               | boolean | Allows Lua and njs handlers in an app-supplied `nginx.conf.sigil`                   |
+| allow-unmapped-ports      | `true`                                | boolean | Allows `listen` to use ports outside the app's port mappings in every app-supplied `nginx.conf.sigil`. This property can only be set globally |
+| allow-variable-paths      | `false`                               | boolean | Allows variables in file paths and uri targets of an app-supplied `nginx.conf.sigil` |
 | bind-address-ipv4         | `0.0.0.0`                             | string  | Default IPv4 address, or comma-separated list of addresses, to bind to              |
 | bind-address-ipv6         | `[::]`                                | string  | Default IPv6 address, or comma-separated list of addresses, to bind to              |
 | client-max-body-size      | `1m`                                  | string  | Size (with units) of client request body (usually modified for file uploads)        |
@@ -561,6 +640,8 @@ An empty value always unsets the property. When an app uses the `k3s` scheduler,
 | proxy-send-timeout        | `60s`                                 | string  | Timeout (with units) for transmitting a request to your backend server              |
 | send-timeout              | `60s`                                 | string  | Timeout (with units) for transmitting a response to your the client                 |
 | underscore-in-headers     | `off`                                 | string  | Enables or disables the use of underscores in client request header fields.         |
+| validation-image          |                                       | string  | Image that config checks run `nginx -t` in. The image must provide `nginx` on its `PATH`. This property can only be set globally |
+| validator-policy          |                                       | string  | Path to an nginx-config-validator policy file that app-supplied `nginx.conf.sigil` configs are checked against instead of the built-in preset. This property can only be set globally |
 | x-forwarded-for-value     | `$remote_addr`                        | string  | Used for specifying the header value to set for the `X-Forwarded-For` header        |
 | x-forwarded-port-value    | `$server_port`                        | string  | Used for specifying the header value to set for the `X-Forwarded-Port` header       |
 | x-forwarded-proto-value   | `$scheme`                             | string  | Used for specifying the header value to set for the `X-Forwarded-Proto` header      |
@@ -821,7 +902,11 @@ All nginx-vhosts properties are settable at both the app and global scope.
 | --- | --- | --- | --- | --- |
 | `access-log-format` | app + global | none | `--nginx-access-log-format`, `--nginx-global-access-log-format`, `--nginx-computed-access-log-format` | Custom nginx `log_format` directive used for the access log |
 | `access-log-path` | app + global | _`{nginx-log-root}/{app}-access.log`_ | `--nginx-access-log-path`, `--nginx-global-access-log-path`, `--nginx-computed-access-log-path` | Path inside the nginx container where access logs are written |
+| `allow-loopback` | global only | `true` | `--nginx-allow-loopback`, `--nginx-global-allow-loopback`, `--nginx-computed-allow-loopback` | When `true`, `listen` in every app-supplied `nginx.conf.sigil` may name `127.0.0.1` and `[::1]` |
+| `allow-regex-captures` | global only | `false` | `--nginx-allow-regex-captures`, `--nginx-global-allow-regex-captures`, `--nginx-computed-allow-regex-captures` | When `true`, allows regex captures in file paths and uri targets of every app-supplied `nginx.conf.sigil` that also has `allow-variable-paths` enabled |
 | `allow-scripting` | app + global | `false` | `--nginx-allow-scripting`, `--nginx-global-allow-scripting`, `--nginx-computed-allow-scripting` | When `true`, allows Lua and njs handlers in an app-supplied `nginx.conf.sigil` |
+| `allow-unmapped-ports` | global only | `true` | `--nginx-allow-unmapped-ports`, `--nginx-global-allow-unmapped-ports`, `--nginx-computed-allow-unmapped-ports` | When `true`, `listen` in every app-supplied `nginx.conf.sigil` may use ports outside the app's port mappings |
+| `allow-variable-paths` | app + global | `false` | `--nginx-allow-variable-paths`, `--nginx-global-allow-variable-paths`, `--nginx-computed-allow-variable-paths` | When `true`, allows variables in file paths and uri targets of an app-supplied `nginx.conf.sigil` |
 | `bind-address-ipv4` | app + global | none | `--nginx-bind-address-ipv4`, `--nginx-global-bind-address-ipv4`, `--nginx-computed-bind-address-ipv4` | IPv4 address, or comma-separated list of addresses, the nginx server block binds to |
 | `bind-address-ipv6` | app + global | `::` | `--nginx-bind-address-ipv6`, `--nginx-global-bind-address-ipv6`, `--nginx-computed-bind-address-ipv6` | IPv6 address, or comma-separated list of addresses, the nginx server block binds to |
 | `client-body-timeout` | app + global | `60s` | `--nginx-client-body-timeout`, `--nginx-global-client-body-timeout`, `--nginx-computed-client-body-timeout` | Time allowed to read the request body from the client |
@@ -853,6 +938,7 @@ All nginx-vhosts properties are settable at both the app and global scope.
 | `proxy-send-timeout` | app + global | `60s` | `--nginx-proxy-send-timeout`, `--nginx-global-proxy-send-timeout`, `--nginx-computed-proxy-send-timeout` | Time to transmit a request to the upstream |
 | `send-timeout` | app + global | `60s` | `--nginx-send-timeout`, `--nginx-global-send-timeout`, `--nginx-computed-send-timeout` | Time between two successive write operations to the client |
 | `underscore-in-headers` | app + global | `off` | `--nginx-underscore-in-headers`, `--nginx-global-underscore-in-headers`, `--nginx-computed-underscore-in-headers` | Whether to allow underscores in client request header field names |
+| `validation-image` | global only | none | `--nginx-validation-image`, `--nginx-global-validation-image`, `--nginx-computed-validation-image` | Image that config checks run `nginx -t` in, instead of the default described in [Validating nginx configs](#validating-nginx-configs) |
 | `x-forwarded-for-value` | app + global | `$remote_addr` | `--nginx-x-forwarded-for-value`, `--nginx-global-x-forwarded-for-value`, `--nginx-computed-x-forwarded-for-value` | Value used for the `X-Forwarded-For` header |
 | `x-forwarded-port-value` | app + global | `$server_port` | `--nginx-x-forwarded-port-value`, `--nginx-global-x-forwarded-port-value`, `--nginx-computed-x-forwarded-port-value` | Value used for the `X-Forwarded-Port` header |
 | `x-forwarded-proto-value` | app + global | `$scheme` | `--nginx-x-forwarded-proto-value`, `--nginx-global-x-forwarded-proto-value`, `--nginx-computed-x-forwarded-proto-value` | Value used for the `X-Forwarded-Proto` header |

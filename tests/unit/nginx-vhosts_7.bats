@@ -26,6 +26,11 @@ teardown() {
   echo "status: $status"
   assert_success
 
+  run /bin/bash -c "dokku domains:add $TEST_APP ${CUSTOM_TEMPLATE_SSL_DOMAIN}"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
   run deploy_app nodejs-express dokku@$DOKKU_DOMAIN:$TEST_APP custom_ssl_nginx_template
   echo "output: $output"
   echo "status: $status"
@@ -39,6 +44,11 @@ teardown() {
 
 @test "(nginx-vhosts) proxy:build-config (custom nginx template - no ssl)" {
   run /bin/bash -c "dokku domains:add $TEST_APP www.test.app.${DOKKU_DOMAIN}"
+  echo "output: $output"
+  echo "status: $status"
+  assert_success
+
+  run /bin/bash -c "dokku domains:add $TEST_APP customtemplate.${DOKKU_DOMAIN}"
   echo "output: $output"
   echo "status: $status"
   assert_success
@@ -129,9 +139,14 @@ custom_nginx_template_with_http2_listen() {
 {{ \$upstream_port := index \$port_map_list 2 }}
 
 server {
+{{ if eq \$scheme "grpc" }}
   listen      [::]:{{ \$listen_port }} http2;
   listen      {{ \$listen_port }} http2;
-  server_name {{ $.NOSSL_SERVER_NAME }} customtemplate.${DOKKU_DOMAIN};
+{{ else }}
+  listen      [::]:{{ \$listen_port }};
+  listen      {{ \$listen_port }};
+{{ end }}
+  server_name {{ $.NOSSL_SERVER_NAME }};
 
   location    / {
     proxy_pass  http://{{ $.APP }}-{{ \$upstream_port }};

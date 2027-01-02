@@ -203,6 +203,40 @@ is_http2_directive_supported() {
   echo $HAS_SUPPORT
 }
 
+fn-nginx-upstream-zone-size() {
+  declare desc="outputs the shared memory size for a resolving upstream zone: 16 memory pages, and at least 64k"
+  local PAGE_SIZE_KB
+
+  PAGE_SIZE_KB="$("$PLUGIN_CORE_AVAILABLE_PATH/nginx-vhosts/pagesize" 2>/dev/null)"
+  if ! [[ "$PAGE_SIZE_KB" =~ ^[0-9]+$ ]] || [[ "$PAGE_SIZE_KB" -lt 4 ]]; then
+    PAGE_SIZE_KB=4
+  fi
+
+  echo "$((PAGE_SIZE_KB * 16))k"
+}
+
+is_upstream_resolve_supported() {
+  declare desc="detects whether the installed nginx version can re-resolve upstream server names with server ... resolve"
+  local NGINX_VERSION="$1"
+  local MAJOR_VERSION MINOR_VERSION PATCH_VERSION
+  local HAS_SUPPORT=false
+
+  MAJOR_VERSION=$(echo "$NGINX_VERSION" | awk '{split($0,a,"."); print a[1]}')
+  MINOR_VERSION=$(echo "$NGINX_VERSION" | awk '{split($0,a,"."); print a[2]}')
+  PATCH_VERSION=$(echo "$NGINX_VERSION" | awk '{split($0,a,"."); print a[3]}')
+  if [[ "$MAJOR_VERSION" -ge "2" ]]; then
+    HAS_SUPPORT=true
+  elif [[ "$MAJOR_VERSION" -eq "1" ]]; then
+    if [[ "$MINOR_VERSION" -eq "27" ]] && [[ "$PATCH_VERSION" -ge "3" ]]; then
+      HAS_SUPPORT=true
+    elif [[ "$MINOR_VERSION" -ge "28" ]]; then
+      HAS_SUPPORT=true
+    fi
+  fi
+
+  echo $HAS_SUPPORT
+}
+
 fn-nginx-vhosts-warn-http2-listener-scope() {
   declare desc="warns when http2 is disabled for an app on an nginx version that scopes http2 to the listen socket"
   declare APP="$1" SSL_INUSE="$2"
@@ -415,10 +449,12 @@ fn-nginx-vhosts-render-template() {
   local PROXY_KEEPALIVE="$(fn-nginx-computed-proxy-keepalive "$APP")"
 
   local NGINX_BIND_ADDRESS_IP4="$(fn-nginx-computed-bind-address-ipv4 "$APP")"
-  local NGINX_BIND_ADDRESS_IP6="$(fn-nginx-computed-bind-address-ipv6 "$APP")"
+  local NGINX_BIND_ADDRESS_IP6="$(fn-nginx-computed-bind-address-ipv6 "$APP" | tr -d '[]')"
   local NGINX_DNS_RESOLVER="$(fn-nginx-computed-dns-resolver "$APP")"
   local NGINX_DNS_RESOLVER_TIMEOUT="$(fn-nginx-computed-dns-resolver-timeout "$APP")"
   local NGINX_DNS_ZONE="$(fn-nginx-computed-dns-zone "$APP")"
+  local NGINX_UPSTREAM_RESOLVE_SUPPORTED="$(is_upstream_resolve_supported "$NGINX_VERSION")"
+  local NGINX_UPSTREAM_ZONE_SIZE="$(fn-nginx-upstream-zone-size)"
   local NGINX_UNDERSCORE_IN_HEADERS="$(fn-nginx-computed-underscore-in-headers "$APP")"
   local PROXY_X_FORWARDED_FOR="$(fn-nginx-computed-x-forwarded-for-value "$APP")"
   local PROXY_X_FORWARDED_PORT="$(fn-nginx-computed-x-forwarded-port-value "$APP")"
@@ -448,6 +484,8 @@ fn-nginx-vhosts-render-template() {
     NGINX_DNS_RESOLVER="$NGINX_DNS_RESOLVER"
     NGINX_DNS_RESOLVER_TIMEOUT="$NGINX_DNS_RESOLVER_TIMEOUT"
     NGINX_DNS_ZONE="$NGINX_DNS_ZONE"
+    NGINX_UPSTREAM_ZONE_SIZE="$NGINX_UPSTREAM_ZONE_SIZE"
+    NGINX_UPSTREAM_RESOLVE_SUPPORTED="$NGINX_UPSTREAM_RESOLVE_SUPPORTED"
     HTTP2_DIRECTIVE_SUPPORTED="$HTTP2_DIRECTIVE_SUPPORTED"
     HTTP2_ENABLED="$HTTP2_ENABLED"
     HTTP2_PUSH_SUPPORTED="$HTTP2_PUSH_SUPPORTED"
@@ -553,7 +591,7 @@ fn-nginx-vhosts-pre-validate-custom-template() {
   plugn trigger ports-configure "$APP" >/dev/null
 
   local TMP_WORK_DIR
-  TMP_WORK_DIR="$(mktemp -d "/tmp/dokku-${DOKKU_PID}-pre-validate-nginx.XXXXXX")"
+  TMP_WORK_DIR="$(fn-nginx-vhosts-validation-work-dir "pre-validate")"
   trap "rm -rf '$TMP_WORK_DIR' >/dev/null" RETURN INT TERM EXIT
 
   local TMP_RENDERED="$TMP_WORK_DIR/nginx.conf"
@@ -579,10 +617,17 @@ fn-nginx-vhosts-pre-validate-custom-template() {
 
   fn-nginx-vhosts-render-validate-wrapper "$APP" "$TMP_RENDERED" "$TMP_WRAPPER"
 
-  if ! sudo "$NGINX_LOCATION" -t -c "$TMP_WRAPPER" 2>/dev/null; then
+  local TEST_OUTPUT EXIT_CODE=0
+  TEST_OUTPUT="$(fn-nginx-vhosts-test-validate-config "$APP" "$TMP_WRAPPER" "$TMP_WORK_DIR" 2>&1)" || EXIT_CODE=$?
+  if [[ "$EXIT_CODE" -eq 2 ]]; then
+    echo "$TEST_OUTPUT"
+    dokku_log_fail "Unable to run the nginx -t check for the custom nginx.conf.sigil"
+  fi
+
+  if [[ "$EXIT_CODE" -ne 0 ]]; then
     dokku_log_warn "Failed to validate custom nginx.conf.sigil. Rendered output below..."
     cat "$TMP_RENDERED"
-    sudo "$NGINX_LOCATION" -t -c "$TMP_WRAPPER" || true
+    echo "$TEST_OUTPUT"
     dokku_log_fail "Custom nginx.conf.sigil failed nginx -t validation"
   fi
 }
@@ -716,6 +761,7 @@ nginx_build_config() {
         fi
       fi
 
+      fn-nginx-vhosts-validate-properties "$APP"
       fn-nginx-vhosts-validate-log-paths "$APP"
       xargs -i echo "-----> Configuring {}...(using $NGINX_TEMPLATE_SOURCE template)" <<<"$(echo "${SSL_VHOSTS}" "${NONSSL_VHOSTS}" | tr ' ' '\n' | sort -u)"
       fn-nginx-vhosts-warn-http2-listener-scope "$APP" "$SSL_INUSE"

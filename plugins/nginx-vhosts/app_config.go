@@ -1,52 +1,60 @@
 package nginxvhosts
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/dokku/dokku/plugins/common"
-	crossplane "github.com/nginxinc/nginx-go-crossplane"
+	"github.com/dokku/nginx-config-validator/policy"
+	"github.com/dokku/nginx-config-validator/presets"
+	"github.com/dokku/nginx-config-validator/rules"
+	validator "github.com/dokku/nginx-config-validator/validator"
 )
 
-// maxIncludeDepth is the deepest chain of included files that is followed
-const maxIncludeDepth = 10
+// checkTimeout is the longest a check of one app config may take
+var checkTimeout = 60 * time.Second
 
-// appConfigPolicy holds the directories that paths in an app nginx config may use
-type appConfigPolicy struct {
-	// ConfRoot is the directory relative paths are resolved against
-	ConfRoot string
+// checkMaxBytes is the most an app config and the files it includes may hold in total, which keeps the memory a check uses low
+var checkMaxBytes int64 = 1 << 20
 
-	// IncludeDirs are the directories included files may come from
-	IncludeDirs []string
-
-	// LogDir is the directory log files may be written to
-	LogDir string
-
-	// CacheDirs are the directories cache and temp paths may be created in
-	CacheDirs []string
-
-	// ServeDirs are the directories files may be served from or stored in while handling requests
-	ServeDirs []string
-
-	// AllowScripting allows directives that run Lua or njs code in nginx worker processes
-	AllowScripting bool
-
-	// unsafeCaptures is set when an if condition captures from a variable that may hold parent path segments
-	unsafeCaptures bool
+// checkLimits returns the validator's limits with dokku's smaller byte limit
+func checkLimits() validator.Limits {
+	limits := validator.DefaultLimits
+	limits.MaxBytes = checkMaxBytes
+	return limits
 }
 
-// specialLogTargets are log targets that do not refer to a file in the nginx log directory
-var specialLogTargets = append([]string{"stderr"}, common.NginxSpecialLogTargets...)
-
-// CheckAppConfig checks that a rendered app nginx config only uses allowed paths
+// CheckAppConfig checks that a rendered app nginx config only uses allowed paths, names and listen addresses
 func CheckAppConfig(appName string, configPath string) error {
+	confRoot := getConfRoot()
+	app, mappedPorts, err := appPreset(appName, confRoot)
+	if err != nil {
+		return err
+	}
+
+	if policyFile := ComputedValidatorPolicy(appName); policyFile != "" {
+		p, err := loadValidatorPolicy(policyFile)
+		if err != nil {
+			return err
+		}
+		mergeAppFields(p, app.Policy(), mappedPorts)
+		return checkConfig(confRoot, p, false, configPath)
+	}
+
+	return checkAppConfig(app, configPath)
+}
+
+// appPreset fills in the dokku-app preset for an app from its state and the state every app shares, and returns the host
+// ports of the app's port mappings, which are added to the ports a validator-policy file lists
+func appPreset(appName string, confRoot string) (presets.DokkuApp, []int, error) {
 	dokkuRoot := common.GetenvWithDefault("DOKKU_ROOT", "/home/dokku")
 	dokkuLibRoot := common.GetenvWithDefault("DOKKU_LIB_ROOT", "/var/lib/dokku")
-	confRoot := getConfRoot()
 	cacheDirs := []string{"/var/cache/nginx", "/var/lib/nginx"}
 	if isOpenRestyInstalled() {
 		cacheDirs = append(cacheDirs, "/var/cache/openresty", "/var/lib/openresty")
@@ -58,20 +66,141 @@ func CheckAppConfig(appName string, configPath string) error {
 	}
 	mountDirs, err := appMountHostPaths(appName)
 	if err != nil {
-		return err
+		return presets.DokkuApp{}, nil, err
 	}
 	serveDirs = append(serveDirs, mountDirs...)
 
-	policy := appConfigPolicy{
-		ConfRoot:       confRoot,
-		IncludeDirs:    []string{confRoot, filepath.Join(dokkuRoot, appName, "nginx.conf.d")},
-		LogDir:         getLogRoot(),
-		CacheDirs:      cacheDirs,
-		ServeDirs:      serveDirs,
-		AllowScripting: ComputedAllowScripting(appName) == "true",
+	upstreams, err := common.NginxAppUpstreams(appName)
+	if err != nil {
+		return presets.DokkuApp{}, nil, err
+	}
+	serverNames, err := common.NginxAppServerNames(appName)
+	if err != nil {
+		return presets.DokkuApp{}, nil, err
+	}
+	ports, err := common.NginxAllSharedPorts()
+	if err != nil {
+		return presets.DokkuApp{}, nil, err
+	}
+	portMaps, err := common.NginxAppPortMaps(appName)
+	if err != nil {
+		return presets.DokkuApp{}, nil, err
+	}
+	listen, err := common.NginxListenScopeFor(ComputedBindAddressIPv4(appName), ComputedBindAddressIPv6(appName), portMaps, ComputedAllowLoopback(appName) == "true", ComputedAllowUnmappedPorts(appName) == "true")
+	if err != nil {
+		return presets.DokkuApp{}, nil, err
 	}
 
-	return policy.check(configPath)
+	return presets.DokkuApp{
+		ConfRoot:              confRoot,
+		IncludeDirs:           []string{confRoot, filepath.Join(dokkuRoot, appName, "nginx.conf.d")},
+		LogDir:                getLogRoot(),
+		CacheDirs:             cacheDirs,
+		ServeDirs:             serveDirs,
+		AllowScripting:        ComputedAllowScripting(appName) == "true",
+		AllowVariablePaths:    ComputedAllowVariablePaths(appName) == "true",
+		AllowFragmentCaptures: ComputedAllowRegexCaptures(appName) == "true",
+		ReservedPrefixes:      []string{common.NginxReservedNamePrefix},
+		ReservedAllowed:       upstreams,
+		VariablePrefix:        common.NginxVariablePrefix(appName),
+		Sockets: presets.Sockets{
+			RestrictServerNames: true,
+			ServerNames:         serverNames,
+			RestrictListen:      true,
+			ListenAddresses:     listen.Addresses,
+			ListenPorts:         listen.Ports,
+			TLSPorts:            ports.TLSPorts,
+			H2CPorts:            ports.H2CPorts,
+		},
+	}, listen.MappedPorts, nil
+}
+
+// loadValidatorPolicy reads the policy file set with the global validator-policy property
+func loadValidatorPolicy(path string) (*policy.Policy, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("unable to read the validator-policy file: %w", err)
+	}
+	defer file.Close()
+
+	p, err := validator.LoadPolicy(file)
+	if err != nil {
+		return nil, fmt.Errorf("unable to load the validator-policy file %s: %w", path, err)
+	}
+	return p, nil
+}
+
+// checkAppConfig checks an app nginx config, which nginx includes in its http block, against the dokku-app preset
+func checkAppConfig(app presets.DokkuApp, configPath string) error {
+	return checkConfig(app.ConfRoot, app.Policy(), true, configPath)
+}
+
+// checkConfig checks an app nginx config, which nginx includes in its http block, against a policy. Policy settings in
+// messages are only named by the properties that set them for the built-in preset.
+func checkConfig(confRoot string, p *policy.Policy, builtIn bool, configPath string) error {
+	entry, err := filepath.Abs(configPath)
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
+	defer cancel()
+
+	report, err := validator.CheckWith(ctx, validator.Input{
+		FS:       validator.RootFS("/"),
+		Entry:    entry,
+		Context:  "http",
+		ConfRoot: confRoot,
+	}, p, rules.Catalog(), checkLimits())
+	if err != nil {
+		return fmt.Errorf("unable to check %s: %w", configPath, err)
+	}
+
+	if !builtIn {
+		return reportError(report, "")
+	}
+	return reportError(report, "nginx")
+}
+
+// policySettings maps the validator's policy settings to the properties that set them
+var policySettings = map[string]string{
+	"allow.scripting":      "allow-scripting",
+	"allow.variable_paths": "allow-variable-paths",
+}
+
+// fragmentCapturesAdvice is the part of a validator message that names the policy setting the global allow-regex-captures property sets
+const fragmentCapturesAdvice = "; set allow.fragment_captures only when every such config is trusted"
+
+// fragmentCapturesHint replaces fragmentCapturesAdvice in messages shown to dokku users
+const fragmentCapturesHint = "; set the global allow-regex-captures %s property only when every app's config is trusted"
+
+// reportError returns an error listing every refused finding of a report, or nil when the config is allowed.
+// Policy settings in the messages are replaced by the property of the given proxy plugin that sets them, unless no plugin is given.
+func reportError(report *validator.Report, plugin string) error {
+	if report.Allowed {
+		return nil
+	}
+
+	lines := []string{}
+	for _, finding := range report.Findings {
+		if finding.Action != "refuse" {
+			continue
+		}
+		message := finding.Message
+		if plugin != "" {
+			message = common.NginxPresetMessageReplacer(plugin).Replace(message)
+			message = strings.ReplaceAll(message, fragmentCapturesAdvice, fmt.Sprintf(fragmentCapturesHint, plugin))
+			for setting, property := range policySettings {
+				message = strings.ReplaceAll(message, setting, "the "+property+" "+plugin+" property")
+			}
+		}
+		lines = append(lines, fmt.Sprintf("%s:%d: %s (%s)", finding.File, finding.Line, message, finding.DocsURL))
+	}
+	if len(lines) == 0 {
+		return errors.New("the config is not allowed")
+	}
+
+	return errors.New(strings.Join(lines, "\n"))
 }
 
 // appMountHostPaths returns the absolute host paths of the storage mounts attached to an app's deployed containers
@@ -115,294 +244,6 @@ func parseMountHostPaths(output string) ([]string, error) {
 	}
 
 	return paths, nil
-}
-
-// check parses a config file and checks every directive in it
-func (p appConfigPolicy) check(configPath string) error {
-	return p.checkFile(configPath, map[string]bool{}, 0)
-}
-
-// checkFile parses a single config file and checks its directives, following includes
-func (p appConfigPolicy) checkFile(configPath string, seen map[string]bool, depth int) error {
-	if depth > maxIncludeDepth {
-		return fmt.Errorf("%s: too many nested includes", configPath)
-	}
-
-	payload, err := crossplane.Parse(configPath, &crossplane.ParseOptions{
-		SingleFile:                true,
-		StopParsingOnError:        true,
-		SkipDirectiveContextCheck: true,
-		SkipDirectiveArgsCheck:    true,
-		LexOptions: crossplane.LexOptions{
-			Lexers: []crossplane.RegisterLexer{(&crossplane.Lua{}).RegisterLexer()},
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("unable to parse %s: %w", configPath, err)
-	}
-
-	if payload.Status != "ok" || len(payload.Errors) > 0 {
-		var errs []error
-		for _, perr := range payload.Errors {
-			errs = append(errs, perr.Error)
-		}
-		return fmt.Errorf("unable to parse %s: %w", configPath, errors.Join(errs...))
-	}
-
-	for _, config := range payload.Config {
-		if hasUnsafeCaptures(config.Parsed) {
-			p.unsafeCaptures = true
-		}
-	}
-
-	for _, config := range payload.Config {
-		if err := p.checkDirectives(configPath, config.Parsed, "", seen, depth); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-// checkDirectives checks a list of directives and their blocks
-func (p appConfigPolicy) checkDirectives(configPath string, directives crossplane.Directives, parent string, seen map[string]bool, depth int) error {
-	for _, directive := range directives {
-		if err := p.checkDirective(configPath, directive, parent, seen, depth); err != nil {
-			return fmt.Errorf("%s:%d: %w", configPath, directive.Line, err)
-		}
-
-		if err := p.checkDirectives(configPath, directive.Block, directive.Directive, seen, depth); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-// checkDirective checks a single directive against the policy
-func (p appConfigPolicy) checkDirective(configPath string, directive *crossplane.Directive, parent string, seen map[string]bool, depth int) error {
-	name := directive.Directive
-	if name == "include" {
-		return p.checkInclude(directive, seen, depth)
-	}
-
-	if directive.IsMapBlockParameter {
-		return nil
-	}
-
-	if common.IsDisallowedNginxDirective(name) {
-		return fmt.Errorf("the %s directive is not allowed", name)
-	}
-
-	if !p.AllowScripting && common.IsScriptingNginxDirective(name) {
-		return fmt.Errorf("the %s directive is not allowed unless allow-scripting is enabled", name)
-	}
-
-	if common.NginxDirectiveTargetsUnixSocket(name, directive.Args, parent) {
-		return fmt.Errorf("%s may not use a unix socket", name)
-	}
-
-	if len(directive.Args) == 0 {
-		return nil
-	}
-
-	if common.NginxServeDirectives[name] {
-		return p.checkServePath(name, directive.Args[0])
-	}
-
-	for _, arg := range common.NginxUriArgs(name, directive.Args) {
-		if err := common.CheckNginxUriVariables(name, arg, p.unsafeCaptures); err != nil {
-			return err
-		}
-	}
-
-	if common.NginxReadDirectives[name] {
-		value := directive.Args[0]
-		if name == "js_import" {
-			value = directive.Args[len(directive.Args)-1]
-		}
-		return p.checkReadPath(name, value)
-	}
-
-	if common.NginxLogDirectives[name] {
-		return p.checkLogPath(name, directive.Args[0])
-	}
-
-	if common.NginxCacheDirectives[name] {
-		return p.checkCachePath(name, directive.Args[0])
-	}
-
-	return nil
-}
-
-// checkInclude checks that every file matched by an include directive is allowed, readable and itself valid
-func (p appConfigPolicy) checkInclude(directive *crossplane.Directive, seen map[string]bool, depth int) error {
-	if len(directive.Args) != 1 {
-		return errors.New("include takes a single path")
-	}
-
-	pattern := p.absolutePath(directive.Args[0])
-	var matches []string
-	if strings.ContainsAny(pattern, "*?[") {
-		var err error
-		matches, err = filepath.Glob(pattern)
-		if err != nil {
-			return fmt.Errorf("include path %s is invalid: %w", directive.Args[0], err)
-		}
-	} else {
-		matches = []string{pattern}
-	}
-
-	for _, match := range matches {
-		resolved, err := filepath.EvalSymlinks(match)
-		if err != nil {
-			return fmt.Errorf("include path %s is not readable", match)
-		}
-
-		if !isWithinAny(resolved, p.IncludeDirs, false) {
-			return fmt.Errorf("include path %s is not in an allowed directory", match)
-		}
-
-		if err := checkReadable(resolved); err != nil {
-			return fmt.Errorf("include path %s is not readable", match)
-		}
-
-		if seen[resolved] {
-			continue
-		}
-		seen[resolved] = true
-
-		if err := p.checkFile(resolved, seen, depth+1); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-// checkReadPath checks that a file read by the nginx master process is readable by the current user
-func (p appConfigPolicy) checkReadPath(name string, value string) error {
-	if strings.Contains(value, "$") || strings.HasPrefix(value, "data:") {
-		return nil
-	}
-
-	if strings.HasPrefix(value, "engine:") {
-		return fmt.Errorf("%s does not support engine keys", name)
-	}
-
-	if err := checkReadable(p.absolutePath(value)); err != nil {
-		return fmt.Errorf("%s path %s is not readable", name, value)
-	}
-
-	return nil
-}
-
-// checkLogPath checks that a log file is written to the nginx log directory or an allowed target
-func (p appConfigPolicy) checkLogPath(name string, value string) error {
-	for _, target := range specialLogTargets {
-		if value == target {
-			return nil
-		}
-	}
-
-	if strings.HasPrefix(value, "syslog:") || strings.HasPrefix(value, "memory:") {
-		return nil
-	}
-
-	if !filepath.IsAbs(value) {
-		return fmt.Errorf("%s path %s is not in an allowed directory", name, value)
-	}
-
-	if index := strings.Index(value, "$"); index >= 0 {
-		static := value[:index]
-		dir := filepath.Dir(static)
-		if strings.HasSuffix(static, "/") {
-			dir = filepath.Clean(static)
-		}
-
-		if !isWithinAny(resolvePath(dir), []string{p.LogDir}, false) {
-			return fmt.Errorf("%s path %s is not in an allowed directory", name, value)
-		}
-		return common.CheckNginxUriVariables(name, value, p.unsafeCaptures)
-	}
-
-	if !isWithinAny(resolvePath(value), []string{p.LogDir}, true) {
-		return fmt.Errorf("%s path %s is not in an allowed directory", name, value)
-	}
-
-	return nil
-}
-
-// checkCachePath checks that a cache or temp directory is inside an allowed directory
-func (p appConfigPolicy) checkCachePath(name string, value string) error {
-	if !filepath.IsAbs(value) || strings.Contains(value, "$") {
-		return fmt.Errorf("%s path %s is not in an allowed directory", name, value)
-	}
-
-	if !isWithinAny(resolvePath(value), p.CacheDirs, true) {
-		return fmt.Errorf("%s path %s is not in an allowed directory", name, value)
-	}
-
-	return nil
-}
-
-// checkServePath checks that a path used while handling requests is inside an allowed directory and only uses safe variables
-func (p appConfigPolicy) checkServePath(name string, value string) error {
-	if common.IsNginxStoreToggle(name, value) {
-		return nil
-	}
-
-	if !filepath.IsAbs(value) {
-		return fmt.Errorf("%s path %s is not in an allowed directory", name, value)
-	}
-
-	if err := common.CheckNginxUriVariables(name, value, p.unsafeCaptures); err != nil {
-		return err
-	}
-
-	static := value
-	if index := strings.Index(value, "$"); index >= 0 {
-		static = value[:index]
-		if !strings.HasSuffix(static, "/") {
-			static = filepath.Dir(static)
-		}
-	}
-
-	if common.HasNginxDotSegment(static) || !isWithinAny(resolvePath(static), p.ServeDirs, false) {
-		return fmt.Errorf("%s path %s is not in an allowed directory", name, value)
-	}
-
-	return nil
-}
-
-// hasUnsafeCaptures returns whether an if condition sets regex captures from a variable that may hold parent path segments
-func hasUnsafeCaptures(directives crossplane.Directives) bool {
-	for _, directive := range directives {
-		if common.NginxIfSetsUnsafeCaptures(directive.Directive, directive.Args) || hasUnsafeCaptures(directive.Block) {
-			return true
-		}
-	}
-
-	return false
-}
-
-// absolutePath resolves a path relative to the nginx config root, the way nginx does
-func (p appConfigPolicy) absolutePath(value string) string {
-	if filepath.IsAbs(value) {
-		return filepath.Clean(value)
-	}
-
-	return filepath.Join(p.ConfRoot, value)
-}
-
-// checkReadable returns an error if the current user cannot open a path for reading
-func checkReadable(path string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-
-	return f.Close()
 }
 
 // maxSymlinkDepth is the longest chain of dangling symlinks resolvePath follows

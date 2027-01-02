@@ -22,54 +22,55 @@ func templatePath(t *testing.T) string {
 
 func defaultVars() map[string]interface{} {
 	return map[string]interface{}{
-		"APP":                         "app",
-		"DOKKU_ROOT":                  "/home/dokku",
-		"DOKKU_LIB_ROOT":              "/var/lib/dokku",
-		"NOSSL_SERVER_NAME":           "app.example.com",
-		"SSL_SERVER_NAME":             "",
-		"SSL_INUSE":                   "",
-		"APP_SSL_PATH":                "/home/dokku/app/tls",
-		"DOKKU_APP_WEB_LISTENERS":     "127.0.0.1:5000",
-		"DOKKU_APP_WEB_LISTENER_HOST": "app.web.bridge.docker",
-		"PROXY_PORT_MAP":              "http:80:5000",
-		"PROXY_UPSTREAM_PORTS":        "5000",
-		"PROXY_PORT":                  "80",
-		"PROXY_SSL_PORT":              "443",
-		"PROXY_KEEPALIVE":             "",
-		"NGINX_BIND_ADDRESS_IP4":      "",
-		"NGINX_BIND_ADDRESS_IP6":      "::",
-		"NGINX_DNS_RESOLVER":          "",
-		"NGINX_DNS_RESOLVER_TIMEOUT":  "5s",
-		"NGINX_DNS_ZONE":              "docker",
-		"NGINX_ACCESS_LOG_PATH":       "/var/log/nginx/app-access.log",
-		"NGINX_ACCESS_LOG_FORMAT":     "",
-		"NGINX_ERROR_LOG_PATH":        "/var/log/nginx/app-error.log",
-		"NGINX_UNDERSCORE_IN_HEADERS": "off",
-		"CLIENT_BODY_TIMEOUT":         "60s",
-		"CLIENT_HEADER_TIMEOUT":       "60s",
-		"CLIENT_MAX_BODY_SIZE":        "1m",
-		"KEEPALIVE_TIMEOUT":           "75s",
-		"LINGERING_TIMEOUT":           "5s",
-		"SEND_TIMEOUT":                "60s",
-		"PROXY_HTTP_VERSION":          "1.1",
-		"PROXY_CONNECT_TIMEOUT":       "60s",
-		"PROXY_READ_TIMEOUT":          "60s",
-		"PROXY_SEND_TIMEOUT":          "60s",
-		"PROXY_BUFFER_SIZE":           "4k",
-		"PROXY_BUFFERING":             "on",
-		"PROXY_BUFFERS":               "8 4k",
-		"PROXY_BUSY_BUFFERS_SIZE":     "8k",
-		"PROXY_X_FORWARDED_FOR":       "$remote_addr",
-		"PROXY_X_FORWARDED_PORT":      "$server_port",
-		"PROXY_X_FORWARDED_PROTO":     "$scheme",
-		"PROXY_X_FORWARDED_SSL":       "",
-		"HTTP2_DIRECTIVE_SUPPORTED":   "true",
-		"HTTP2_ENABLED":               "true",
-		"HTTP3_ENABLED":               "false",
-		"HTTP3_SUPPORTED":             "false",
-		"PROXY_ROUTES":                "",
-		"PROXY_ROUTE_LISTENERS":       "",
-		"PROXY_REDIRECTS":             "",
+		"APP":                              "app",
+		"DOKKU_ROOT":                       "/home/dokku",
+		"DOKKU_LIB_ROOT":                   "/var/lib/dokku",
+		"NOSSL_SERVER_NAME":                "app.example.com",
+		"SSL_SERVER_NAME":                  "",
+		"SSL_INUSE":                        "",
+		"APP_SSL_PATH":                     "/home/dokku/app/tls",
+		"DOKKU_APP_WEB_LISTENERS":          "127.0.0.1:5000",
+		"DOKKU_APP_WEB_LISTENER_HOST":      "app.web.bridge.docker",
+		"PROXY_PORT_MAP":                   "http:80:5000",
+		"PROXY_UPSTREAM_PORTS":             "5000",
+		"PROXY_PORT":                       "80",
+		"PROXY_SSL_PORT":                   "443",
+		"PROXY_KEEPALIVE":                  "",
+		"NGINX_BIND_ADDRESS_IP4":           "",
+		"NGINX_BIND_ADDRESS_IP6":           "::",
+		"NGINX_DNS_RESOLVER":               "",
+		"NGINX_DNS_RESOLVER_TIMEOUT":       "5s",
+		"NGINX_DNS_ZONE":                   "docker",
+		"NGINX_UPSTREAM_RESOLVE_SUPPORTED": "true",
+		"NGINX_ACCESS_LOG_PATH":            "/var/log/nginx/app-access.log",
+		"NGINX_ACCESS_LOG_FORMAT":          "",
+		"NGINX_ERROR_LOG_PATH":             "/var/log/nginx/app-error.log",
+		"NGINX_UNDERSCORE_IN_HEADERS":      "off",
+		"CLIENT_BODY_TIMEOUT":              "60s",
+		"CLIENT_HEADER_TIMEOUT":            "60s",
+		"CLIENT_MAX_BODY_SIZE":             "1m",
+		"KEEPALIVE_TIMEOUT":                "75s",
+		"LINGERING_TIMEOUT":                "5s",
+		"SEND_TIMEOUT":                     "60s",
+		"PROXY_HTTP_VERSION":               "1.1",
+		"PROXY_CONNECT_TIMEOUT":            "60s",
+		"PROXY_READ_TIMEOUT":               "60s",
+		"PROXY_SEND_TIMEOUT":               "60s",
+		"PROXY_BUFFER_SIZE":                "4k",
+		"PROXY_BUFFERING":                  "on",
+		"PROXY_BUFFERS":                    "8 4k",
+		"PROXY_BUSY_BUFFERS_SIZE":          "8k",
+		"PROXY_X_FORWARDED_FOR":            "$remote_addr",
+		"PROXY_X_FORWARDED_PORT":           "$server_port",
+		"PROXY_X_FORWARDED_PROTO":          "$scheme",
+		"PROXY_X_FORWARDED_SSL":            "",
+		"HTTP2_DIRECTIVE_SUPPORTED":        "true",
+		"HTTP2_ENABLED":                    "true",
+		"HTTP3_ENABLED":                    "false",
+		"HTTP3_SUPPORTED":                  "false",
+		"PROXY_ROUTES":                     "",
+		"PROXY_ROUTE_LISTENERS":            "",
+		"PROXY_REDIRECTS":                  "",
 	}
 }
 
@@ -103,10 +104,10 @@ func mustNotContain(t *testing.T, out, needle string) {
 func TestTemplate_HTTPOnlyBasicProxy(t *testing.T) {
 	out := renderTemplate(t, defaultVars())
 	mustContain(t, out, "listen      [::]:80;")
-	mustContain(t, out, "proxy_pass  http://app-5000;")
-	mustContain(t, out, "upstream app-5000 {")
+	mustContain(t, out, "proxy_pass  http://dokku_app_5000;")
+	mustContain(t, out, "upstream dokku_app_5000 {")
 	mustNotContain(t, out, "resolver ")
-	mustNotContain(t, out, "$dokku_upstream")
+	mustNotContain(t, out, "$request_uri;")
 	mustContain(t, out, "error_page 500 501 502 503")
 	mustContain(t, out, "server_name app.example.com;")
 	mustNotContain(t, out, "ssl_certificate")
@@ -128,11 +129,15 @@ func TestTemplate_HTTPOnlyBasicProxyWithResolver(t *testing.T) {
 	v["NGINX_DNS_RESOLVER"] = "127.0.0.1:1053"
 	out := renderTemplate(t, v)
 	mustContain(t, out, "listen      [::]:80;")
+	mustContain(t, out, "upstream dokku_app_5000 {")
+	mustContain(t, out, "zone dokku_app_5000 64k;")
 	mustContain(t, out, "resolver 127.0.0.1:1053 valid=10s ipv6=off;")
 	mustContain(t, out, "resolver_timeout 5s;")
-	mustContain(t, out, `set $dokku_upstream "app.web.bridge.docker:5000";`)
-	mustContain(t, out, "proxy_pass http://$dokku_upstream;")
-	mustNotContain(t, out, "upstream app-5000 {")
+	mustContain(t, out, "server app.web.bridge.docker:5000 resolve;")
+	mustContain(t, out, "proxy_pass  http://dokku_app_5000;")
+	mustNotContain(t, out, "$request_uri;")
+	mustNotContain(t, out, "set $")
+	mustNotContain(t, out, "server 10.0.0.1:5000;")
 }
 
 func TestTemplate_HTTPSEmitsPushPreloadWhenSupported(t *testing.T) {
@@ -168,10 +173,10 @@ func TestTemplate_HTTPRedirectsToHTTPSWhenSSLInUse(t *testing.T) {
 	}
 	mustContain(t, port80, "return 301 https://$host:443$request_uri;")
 	mustContain(t, port80, "include /home/dokku/app/nginx.conf.d/*.conf;")
-	mustNotContain(t, port80, "proxy_pass  http://app-5000;")
+	mustNotContain(t, port80, "proxy_pass  http://dokku_app_5000;")
 
 	mustContain(t, out, "ssl_certificate           /home/dokku/app/tls/server.crt;")
-	mustContain(t, out, "proxy_pass  http://app-5000;")
+	mustContain(t, out, "proxy_pass  http://dokku_app_5000;")
 }
 
 func TestTemplate_HTTPSWithHTTP2Directive(t *testing.T) {
@@ -242,7 +247,7 @@ func TestTemplate_GRPCKeepsHTTP2WhenHTTP2Disabled(t *testing.T) {
 	v["HTTP2_ENABLED"] = "false"
 	out := renderTemplate(t, v)
 	mustContain(t, out, "http2 on;")
-	mustContain(t, out, "grpc_pass  grpc://app-50051;")
+	mustContain(t, out, "grpc_pass  grpc://dokku_app_50051;")
 }
 
 func http3Vars(portMap string) map[string]interface{} {
@@ -308,7 +313,7 @@ func TestTemplate_GRPCSIgnoresHTTP3(t *testing.T) {
 	v := http3Vars("grpcs:443:50051")
 	v["PROXY_UPSTREAM_PORTS"] = "50051"
 	out := renderTemplate(t, v)
-	mustContain(t, out, "grpc_pass  grpc://app-50051;")
+	mustContain(t, out, "grpc_pass  grpc://dokku_app_50051;")
 	mustNotContain(t, out, "quic")
 	mustNotContain(t, out, "Alt-Svc")
 }
@@ -346,8 +351,8 @@ func TestTemplate_NoWebListenersReturns502(t *testing.T) {
 	v["DOKKU_APP_WEB_LISTENERS"] = ""
 	out := renderTemplate(t, v)
 	mustContain(t, out, "return 502;")
-	mustNotContain(t, out, "proxy_pass http://$dokku_upstream;")
-	mustNotContain(t, out, "proxy_pass  http://app-5000;")
+	mustNotContain(t, out, "$request_uri;")
+	mustNotContain(t, out, "proxy_pass  http://dokku_app_5000;")
 }
 
 func TestTemplate_GRPCNoSSL(t *testing.T) {
@@ -355,7 +360,7 @@ func TestTemplate_GRPCNoSSL(t *testing.T) {
 	v["PROXY_PORT_MAP"] = "grpc:50051:50051"
 	v["PROXY_UPSTREAM_PORTS"] = "50051"
 	out := renderTemplate(t, v)
-	mustContain(t, out, "grpc_pass  grpc://app-50051;")
+	mustContain(t, out, "grpc_pass  grpc://dokku_app_50051;")
 	mustContain(t, out, "http2")
 	mustNotContain(t, out, "ssl_certificate")
 }
@@ -367,8 +372,23 @@ func TestTemplate_GRPCNoSSLWithResolver(t *testing.T) {
 	v["PROXY_UPSTREAM_PORTS"] = "50051"
 	out := renderTemplate(t, v)
 	mustContain(t, out, "resolver 127.0.0.1:1053 valid=10s ipv6=off;")
-	mustContain(t, out, `set $dokku_upstream "app.web.bridge.docker:50051";`)
-	mustContain(t, out, "grpc_pass grpc://$dokku_upstream;")
+	mustContain(t, out, "server app.web.bridge.docker:50051 resolve;")
+	mustContain(t, out, "grpc_pass  grpc://dokku_app_50051;")
+	mustNotContain(t, out, "$request_uri")
+}
+
+func TestTemplate_GRPCNoSSLWithResolverOnOlderNginx(t *testing.T) {
+	v := defaultVars()
+	v["NGINX_DNS_RESOLVER"] = "127.0.0.1:1053"
+	v["NGINX_UPSTREAM_RESOLVE_SUPPORTED"] = "false"
+	v["PROXY_PORT_MAP"] = "grpc:50051:50051"
+	v["PROXY_UPSTREAM_PORTS"] = "50051"
+	out := renderTemplate(t, v)
+	mustContain(t, out, "resolver 127.0.0.1:1053 valid=10s ipv6=off;")
+	mustContain(t, out, "set $dokku_upstream_port 50051;")
+	mustContain(t, out, "grpc_pass grpc://app.web.bridge.docker:$dokku_upstream_port;")
+	mustNotContain(t, out, "upstream dokku_app_50051 {")
+	mustNotContain(t, out, " resolve;")
 }
 
 func TestTemplate_GRPCS(t *testing.T) {
@@ -379,7 +399,7 @@ func TestTemplate_GRPCS(t *testing.T) {
 	v["SSL_SERVER_NAME"] = "app.example.com"
 	out := renderTemplate(t, v)
 	mustContain(t, out, "ssl_certificate           /home/dokku/app/tls/server.crt;")
-	mustContain(t, out, "grpc_pass  grpc://app-50051;")
+	mustContain(t, out, "grpc_pass  grpc://dokku_app_50051;")
 }
 
 func TestTemplate_GRPCSkippedWithoutListeners(t *testing.T) {
@@ -429,24 +449,55 @@ func TestTemplate_UpstreamBlock(t *testing.T) {
 	v["PROXY_UPSTREAM_PORTS"] = "5000 5001"
 	v["DOKKU_APP_WEB_LISTENERS"] = "10.0.0.1:5000 10.0.0.2:5000"
 	out := renderTemplate(t, v)
-	mustContain(t, out, "upstream app-5000 {")
-	mustContain(t, out, "upstream app-5001 {")
+	mustContain(t, out, "upstream dokku_app_5000 {")
+	mustContain(t, out, "upstream dokku_app_5001 {")
 	mustContain(t, out, "server 10.0.0.1:5000;")
 	mustContain(t, out, "server 10.0.0.2:5000;")
 	mustContain(t, out, "server 10.0.0.1:5001;")
 	mustContain(t, out, "server 10.0.0.2:5001;")
 }
 
-func TestTemplate_UpstreamBlockOmittedInResolverMode(t *testing.T) {
+func TestTemplate_UpstreamResolvesInResolverMode(t *testing.T) {
 	v := defaultVars()
 	v["NGINX_DNS_RESOLVER"] = "127.0.0.1:1053"
 	v["PROXY_PORT_MAP"] = "http:80:5000 http:8080:5001"
 	v["PROXY_UPSTREAM_PORTS"] = "5000 5001"
 	v["DOKKU_APP_WEB_LISTENERS"] = "10.0.0.1:5000 10.0.0.2:5000"
+	v["PROXY_KEEPALIVE"] = "16"
 	out := renderTemplate(t, v)
-	mustNotContain(t, out, "upstream app-5000 {")
-	mustNotContain(t, out, "upstream app-5001 {")
+	mustContain(t, out, "upstream dokku_app_5000 {")
+	mustContain(t, out, "upstream dokku_app_5001 {")
+	mustContain(t, out, "zone dokku_app_5001 64k;")
+	mustContain(t, out, "server app.web.bridge.docker:5000 resolve;")
+	mustContain(t, out, "server app.web.bridge.docker:5001 resolve;")
+	mustContain(t, out, "keepalive 16;")
 	mustNotContain(t, out, "server 10.0.0.1:5000;")
+	mustNotContain(t, out, "server 10.0.0.2:5000;")
+}
+
+func TestTemplate_ResolverOnOlderNginx(t *testing.T) {
+	v := defaultVars()
+	v["NGINX_DNS_RESOLVER"] = "127.0.0.1:1053"
+	v["NGINX_UPSTREAM_RESOLVE_SUPPORTED"] = "false"
+	v["PROXY_PORT_MAP"] = "http:80:5000 http:8080:5001"
+	v["PROXY_UPSTREAM_PORTS"] = "5000 5001"
+	v["DOKKU_APP_WEB_LISTENERS"] = "10.0.0.1:5000"
+	v["PROXY_KEEPALIVE"] = "16"
+	v["PROXY_ROUTE_LISTENERS"] = "worker|5002|10.0.0.3:5002"
+	out := renderTemplate(t, v)
+	mustContain(t, out, "resolver 127.0.0.1:1053 valid=10s ipv6=off;")
+	mustContain(t, out, "resolver_timeout 5s;")
+	mustContain(t, out, "set $dokku_upstream_port 5000;")
+	mustContain(t, out, "set $dokku_upstream_port 5001;")
+	mustContain(t, out, "proxy_pass http://app.web.bridge.docker:$dokku_upstream_port;")
+	mustNotContain(t, out, "upstream dokku_app_5000 {")
+	mustNotContain(t, out, "upstream dokku_app_5001 {")
+	mustNotContain(t, out, "zone dokku_app_")
+	mustNotContain(t, out, " resolve;")
+	mustNotContain(t, out, "server 10.0.0.1:5000;")
+	mustContain(t, out, "upstream dokku_app_worker_5002 {")
+	mustContain(t, out, "server 10.0.0.3:5002;")
+	mustContain(t, out, "keepalive 16;")
 }
 
 func TestTemplate_UpstreamWithKeepalive(t *testing.T) {
@@ -492,9 +543,9 @@ func TestTemplate_RouteLocationAndUpstream(t *testing.T) {
 	v["PROXY_ROUTE_LISTENERS"] = "api|5001|10.0.0.3:5001,10.0.0.4:5001"
 	out := renderTemplate(t, v)
 	mustContain(t, out, "location /api/v0 {")
-	mustContain(t, out, "proxy_pass http://app-api-5001;")
-	mustNotContain(t, out, "proxy_pass http://app-api-5001/;")
-	mustContain(t, out, "upstream app-api-5001 {")
+	mustContain(t, out, "proxy_pass http://dokku_app_api_5001;")
+	mustNotContain(t, out, "proxy_pass http://dokku_app_api_5001/;")
+	mustContain(t, out, "upstream dokku_app_api_5001 {")
 	mustContain(t, out, "server 10.0.0.3:5001;")
 	mustContain(t, out, "server 10.0.0.4:5001;")
 }
@@ -505,10 +556,11 @@ func TestTemplate_RouteUpstreamRenderedInResolverMode(t *testing.T) {
 	v["PROXY_ROUTES"] = "api|5001|/api/v0|0"
 	v["PROXY_ROUTE_LISTENERS"] = "api|5001|10.0.0.3:5001"
 	out := renderTemplate(t, v)
-	mustContain(t, out, "proxy_pass http://$dokku_upstream;")
-	mustContain(t, out, "proxy_pass http://app-api-5001;")
-	mustContain(t, out, "upstream app-api-5001 {")
-	mustNotContain(t, out, "upstream app-5000 {")
+	mustContain(t, out, "proxy_pass  http://dokku_app_5000;")
+	mustContain(t, out, "server app.web.bridge.docker:5000 resolve;")
+	mustContain(t, out, "proxy_pass http://dokku_app_api_5001;")
+	mustContain(t, out, "upstream dokku_app_api_5001 {")
+	mustContain(t, out, "server 10.0.0.3:5001;")
 }
 
 func TestTemplate_RouteStripPrefix(t *testing.T) {
@@ -516,7 +568,7 @@ func TestTemplate_RouteStripPrefix(t *testing.T) {
 	v["PROXY_ROUTES"] = "api|5001|/api/v0|1"
 	v["PROXY_ROUTE_LISTENERS"] = "api|5001|10.0.0.3:5001"
 	out := renderTemplate(t, v)
-	mustContain(t, out, "proxy_pass http://app-api-5001/;")
+	mustContain(t, out, "proxy_pass http://dokku_app_api_5001/;")
 }
 
 func TestTemplate_RouteOmittedOnRedirect(t *testing.T) {
@@ -538,7 +590,7 @@ func TestTemplate_RouteOmittedOnRedirect(t *testing.T) {
 
 func TestTemplate_NoRoutesRendersNoRouteBlocks(t *testing.T) {
 	out := renderTemplate(t, defaultVars())
-	mustNotContain(t, out, "upstream app-api-")
+	mustNotContain(t, out, "upstream dokku_app_api_")
 	mustNotContain(t, out, "location /api/v0")
 }
 
