@@ -47,9 +47,13 @@ var shortValueFlags = map[byte]string{
 // rootOnlyOptions are options that only root on the Dokku server may add
 var rootOnlyOptions = map[string]bool{
 	"--allow":                  true,
+	"--builder":                true,
+	"--cache":                  true,
 	"--cap-add":                true,
 	"--cgroup-parent":          true,
 	"--cidfile":                true,
+	"--docker-host":            true,
+	"--docker-tls-verify":      true,
 	"--env-file":               true,
 	"--label-file":             true,
 	"--lifecycle-image":        true,
@@ -80,7 +84,6 @@ var valueCheckedOptions = map[string]func(value string) bool{
 	"--security-opt":   allowedSecurityOptValue,
 	"--cache-to":       allowedBuildCacheValue,
 	"--cache-from":     allowedBuildCacheValue,
-	"--cache":          allowedPackCacheValue,
 	"--buildpack":      allowedBuildpackListValue,
 	"-b":               allowedBuildpackListValue,
 	"--pre-buildpack":  allowedBuildpackValue,
@@ -235,8 +238,10 @@ func readFields(value string, separator rune) ([]string, bool) {
 	return fields, true
 }
 
-// readKeyValueFields parses a structured option value into lowercased,
-// trimmed keys and trimmed values
+// readKeyValueFields parses a structured option value into lowercased keys
+// and their values. A field with whitespace around its key or value is
+// refused, since buildx does not trim it and would read the field as a
+// different key than this check does.
 func readKeyValueFields(value string, separator rune) (map[string]string, bool) {
 	fields, ok := readFields(value, separator)
 	if !ok {
@@ -246,7 +251,10 @@ func readKeyValueFields(value string, separator rune) (map[string]string, bool) 
 	result := map[string]string{}
 	for _, field := range fields {
 		key, fieldValue, _ := strings.Cut(field, "=")
-		result[strings.ToLower(strings.TrimSpace(key))] = strings.TrimSpace(fieldValue)
+		if key != strings.TrimSpace(key) || fieldValue != strings.TrimSpace(fieldValue) {
+			return nil, false
+		}
+		result[strings.ToLower(key)] = fieldValue
 	}
 
 	return result, true
@@ -301,7 +309,9 @@ func allowedSecurityOptValue(value string) bool {
 }
 
 // allowedBuildCacheValue reports whether a --cache-to or --cache-from value
-// is allowed. Caches of type local read or write host paths.
+// is allowed. Only image references and registry or inline caches are
+// allowed, since other cache types read or write host paths or load
+// credentials on the host.
 func allowedBuildCacheValue(value string) bool {
 	if !strings.Contains(value, "=") {
 		return true
@@ -312,28 +322,12 @@ func allowedBuildCacheValue(value string) bool {
 		return false
 	}
 
-	return strings.ToLower(fields["type"]) != "local"
-}
-
-// allowedPackCacheValue reports whether a pack --cache value is allowed.
-// Bind caches use a host path and named volume caches may use another app's
-// volume.
-func allowedPackCacheValue(value string) bool {
-	fields, ok := readKeyValueFields(value, ';')
-	if !ok {
-		return false
+	switch strings.ToLower(fields["type"]) {
+	case "", "registry", "inline":
+		return true
 	}
 
-	switch strings.ToLower(fields["format"]) {
-	case "bind":
-		return false
-	case "volume":
-		if _, hasName := fields["name"]; hasName {
-			return false
-		}
-	}
-
-	return true
+	return false
 }
 
 // allowedBuildpackListValue reports whether every reference in a

@@ -435,6 +435,15 @@ EOF
   assert_failure
   assert_output_contains "The --secret option can only be added as root on the Dokku server"
 
+  for option in "--docker-host tcp://127.0.0.1:2375" "--docker-host=unix:///run/other.sock" "--docker-tls-verify 1" "--builder remote" "--cache-from type=s3,region=us-east-1,bucket=x"; do
+    run /bin/bash -c "sudo -u dokku -H dokku docker-options:add $TEST_APP build '$option'"
+    echo "option: $option"
+    echo "output: $output"
+    echo "status: $status"
+    assert_failure
+    assert_output_contains "option can only be added as root on the Dokku server"
+  done
+
   run /bin/bash -c "dokku docker-options:report $TEST_APP --docker-options-deploy"
   echo "output: $output"
   echo "status: $status"

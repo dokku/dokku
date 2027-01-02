@@ -182,9 +182,10 @@ The following config variables have special meanings and can be set in a variety
 
 App and global config is the environment of an app's containers. Dokku never loads it into its own shell, and never places the following names in the environment of a process it runs on the host, such as `docker`, `pack`, `nixpacks`, `railpack` or `sigil`:
 
-- `PATH`, `HOME`, `ENV`, `IFS`, `PS4`, `SHELLOPTS`, `BASHOPTS`, `CDPATH`, `GLOBIGNORE`, `SHELL`, `PACK_HOME` and `TMPDIR`
+- `PATH`, `HOME`, `ENV`, `IFS`, `PS4`, `SHELLOPTS`, `BASHOPTS`, `CDPATH`, `GLOBIGNORE`, `SHELL` and `TMPDIR`
 - `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and `ALL_PROXY`, in upper and lower case, and `SSL_CERT_FILE` and `SSL_CERT_DIR`
-- any name starting with `BASH_`, `BUILDKIT_`, `BUILDX_`, `DOCKER_`, `DOKKU_`, `GIT_`, `LD_`, `PLUGIN_` or `SIGIL_`
+- `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`, `AWS_PROFILE`, `AWS_DEFAULT_PROFILE`, `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_CA_BUNDLE`, `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES`, `CLOUDSDK_PYTHON` and `EXPERIMENTAL_BUILDKIT_SOURCE_POLICY`, and any name starting with `AWS_CONTAINER_`, `AWS_ECR_`, `AWS_ENDPOINT_URL`, `AWS_EC2_METADATA_SERVICE_ENDPOINT` or `AZURE_`. Other `AWS_` names, such as `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_REGION`, are not reserved.
+- any name starting with `BASH_`, `BUILDKIT_`, `BUILDX_`, `CNB_`, `DOCKER_`, `DOKKU_`, `GIT_`, `LD_`, `PACK_`, `PLUGIN_`, `SIGIL_` or `XDG_`
 
 These names can still be set with `config:set`, and are still passed to the app's containers, with their value given inline to `docker container create`. A value for one of these names that spans several lines is skipped with a warning, as it cannot be passed inline.
 
@@ -192,7 +193,9 @@ Because they never reach the host environment:
 
 - Build options that take their value from the app config, such as a value-less `--build-arg KEY` for the `dockerfile` builder or `--env KEY` for the `nixpacks`, `railpack` and `pack` builders, cannot use these names. Give the value inline instead, as in `--build-arg KEY=VALUE`.
 - These names are not available to `nginx.conf.sigil` or `CHECKS` templates.
-- Setting one of them with `config:set` does not change how Dokku itself runs. Settings for Dokku and the tools it runs, such as `DOCKER_BUILDKIT`, `BUILDKIT_PROGRESS`, `DOKKU_CNB_BUILDER`, `DOKKU_IMAGE` or a proxy for `pack` and the other builders to use on the host, belong in `/etc/default/dokku` or `~dokku/.dokkurc`, set with `export` so that the tools Dokku runs receive them, as in `export HTTP_PROXY=http://proxy.example.com:3128`. The exception is `BUILDX_GIT_INFO` and `BUILDX_GIT_LABELS`: Dokku sets both to `false` for every command after reading `/etc/default/dokku` and `~dokku/.dokkurc`, so they cannot be turned on. See [source control information in images](/docs/deployment/builders/builder-management.md#source-control-information-in-images).
+- Setting one of them with `config:set` does not change how Dokku itself runs. Settings for Dokku and the tools it runs, such as `DOCKER_BUILDKIT`, `BUILDKIT_PROGRESS`, `DOKKU_CNB_BUILDER`, `DOKKU_IMAGE`, `PACK_VOLUME_KEY` or a proxy for `pack` and the other builders to use on the host, belong in `/etc/default/dokku` or `~dokku/.dokkurc`, set with `export` so that the tools Dokku runs receive them, as in `export HTTP_PROXY=http://proxy.example.com:3128`. The exception is `BUILDX_GIT_INFO` and `BUILDX_GIT_LABELS`: Dokku sets both to `false` for every command after reading `/etc/default/dokku` and `~dokku/.dokkurc`, so they cannot be turned on. See [source control information in images](/docs/deployment/builders/builder-management.md#source-control-information-in-images).
+
+A value-less option such as `--build-arg KEY`, `--env KEY` or `-e KEY` takes its value from the environment of the tool Dokku runs. That environment holds the app's config and every variable exported in `/etc/default/dokku` or the dokkurc files, so anyone who can add docker options to an app can read those exported values in a build or container.
 
 Plugin triggers do not receive the app config in their environment. A plugin that needs a config value reads it with the `config-get` trigger or `config_get`.
 
